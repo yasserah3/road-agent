@@ -884,131 +884,103 @@ export function findShortestStreetRoute(THREE, scene, objA, objB) {
   return { ...solved, directDist };
 }
 
-export function setupClientEditor({ THREE, scene, camera, controls = null, renderer = null, lighting, getGrade, onGradeChange, home, levels = null, activeLevel = 'main', onLevelSwitch = null, isFree = null, setFree = null }) {
+export function setupClientEditor({ THREE, scene, camera, controls = null, renderer = null, lighting, getGrade, onGradeChange, home, levels = null, activeLevel = 'main', onLevelSwitch = null, isFree = null, setFree = null, geoRef = null }) {
   const $ = id => document.getElementById(id) || window.__roadClientDoc?.getElementById(id);
   const panel = $('clientEditorPanel');
   const toggle = $('clientEditorToggle');
   if (!panel || !toggle) return null;
-  const homeParent = panel.parentElement, homeNext = panel.nextSibling;
-  const popBtn = $('clientEditorPopout');
-  let popup = null;
+  const menu = $('sceneMenu');
+  const wizardBack = $('wizardBack');
+  const wizardTitle = $('wizardTitle');
+  const wizardList = panel.querySelector('.ce-tabs');
+  const tabs = [...panel.querySelectorAll('[data-ce-tab]')];
+  const panes = [...panel.querySelectorAll('[data-ce-pane]')];
+  let wizardPane = null; // null = Wizard option list, string = active option pane
+  let onMaterialsShown = null;
+  let onMeasureTabChange = null;
 
-  const dockBack = () => {
-    window.__roadClientDoc = null;
-    if (panel.ownerDocument !== document && homeParent) {
-      document.adoptNode(panel);
-      if (homeNext && homeNext.parentNode === homeParent) homeParent.insertBefore(panel, homeNext);
-      else homeParent.appendChild(panel);
+  const setWizardView = name => {
+    wizardPane = name || null;
+    if (wizardList) wizardList.hidden = !!wizardPane;
+    for (const b of tabs) b.setAttribute('aria-pressed', String(b.dataset.ceTab === wizardPane));
+    for (const p of panes) p.hidden = p.dataset.cePane !== wizardPane;
+    const activeBtn = wizardPane ? tabs.find(b => b.dataset.ceTab === wizardPane) : null;
+    if (wizardTitle) wizardTitle.textContent = activeBtn ? activeBtn.dataset.ceLabel || activeBtn.textContent.trim() : 'Wizard';
+    if (wizardBack) {
+      wizardBack.textContent = wizardPane ? '← Wizard' : '← Menu';
+      wizardBack.setAttribute('aria-label', wizardPane ? 'Back to Wizard options' : 'Back to main menu');
     }
-    panel.classList.remove('ce-popped');
-    panel.style.position = ''; panel.style.left = ''; panel.style.top = ''; panel.style.transform = '';
-    panel.style.width = ''; panel.style.height = ''; panel.style.maxHeight = '';
-    if (popBtn) { popBtn.textContent = '↗'; popBtn.title = 'Open in separate window (move to another screen)'; }
-    popup = null;
+    if (wizardPane === 'materials') onMaterialsShown?.();
+    onMeasureTabChange?.(wizardPane);
   };
 
   const setOpen = open => {
-    if (!open && popup && !popup.closed) { popup.close(); dockBack(); }
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
-    if (open && $('lightingPanel')) $('lightingPanel').hidden = false;
+    menu?.classList.toggle('wizard-open', open);
+    if (open) setWizardView(null);
   };
-  toggle.onclick = () => {
-    if (popup && !popup.closed) { popup.focus(); return; }
-    setOpen(panel.hidden); toggle.blur();
+
+  toggle.onclick = e => {
+    e?.stopPropagation?.();
+    setOpen(panel.hidden);
+    toggle.blur();
   };
-  $('clientEditorClose').onclick = () => setOpen(false);
-  if (popBtn) {
-    popBtn.onclick = () => {
-      if (popup && !popup.closed) { popup.close(); dockBack(); return; }
-      const w = window.open('', 'roadClientEditor', 'width=460,height=600,resizable=yes,scrollbars=yes');
-      if (!w) return;
-      popup = w;
-      w.document.open();
-      w.document.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Road Agent · Client Editor</title></head><body></body></html>');
-      w.document.close();
-      for (const s of document.querySelectorAll('style')) w.document.head.appendChild(w.document.importNode(s, true));
-      const popStyle = w.document.createElement('style');
-      popStyle.textContent = 'html,body{margin:0;height:100%;background:#0e1720;color:#f7f9fc;overflow:auto}#clientEditorPanel{position:static!important;transform:none!important;left:auto!important;top:auto!important;width:100%!important;max-width:none!important;height:100%!important;max-height:none!important;border:none!important;border-radius:0!important;box-shadow:none!important;box-sizing:border-box}#clientEditorPanel h2{cursor:default!important}';
-      w.document.head.appendChild(popStyle);
-      window.__roadClientDoc = w.document;
-      w.document.adoptNode(panel);
-      w.document.body.appendChild(panel);
-      panel.hidden = false;
-      panel.classList.add('ce-popped');
-      if ($('lightingPanel')) $('lightingPanel').hidden = false;
-      popBtn.textContent = '↙';
-      popBtn.title = 'Dock back into scene window';
-      toggle.setAttribute('aria-expanded', 'true');
-      w.addEventListener('beforeunload', dockBack);
-      window.addEventListener('beforeunload', () => { try { if (popup && !popup.closed) popup.close(); } catch (_) {} }, { once: true });
+  if (wizardBack) {
+    wizardBack.onclick = e => {
+      e?.stopPropagation?.();
+      if (wizardPane) setWizardView(null);
+      else setOpen(false);
     };
   }
-  const titleBar = panel.querySelector('h2');
-  if (titleBar) {
-    titleBar.style.touchAction = 'none';
-    let drag = null;
-    const onDragMove = e => {
-      if (!drag) return;
-      e.preventDefault();
-      const x = Math.max(8, Math.min(window.innerWidth - panel.offsetWidth - 8, e.clientX - drag.dx));
-      const y = Math.max(8, Math.min(window.innerHeight - panel.offsetHeight - 8, e.clientY - drag.dy));
-      panel.style.left = x + 'px';
-      panel.style.top = y + 'px';
-    };
-    const endDrag = () => {
-      if (!drag) return;
-      drag = null;
-      titleBar.style.cursor = 'grab';
-      window.removeEventListener('pointermove', onDragMove);
-      window.removeEventListener('pointerup', endDrag);
-      window.removeEventListener('pointercancel', endDrag);
-    };
-    titleBar.addEventListener('pointerdown', e => {
-      if (popup && !popup.closed) return;
-      if (e.target.closest('button')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const r = panel.getBoundingClientRect();
-      panel.style.left = r.left + 'px';
-      panel.style.top = r.top + 'px';
-      panel.style.right = 'auto';
-      panel.style.bottom = 'auto';
-      panel.style.transform = 'none';
-      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
-      titleBar.style.cursor = 'grabbing';
-      window.addEventListener('pointermove', onDragMove);
-      window.addEventListener('pointerup', endDrag);
-      window.addEventListener('pointercancel', endDrag);
-    });
+  const closeBtn = $('clientEditorClose');
+  if (closeBtn) closeBtn.onclick = () => setOpen(false);
+
+  // When the outer menu closes, reset Wizard back to root cleanly
+  if (menu && typeof MutationObserver === 'function') {
+    new MutationObserver(() => {
+      if (!menu.classList.contains('open') && !panel.hidden) setOpen(false);
+    }).observe(menu, { attributes: true, attributeFilter: ['class'] });
   }
 
-  // Section tabs inside Client Editor (one active section at a time keeps the UI clean & uncluttered)
-  const tabs = [...panel.querySelectorAll('[data-ce-tab]')];
-  const panes = [...panel.querySelectorAll('[data-ce-pane]')];
-  let onMaterialsShown = null;
-  const showTab = name => {
-    for (const b of tabs) b.setAttribute('aria-pressed', String(b.dataset.ceTab === name));
-    for (const p of panes) p.hidden = p.dataset.cePane !== name;
-    if (name === 'materials') onMaterialsShown?.();
-  };
-  for (const b of tabs) b.onclick = () => showTab(b.dataset.ceTab);
-  showTab('sky');
+  for (const b of tabs) {
+    b.onclick = e => {
+      e?.stopPropagation?.();
+      setWizardView(b.dataset.ceTab);
+    };
+  }
+  setWizardView(null);
 
-  // --- Project Levels ---
+  // --- Project Levels (bottom-right icon dock) ---
   let currentLevelId = activeLevel || (levels?.[0]?.id ?? 'main');
-  const levelsTab = panel.querySelector('[data-ce-tab="levels"]');
-  const levelsList = $('ceLevelsList'), levelsNote = $('ceLevelsNote');
-  if (levelsTab && levelsList && Array.isArray(levels) && levels.length) {
-    levelsTab.hidden = false;
+  const levelsDock = $('levelsDock');
+  const shortLevelCode = (lv, idx) => {
+    const raw = String(lv?.name || '').trim();
+    if (!raw) return 'L' + (idx + 1);
+    if (/^main$/i.test(raw)) return 'M';
+    if (/^ground/i.test(raw)) return 'GF';
+    const b = raw.match(/^(?:basement|b)\s*(\d+)/i);
+    if (b) return 'B' + b[1];
+    const l = raw.match(/^(?:level|floor|l)\s*(\d+)/i);
+    if (l) return 'L' + l[1];
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+    return raw.slice(0, 2).toUpperCase();
+  };
+  if (levelsDock && Array.isArray(levels) && levels.length) {
+    levelsDock.hidden = false;
     const renderLevels = () => {
-      levelsList.replaceChildren(...levels.map(lv => {
+      levelsDock.replaceChildren(...levels.map((lv, idx) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'ce-btn';
-        b.style.cssText = 'margin-top:0;display:flex;justify-content:space-between;align-items:center;text-align:left;' + (lv.id === currentLevelId ? 'background:#4f46e5;border-color:#818cf8;color:#fff' : '');
+        b.className = 'lvl-btn';
+        const active = lv.id === currentLevelId;
         const times = Array.isArray(lv.lighting?.times) ? lv.lighting.times.join(', ') : 'All times';
-        b.innerHTML = `<span><b>${lv.name || 'Level'}</b>${lv.is_main ? ' <small style="opacity:.8">(Main)</small>' : ''}</span><small style="opacity:.8">${times || 'HDRI only'}</small>`;
+        const label = `${lv.name || 'Level'}${lv.is_main ? ' (Main)' : ''} · ${times || 'HDRI only'}`;
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        b.setAttribute('aria-pressed', String(active));
+        b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>${shortLevelCode(lv, idx)}</span>`;
         b.onclick = async () => {
           currentLevelId = lv.id;
           renderLevels();
@@ -1017,23 +989,32 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
         };
         return b;
       }));
-      const activeLv = levels.find(l => l.id === currentLevelId);
-      if (levelsNote) levelsNote.textContent = activeLv ? `Active level: ${activeLv.name}. Only the times and HDRIs enabled for this level are shown in Sky & Time.` : '';
     };
     renderLevels();
+  } else if (levelsDock) {
+    levelsDock.hidden = true;
   }
 
-  // --- Weather ---
+  // --- Weather (icon strip at top of Light settings popover) ---
   const wMode = $('ceWeatherMode'), wDensity = $('ceWeatherDensity'), wVal = $('ceWeatherDensityVal');
-  if (lighting && wMode && wDensity) {
+  const wButtons = [...document.querySelectorAll('[data-weather-mode]')];
+  if (lighting && (wMode || wButtons.length) && wDensity) {
     const syncWeather = () => {
       const w = lighting.getWeather();
-      wMode.value = w.mode;
+      if (wMode) wMode.value = w.mode;
+      for (const wb of wButtons) wb.setAttribute('aria-pressed', String(wb.dataset.weatherMode === w.mode));
       wDensity.value = w.density;
-      wVal.textContent = Math.round(w.density) + '%';
+      if (wVal) wVal.textContent = Math.round(w.density) + '%';
       wDensity.disabled = w.mode === 'clear';
     };
-    wMode.onchange = () => { lighting.setWeather({ mode: wMode.value }); syncWeather(); onGradeChange?.(); };
+    if (wMode) wMode.onchange = () => { lighting.setWeather({ mode: wMode.value }); syncWeather(); onGradeChange?.(); };
+    for (const wb of wButtons) {
+      wb.onclick = () => {
+        lighting.setWeather({ mode: wb.dataset.weatherMode });
+        syncWeather();
+        onGradeChange?.();
+      };
+    }
     wDensity.oninput = () => { lighting.setWeather({ density: Number(wDensity.value) }); syncWeather(); onGradeChange?.(); };
     syncWeather();
   }
@@ -2112,18 +2093,48 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     };
   }
 
-  // --- Measure (Top View + Animated White Building Glow + Layout/Streets Shortest Path) ---
+  // --- GPS (Top View + From/To Routing + Car/Cycle/Walk HUD + Book a Ride) ---
   const mToggleBtn = $('ceMeasureToggle');
   const mStatusEl = $('ceMeasureStatus');
   const mResultBox = $('ceMeasureResult');
   const mAEl = $('ceMeasureA');
   const mBEl = $('ceMeasureB');
+  const mACoords = $('ceMeasureACoords');
+  const mBCoords = $('ceMeasureBCoords');
+  const mFromRow = $('ceGpsFromRow');
+  const mToRow = $('ceGpsToRow');
+  const mSwapBtn = $('ceMeasureSwap');
   const mDistEl = $('ceMeasureDist');
   const mMetaEl = $('ceMeasureMeta');
   const mDirectEl = $('ceMeasureDirect');
+  const mCarTime = $('ceGpsCarTime'), mCarDist = $('ceGpsCarDist');
+  const mCycleTime = $('ceGpsCycleTime'), mCycleDist = $('ceGpsCycleDist');
+  const mWalkTime = $('ceGpsWalkTime'), mWalkDist = $('ceGpsWalkDist');
   const mClearBtn = $('ceMeasureClear');
+  const mTopViewBtn = $('ceMeasureTopView');
   const mRestoreCamBtn = $('ceMeasureRestoreCam');
-
+  const mBookBtn = $('ceBookRideBtn');
+  const gpsHud = $('gpsRouteHud');
+  const hudCarTime = $('hudCarTime'), hudCarDist = $('hudCarDist');
+  const hudCycleTime = $('hudCycleTime'), hudCycleDist = $('hudCycleDist');
+  const hudWalkTime = $('hudWalkTime'), hudWalkDist = $('hudWalkDist');
+  const hudBookBtn = $('gpsBookRideBtn');
+  const ridePopover = $('ridePopover');
+  const rideClose = $('rideClose');
+  const rideRouteSummary = $('rideRouteSummary');
+  const rideGeoRow = $('rideGeoRow');
+  const rideGeoStatus = $('rideGeoStatus');
+  const rideGeoToggle = $('rideGeoToggle');
+  const rideGeoForm = $('rideGeoForm');
+  const rideOriginLat = $('rideOriginLat');
+  const rideOriginLng = $('rideOriginLng');
+  const rideOriginNorth = $('rideOriginNorth');
+  const rideList = $('rideList');
+  const rideMapsLinks = $('rideMapsLinks');
+  const rideGmapsLink = $('rideGmapsLink');
+  const rideWazeLink = $('rideWazeLink');
+  const rideConfirm = $('rideConfirm');
+  let lastGpsRoute = null;
   let measureActive = false;
   let measureStartObj = null;
   let measureEndObj = null;
@@ -2760,62 +2771,341 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     onGradeChange?.();
   };
 
-  const updateMeasureStatus = () => {
-    if (!mStatusEl) return;
-    if (!measureActive) {
-      mStatusEl.innerHTML = 'Click <b>Start Measure</b> to switch to Top View and pick two buildings to measure the shortest street route.';
-    } else if (!measureStartObj) {
-      mStatusEl.innerHTML = '<b>Step 1:</b> Hover and click the <b>Start Building (A)</b>.';
-    } else if (!measureEndObj) {
-      mStatusEl.innerHTML = `<b>Step 2:</b> Start is <b>${getObjDisplayName(measureStartObj).replace(/</g, '&lt;')}</b>. Click the <b>Destination Building (B)</b>.`;
-    } else if (lastMeasureBlocked) {
-      mStatusEl.innerHTML = 'No clear unblocked street route reaches that destination (road blocked by an overlapping object or disconnected). Pick another building or clear overlapping street obstacles.';
+  const escGps = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const formatGpsDist = d => (d >= 1000 ? `${(d / 1000).toFixed(2)} km` : `${Math.round(d)} m`);
+  const formatGpsEta = sec => {
+    const s = Math.max(10, Math.round(sec));
+    if (s < 60) return `${s}s`;
+    const mins = Math.round(s / 60);
+    if (mins < 60) return `${mins} min`;
+    const h = Math.floor(mins / 60), m = mins % 60;
+    return m ? `${h}h ${m}m` : `${h}h`;
+  };
+  // Real-world WGS84 geo-reference (from exported map coordinates or manually entered origin)
+  const GEO_KEY = 'rta.gpsOrigin';
+  const loadGeoRef = () => {
+    if (geoRef && Number.isFinite(Number(geoRef.originLat)) && Number.isFinite(Number(geoRef.originLng))) {
+      return { originLat: Number(geoRef.originLat), originLng: Number(geoRef.originLng), northDeg: Number(geoRef.northDeg) || 0, source: geoRef.source || 'scene' };
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(GEO_KEY) || 'null');
+      if (saved && Number.isFinite(Number(saved.originLat)) && Number.isFinite(Number(saved.originLng))) {
+        return { originLat: Number(saved.originLat), originLng: Number(saved.originLng), northDeg: Number(saved.northDeg) || 0, source: 'manual' };
+      }
+    } catch { /* ignore */ }
+    return null;
+  };
+  let activeGeoRef = loadGeoRef();
+
+  const worldToLatLng = (x, z) => {
+    if (!activeGeoRef) return null;
+    const rad = (activeGeoRef.northDeg || 0) * Math.PI / 180;
+    const eastM = x * Math.cos(rad) + (-z) * Math.sin(rad);
+    const northM = -x * Math.sin(rad) + (-z) * Math.cos(rad);
+    const cosLat = Math.max(0.01, Math.abs(Math.cos(activeGeoRef.originLat * Math.PI / 180)));
+    return {
+      lat: activeGeoRef.originLat + northM / 111320,
+      lng: activeGeoRef.originLng + eastM / (111320 * cosLat),
+    };
+  };
+  const getObjLatLng = obj => {
+    if (!obj || !activeGeoRef) return null;
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return null;
+    const c = box.getCenter(new THREE.Vector3());
+    return worldToLatLng(c.x, c.z);
+  };
+  const fmtCoord = ll => (ll ? `${ll.lat.toFixed(6)}, ${ll.lng.toFixed(6)}` : '');
+  const buildUberUrl = (fromLL, toLL, fromName, toName) => {
+    const u = new URL('https://m.uber.com/ul/');
+    u.searchParams.set('action', 'setPickup');
+    u.searchParams.set('pickup[latitude]', fromLL.lat.toFixed(6));
+    u.searchParams.set('pickup[longitude]', fromLL.lng.toFixed(6));
+    u.searchParams.set('pickup[nickname]', fromName);
+    u.searchParams.set('dropoff[latitude]', toLL.lat.toFixed(6));
+    u.searchParams.set('dropoff[longitude]', toLL.lng.toFixed(6));
+    u.searchParams.set('dropoff[nickname]', toName);
+    return u.toString();
+  };
+  const buildGmapsUrl = (fromLL, toLL) =>
+    `https://www.google.com/maps/dir/?api=1&origin=${fromLL.lat.toFixed(6)},${fromLL.lng.toFixed(6)}&destination=${toLL.lat.toFixed(6)},${toLL.lng.toFixed(6)}&travelmode=driving`;
+  const buildWazeUrl = toLL =>
+    `https://waze.com/ul?ll=${toLL.lat.toFixed(6)},${toLL.lng.toFixed(6)}&navigate=yes`;
+
+  const syncCoordReadouts = () => {
+    const llA = getObjLatLng(measureStartObj);
+    const llB = getObjLatLng(measureEndObj);
+    if (mACoords) { mACoords.hidden = !llA; mACoords.textContent = llA ? fmtCoord(llA) : ''; }
+    if (mBCoords) { mBCoords.hidden = !llB; mBCoords.textContent = llB ? fmtCoord(llB) : ''; }
+    if (rideGeoRow && rideGeoStatus && rideGeoToggle) {
+      const hasGeo = !!activeGeoRef;
+      rideGeoRow.classList.toggle('missing', !hasGeo);
+      rideGeoStatus.textContent = hasGeo
+        ? `${activeGeoRef.originLat.toFixed(4)}, ${activeGeoRef.originLng.toFixed(4)}${activeGeoRef.northDeg ? ' · ' + activeGeoRef.northDeg + '°' : ''}`
+        : 'No GPS origin set';
+      rideGeoToggle.textContent = hasGeo ? 'Edit' : 'Set origin';
+    }
+    if (rideOriginLat && activeGeoRef && !rideOriginLat.matches(':focus')) rideOriginLat.value = activeGeoRef.originLat.toFixed(6);
+    if (rideOriginLng && activeGeoRef && !rideOriginLng.matches(':focus')) rideOriginLng.value = activeGeoRef.originLng.toFixed(6);
+    if (rideOriginNorth && activeGeoRef && !rideOriginNorth.matches(':focus')) rideOriginNorth.value = String(activeGeoRef.northDeg || 0);
+  };
+
+  if (rideGeoToggle && rideGeoForm) {
+    rideGeoToggle.onclick = e => { e.stopPropagation(); rideGeoForm.hidden = !rideGeoForm.hidden; syncCoordReadouts(); };
+  }
+  if (rideGeoForm) {
+    rideGeoForm.onsubmit = e => {
+      e.preventDefault();
+      const lat = Number(rideOriginLat?.value), lng = Number(rideOriginLng?.value), northDeg = Number(rideOriginNorth?.value) || 0;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+      activeGeoRef = { originLat: lat, originLng: lng, northDeg, source: 'manual' };
+      try { localStorage.setItem(GEO_KEY, JSON.stringify(activeGeoRef)); } catch { /* ignore */ }
+      rideGeoForm.hidden = true;
+      syncCoordReadouts();
+      renderRideProviders();
+    };
+  }
+
+  const syncRideExpanded = open => {
+    mBookBtn?.setAttribute('aria-expanded', String(open));
+    hudBookBtn?.setAttribute('aria-expanded', String(open));
+  };
+
+  const renderRideProviders = () => {
+    if (!rideList || !rideRouteSummary) return;
+    syncCoordReadouts();
+    if (rideConfirm) { rideConfirm.hidden = true; rideConfirm.textContent = ''; }
+    if (!lastGpsRoute) {
+      rideRouteSummary.innerHTML = 'Select <b>From</b> and <b>To</b> points first.';
+      rideList.replaceChildren();
+      if (rideMapsLinks) rideMapsLinks.hidden = true;
+      return;
+    }
+    const { fromName, toName, distStr } = lastGpsRoute;
+    const fromLL = getObjLatLng(measureStartObj);
+    const toLL = getObjLatLng(measureEndObj);
+    const hasCoords = !!(fromLL && toLL);
+    rideRouteSummary.innerHTML = `<b>${escGps(fromName)}</b> → <b>${escGps(toName)}</b> · ${escGps(distStr)}`;
+    if (rideMapsLinks) {
+      rideMapsLinks.hidden = !hasCoords;
+      if (hasCoords) {
+        if (rideGmapsLink) rideGmapsLink.href = buildGmapsUrl(fromLL, toLL);
+        if (rideWazeLink) rideWazeLink.href = buildWazeUrl(toLL);
+      }
+    }
+
+    const coordSummary = hasCoords
+      ? `From: ${fromName} (${fmtCoord(fromLL)})\nTo: ${toName} (${fmtCoord(toLL)})\nDistance: ${distStr}`
+      : `From: ${fromName}\nTo: ${toName}\nDistance: ${distStr}`;
+
+    const showHandoff = (name, webUrl, note) => {
+      if (!rideConfirm) return;
+      rideConfirm.hidden = false;
+      rideConfirm.innerHTML = `<div><b>${escGps(name)}</b> — ${escGps(note)}</div>${hasCoords ? `<code>${escGps(fmtCoord(fromLL))} → ${escGps(fmtCoord(toLL))}</code>` : ''}<div class="ride-confirm-actions"><button type="button" class="primary" data-ride-copy>Copy GPS coords</button><a href="${webUrl}" target="_blank" rel="noopener noreferrer">Open ${escGps(name)}</a></div>`;
+      const copyBtn = rideConfirm.querySelector('[data-ride-copy]');
+      if (copyBtn) copyBtn.onclick = () => {
+        navigator.clipboard?.writeText?.(coordSummary).catch(() => {});
+        copyBtn.textContent = 'Copied!';
+      };
+    };
+
+    const items = [];
+    // Uber: official universal deep link (no API key required, no comparative fares shown)
+    if (hasCoords) {
+      const a = document.createElement('a');
+      a.className = 'ride-item';
+      a.href = buildUberUrl(fromLL, toLL, fromName, toName);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.innerHTML = `<span class="ride-logo uber">Ub</span><span class="ride-meta"><strong>Uber</strong><span>Pre-filled pickup &amp; drop-off</span></span><span class="ride-price"><strong>Open ↗</strong><span>Deep link</span></span>`;
+      items.push(a);
     } else {
-      mStatusEl.innerHTML = 'Shortest street path measured! Click another building to start a new measurement, or click <b>Exit Measure</b>.';
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'ride-item';
+      b.innerHTML = `<span class="ride-logo uber">Ub</span><span class="ride-meta"><strong>Uber</strong><span>Set GPS origin for deep link</span></span><span class="ride-price"><strong>Set origin</strong><span>Needs lat/lng</span></span>`;
+      b.onclick = () => { if (rideGeoForm) rideGeoForm.hidden = false; rideOriginLat?.focus(); };
+      items.push(b);
+    }
+
+    // inDrive & DiDi: no public international booking deep-link API — provide copyable GPS coords + web launch
+    const handoffs = [
+      { id: 'indrive', name: 'inDrive', code: 'in', url: 'https://indrive.com/', desc: 'Paste GPS pins in app', note: 'inDrive has no public booking deep link. Copy the exact GPS coordinates below and paste them in the app.' },
+      { id: 'didi', name: 'DiDi', code: 'Di', url: 'https://web.didiglobal.com/', desc: 'Paste GPS pins in app', note: 'DiDi has no public international booking deep link. Copy the exact GPS coordinates below and paste them in the app.' },
+    ];
+    for (const p of handoffs) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'ride-item';
+      b.innerHTML = `<span class="ride-logo ${p.id}">${p.code}</span><span class="ride-meta"><strong>${escGps(p.name)}</strong><span>${escGps(p.desc)}</span></span><span class="ride-price"><strong>${hasCoords ? 'Coords' : 'Set origin'}</strong><span>Copy + open</span></span>`;
+      b.onclick = () => showHandoff(p.name, p.url, p.note);
+      items.push(b);
+    }
+    rideList.replaceChildren(...items);
+  };
+
+  const setRideOpen = (open, anchorEl = null) => {
+    if (!ridePopover) return;
+    const show = !!open;
+    ridePopover.hidden = !show;
+    syncRideExpanded(show);
+    if (!show) return;
+    renderRideProviders();
+    ridePopover.style.left = '50%';
+    ridePopover.style.bottom = '80px';
+    ridePopover.style.transform = 'translateX(-50%)';
+    if (anchorEl && anchorEl === mBookBtn && window.innerWidth > 650) {
+      const r = anchorEl.getBoundingClientRect();
+      const left = Math.min(window.innerWidth - 332, Math.max(12, r.right + 12));
+      const bottom = Math.min(window.innerHeight - 360, Math.max(18, window.innerHeight - r.bottom));
+      ridePopover.style.left = `${left}px`;
+      ridePopover.style.bottom = `${bottom}px`;
+      ridePopover.style.transform = 'none';
     }
   };
 
-  const setMeasureActive = on => {
+  if (mBookBtn) mBookBtn.onclick = e => { e.stopPropagation(); setRideOpen(ridePopover?.hidden !== false, mBookBtn); };
+  if (hudBookBtn) hudBookBtn.onclick = e => { e.stopPropagation(); setRideOpen(ridePopover?.hidden !== false, hudBookBtn); };
+  if (rideClose) rideClose.onclick = () => setRideOpen(false);
+  document.addEventListener('pointerdown', e => {
+    if (ridePopover && !ridePopover.hidden && !e.target.closest?.('#ridePopover,#ceBookRideBtn,#gpsBookRideBtn')) setRideOpen(false);
+  }, true);
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && ridePopover && !ridePopover.hidden) setRideOpen(false);
+  });
+
+  const updateGpsCardUI = () => {
+    const hasA = !!measureStartObj, hasB = !!measureEndObj;
+    if (mAEl) {
+      mAEl.textContent = hasA ? getObjDisplayName(measureStartObj) : 'Click start point…';
+      mAEl.classList.toggle('placeholder', !hasA);
+    }
+    if (mBEl) {
+      mBEl.textContent = hasB ? getObjDisplayName(measureEndObj) : 'Click destination…';
+      mBEl.classList.toggle('placeholder', !hasB);
+    }
+    if (mFromRow) mFromRow.classList.toggle('active-from', measureActive && (!hasA || hasB));
+    if (mToRow) mToRow.classList.toggle('active-to', measureActive && hasA && !hasB);
+    if (mSwapBtn) mSwapBtn.disabled = !(hasA && hasB);
+    syncCoordReadouts();
+  };
+
+  const updateMeasureStatus = () => {
+    updateGpsCardUI();
+    if (!mStatusEl) return;
+    if (!measureActive) {
+      mStatusEl.innerHTML = 'GPS paused. Click <b>Top view</b> to resume picking <b>From</b> and <b>To</b>.';
+    } else if (!measureStartObj) {
+      mStatusEl.innerHTML = 'Top view active. Click the <b>first building</b> to set <b>From</b>.';
+    } else if (!measureEndObj) {
+      mStatusEl.innerHTML = `<b>From:</b> ${escGps(getObjDisplayName(measureStartObj))}. Now click the <b>destination</b> for <b>To</b>.`;
+    } else if (lastMeasureBlocked) {
+      mStatusEl.innerHTML = 'No clear unblocked street route reaches that destination. Pick another building.';
+    } else {
+      mStatusEl.innerHTML = 'Route ready. Click another building to start a new <b>From</b> → <b>To</b> route.';
+    }
+  };
+
+  const applyGpsRouteResult = res => {
+    lastMeasureBlocked = !!res.disconnected;
+    renderAnimatedMeasurePath(res);
+    const fromName = getObjDisplayName(measureStartObj);
+    const toName = getObjDisplayName(measureEndObj);
+    const distStr = res.disconnected ? 'Blocked' : formatGpsDist(res.dist);
+    const carTime = res.disconnected ? '—' : formatGpsEta(res.dist / 8.33);
+    const cycleTime = res.disconnected ? '—' : formatGpsEta(res.dist / 4.17);
+    const walkTime = res.disconnected ? '—' : formatGpsEta(res.dist / 1.33);
+    const dLabel = res.disconnected ? 'Blocked' : distStr;
+
+    lastGpsRoute = res.disconnected ? null : { fromName, toName, dist: res.dist, distStr };
+
+    if (mResultBox) mResultBox.hidden = false;
+    if (mDistEl) mDistEl.textContent = distStr;
+    if (mDirectEl) mDirectEl.textContent = `Direct: ${formatGpsDist(res.directDist)}`;
+    if (mMetaEl) mMetaEl.textContent = res.disconnected ? `Route: ${res.mode}` : `Route: ${res.mode}`;
+    if (mCarTime) mCarTime.textContent = carTime;
+    if (mCarDist) mCarDist.textContent = res.disconnected ? 'Car' : `Car · ${dLabel}`;
+    if (mCycleTime) mCycleTime.textContent = cycleTime;
+    if (mCycleDist) mCycleDist.textContent = res.disconnected ? 'Cycle' : `Cycle · ${dLabel}`;
+    if (mWalkTime) mWalkTime.textContent = walkTime;
+    if (mWalkDist) mWalkDist.textContent = res.disconnected ? 'Walk' : `Walk · ${dLabel}`;
+    if (mBookBtn) mBookBtn.disabled = !!res.disconnected;
+
+    if (gpsHud) gpsHud.hidden = !!res.disconnected;
+    if (hudCarTime) hudCarTime.textContent = carTime;
+    if (hudCarDist) hudCarDist.textContent = `Car · ${dLabel}`;
+    if (hudCycleTime) hudCycleTime.textContent = cycleTime;
+    if (hudCycleDist) hudCycleDist.textContent = `Cycle · ${dLabel}`;
+    if (hudWalkTime) hudWalkTime.textContent = walkTime;
+    if (hudWalkDist) hudWalkDist.textContent = `Walk · ${dLabel}`;
+    if (ridePopover && !ridePopover.hidden) renderRideProviders();
+    updateMeasureStatus();
+  };
+
+  const resetGpsRoute = () => {
+    measureStartObj = null;
+    measureEndObj = null;
+    lastMeasureBlocked = false;
+    lastGpsRoute = null;
+    clearMeasureVisuals();
+    setRideOpen(false);
+    if (mResultBox) mResultBox.hidden = true;
+    if (gpsHud) gpsHud.hidden = true;
+    updateMeasureStatus();
+  };
+
+  const setMeasureActive = (on, { flyTop = true, clear = false } = {}) => {
     measureActive = !!on;
     if (mToggleBtn) {
-      mToggleBtn.textContent = measureActive ? '✕ Exit Measure Mode' : '📐 Start Measure (Top View)';
+      mToggleBtn.textContent = measureActive ? '✕ Exit GPS' : 'Start GPS (Top View)';
       mToggleBtn.style.background = measureActive ? 'rgba(52,245,197,.18)' : '';
     }
     if (measureActive) {
       // Turn off Edit Material if it was active so pointer events never conflict
       if (editMatActive && editMatChk) { editMatChk.checked = false; editMatChk.onchange(); }
       cachedStreetGrid = null; // refresh street graph in case patches finished loading
-      flyCameraToTopView();
+      if (flyTop) flyCameraToTopView();
       ensureMeasureAnimLoop();
-    } else {
-      measureStartObj = null;
-      measureEndObj = null;
-      lastMeasureBlocked = false;
-      clearMeasureVisuals();
-      if (mResultBox) mResultBox.hidden = true;
+    } else if (clear) {
+      resetGpsRoute();
     }
     updateMeasureStatus();
   };
 
-  if (mToggleBtn) mToggleBtn.onclick = () => setMeasureActive(!measureActive);
-  if (mClearBtn) mClearBtn.onclick = () => {
-    measureStartObj = null;
-    measureEndObj = null;
-    lastMeasureBlocked = false;
-    clearMeasureVisuals();
-    if (mResultBox) mResultBox.hidden = true;
-    updateMeasureStatus();
-  };
-  if (mRestoreCamBtn) mRestoreCamBtn.onclick = () => {
-    setMeasureActive(false);
-    restorePrevCamera();
+  // Opening GPS inside Wizard jumps directly to Top View; leaving to another tab pauses picking without wiping the route
+  onMeasureTabChange = nextPane => {
+    if (nextPane === 'measure') {
+      setMeasureActive(true, { flyTop: true });
+    } else {
+      setRideOpen(false);
+      if (measureActive) setMeasureActive(false, { clear: false });
+    }
   };
 
-  // Measure Hover (smooth white glow on hovered building) & Click (Select A -> Select B -> Shortest Street Path)
+  if (mToggleBtn) mToggleBtn.onclick = () => setMeasureActive(!measureActive, { flyTop: true, clear: true });
+  if (mClearBtn) mClearBtn.onclick = () => resetGpsRoute();
+  if (mTopViewBtn) mTopViewBtn.onclick = () => { setMeasureActive(true, { flyTop: true }); };
+  if (mRestoreCamBtn) mRestoreCamBtn.onclick = () => {
+    setMeasureActive(false, { clear: true });
+    restorePrevCamera();
+  };
+  if (mSwapBtn) mSwapBtn.onclick = () => {
+    if (!measureStartObj || !measureEndObj) return;
+    const prevA = measureStartObj, prevB = measureEndObj;
+    clearMeasureVisuals();
+    measureStartObj = prevB;
+    measureEndObj = prevA;
+    measureStartGlow = buildWhiteGlowGroup(measureStartObj, { name: '__rta_measure_start__', baseOpacity: 0.28, ringColor: 0x4285f4, withBeacon: true });
+    measureEndGlow = buildWhiteGlowGroup(measureEndObj, { name: '__rta_measure_end__', baseOpacity: 0.28, ringColor: 0xef4444, withBeacon: true });
+    scene.add(measureStartGlow);
+    scene.add(measureEndGlow);
+    applyGpsRouteResult(findShortestStreetPath(measureStartObj, measureEndObj));
+  };
+
+  // GPS Hover (smooth white glow on hovered building) & Click (1st click = From, 2nd/last click = To)
+  const isUiTarget = el => !!el?.closest?.('#clientEditorPanel, #gpsRouteHud, #ridePopover, #lightQuickBar, #lightingPanel, #levelsDock, nav, aside, dialog, button');
   let mHoverRaf = 0, mPendingEvt = null;
   window.addEventListener('pointermove', e => {
     if (!measureActive || measureDownPos) return;
-    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) {
+    if (isUiTarget(e.target)) {
       if (measureHoverGlow) { untrackAndDisposeMeasureGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; onGradeChange?.(); }
       return;
     }
@@ -2844,7 +3134,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
 
   window.addEventListener('pointerdown', e => {
     if (!measureActive || e.button !== 0) return;
-    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) return;
+    if (isUiTarget(e.target)) return;
     measureDownPos = [e.clientX, e.clientY];
   }, true);
 
@@ -2853,7 +3143,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     const dx = e.clientX - measureDownPos[0], dy = e.clientY - measureDownPos[1];
     measureDownPos = null;
     if (Math.hypot(dx, dy) > 8) return;
-    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) return;
+    if (isUiTarget(e.target)) return;
 
     const hit = raycastSceneAt(e.clientX, e.clientY);
     const bldg = hit ? isBuildingNode(hit.object) : null;
@@ -2864,45 +3154,25 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     if (measureHoverGlow) { untrackAndDisposeMeasureGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
 
     if (!measureStartObj || (measureStartObj && measureEndObj)) {
-      // Start fresh selection with Building A (Google GPS Blue start marker)
+      // First click sets From (blue beacon)
       clearMeasureVisuals();
+      setRideOpen(false);
       lastMeasureBlocked = false;
+      lastGpsRoute = null;
       measureStartObj = bldg;
       measureEndObj = null;
       measureStartGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_start__', baseOpacity: 0.28, ringColor: 0x4285f4, withBeacon: true });
       scene.add(measureStartGlow);
-      if (mResultBox) mResultBox.hidden = false;
-      if (mAEl) mAEl.textContent = getObjDisplayName(bldg);
-      if (mBEl) mBEl.textContent = 'Select destination…';
-      if (mDistEl) mDistEl.textContent = '—';
-      if (mMetaEl) mMetaEl.textContent = '';
-      if (mDirectEl) mDirectEl.textContent = '';
+      if (mResultBox) mResultBox.hidden = true;
+      if (gpsHud) gpsHud.hidden = true;
       ensureMeasureAnimLoop();
       updateMeasureStatus();
     } else if (bldg !== measureStartObj) {
-      // Select Destination Building B (Google GPS Red destination pin) & compute shortest street path!
+      // Second/last click sets To (red beacon) and computes shortest street path
       measureEndObj = bldg;
       measureEndGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_end__', baseOpacity: 0.28, ringColor: 0xef4444, withBeacon: true });
       scene.add(measureEndGlow);
-
-      const res = findShortestStreetPath(measureStartObj, measureEndObj);
-      lastMeasureBlocked = !!res.disconnected;
-      renderAnimatedMeasurePath(res);
-
-      const distStr = res.disconnected
-        ? 'Blocked'
-        : (res.dist >= 1000 ? `${(res.dist / 1000).toFixed(2)} km` : `${res.dist.toFixed(1)} m`);
-      const walkMin = Math.max(1, Math.round(res.dist / 80));
-      const driveSec = Math.max(5, Math.round(res.dist / 8.33));
-      if (mResultBox) mResultBox.hidden = false;
-      if (mAEl) mAEl.textContent = getObjDisplayName(measureStartObj);
-      if (mBEl) mBEl.textContent = getObjDisplayName(measureEndObj);
-      if (mDistEl) mDistEl.textContent = distStr;
-      if (mMetaEl) mMetaEl.textContent = res.disconnected
-        ? `Route: ${res.mode}`
-        : `Route: ${res.mode} · 🚶 ~${walkMin} min · 🚗 ~${driveSec}s`;
-      if (mDirectEl) mDirectEl.textContent = `Direct: ${res.directDist.toFixed(1)} m`;
-      updateMeasureStatus();
+      applyGpsRouteResult(findShortestStreetPath(measureStartObj, measureEndObj));
     }
   }, true);
 
