@@ -1803,17 +1803,37 @@ function patchFocus(){
 const patchDist = (m, x, z) => Math.hypot(Math.max(m[0] - x, 0, x - m[2]), Math.max(m[1] - z, 0, z - m[3]));
 
 // which patches the view holds: the built ones near where you look, nearest first
+function evictPatchFor(targetDist,incomingBytes=0,excludeId=null,reserveSlot=false){
+  if(!PATCHES)return false;const t=controls.target;let evicted=false;
+  for(;;){const {count,bytes}=loadedPatchStats(),pressure=heapPressureHigh();
+    const slotOver=count+(reserveSlot?1:0)>PATCH_MAX_LOADED,byteOver=bytes+incomingBytes>PATCH_BUDGET_BYTES;
+    if(!pressure&&!slotOver&&!byteOver)break;if(count<=1)break;
+    const candidates=[];for(const it of PATCHES.items.values())if(it.obj&&it.id!==excludeId)candidates.push({it,d:patchDist(it.m,t.x,t.z)});
+    if(!candidates.length)break;candidates.sort((a,b)=>(b.d-a.d)||((a.it.lastUsed||0)-(b.it.lastUsed||0)));
+    const victim=candidates[0];if(!pressure&&victim.d<=targetDist&&!byteOver)break;
+    unloadPatch(victim.it,{quiet:true});evicted=true;
+  }return evicted;
+}
 function patchesTick(){
-  if(!PATCHES) return;
-  const t = controls.target, want = [];
+  if(!PATCHES||webglLost)return;
+  const t=controls.target,now=performance.now(),want=[];let unloaded=false;
   for(const it of PATCHES.items.values()){
-    const d = patchDist(it.m, t.x, t.z);
-    if(it.obj && d > PATCH_FAR) unloadPatch(it);
-    else if(it.url && d < PATCH_NEAR && it.objUrl !== it.url && !it.loading) want.push([d, it]);
+    const d=patchDist(it.m,t.x,t.z);
+    if(it.obj&&d>PATCH_FAR){unloadPatch(it,{quiet:true});unloaded=true;}
+    else if(it.obj&&d<PATCH_NEAR)it.lastUsed=now;
+    if(it.url&&d<PATCH_NEAR&&it.objUrl!==it.url&&it.failedUrl!==it.url&&!it.loading)want.push([d,it]);
   }
-  want.sort((a, b) => a[0] - b[0]);
-  for(const [, it] of want){
-    if(PATCHES.loading >= PATCH_LOADS) break;
+  if(heapPressureHigh()&&evictPatchFor(0,0))unloaded=true;
+  if(unloaded){groundVis();patchLamps();heavyLod?.release?.();batchDraw?.dispose?.();occlusion?.reset?.();renderer?.renderLists?.dispose?.();bvhFor=null;poolAt=null;}
+  want.sort((a,b)=>a[0]-b[0]);
+  for(const [d,it] of want){
+    if(PATCHES.loading>=PATCH_LOADS)break;
+    const {count,bytes}=loadedPatchStats();
+    if(count+PATCHES.loading>=PATCH_MAX_LOADED||bytes>=PATCH_BUDGET_BYTES||heapPressureHigh()){
+      evictPatchFor(d,0,it.id,true);
+      const after=loadedPatchStats();
+      if(after.count+PATCHES.loading>=PATCH_MAX_LOADED&&after.count>0)continue;
+    }
     loadPatch(it);
   }
 }
@@ -1823,27 +1843,32 @@ async function loadPatch(it){
   it.loading = true; P.loading++;
   try{
     const gltf = await new GLTFLoader().loadAsync(url);
-    if(PATCHES !== P){ gltf.scene.traverse(o => { if(o.geometry) o.geometry.dispose(); }); return; }
-    await loadRelief(gltf);
-    // one material of each name: the one already in the view, or this one kept for the others
-    const spare = new Set();
+    if(PATCHES!==P||P.cancelled||webglLost||patchDist(it.m,controls.target.x,controls.target.z)>PATCH_FAR){disposeDetachedScene(gltf.scene,PATCHES===P?P:null);return;}
+    const spare=new Set(),newMats=new Set();
     gltf.scene.traverse(o => {
       if(!o.isMesh) return;
       const swap = m => {
         const have = P.mats.get(m.name);
-        if(have && have !== m){ spare.add(m); return have; }
-        if(!have) P.mats.set(m.name, m);
+        if(have&&have!==m){spare.add(m);return have;}
+        if(!have){P.mats.set(m.name,m);newMats.add(m);}
         return m;
       };
       o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
     });
-    for(const m of spare) disposeMaterial(m);
+    if(newMats.size)await loadRelief(gltf,{onlyMats:newMats});
+    if(PATCHES!==P||P.cancelled||webglLost||patchDist(it.m,controls.target.x,controls.target.z)>PATCH_FAR){
+      for(const m of newMats)if(P.mats.get(m.name)===m)P.mats.delete(m.name);
+      disposeDetachedScene(gltf.scene,PATCHES===P?P:null);
+      prunePatchMaterials(new Set([...spare,...newMats]),PATCHES===P?P:null);return;
+    }
+    if(spare.size){const {keepTex,keepSrc}=buildKeepSets(P.mats.values());for(const m of spare)disposeMaterialSafe(m,keepTex,keepSrc);}
     prepare(gltf.scene);
     gltf.scene.name = 'patch_' + it.id;
     const old = it.obj;
     world.add(gltf.scene);
-    it.obj = gltf.scene; it.objUrl = url;
-    if(old) dropPatchObject(old);
+    it.obj=gltf.scene;it.objUrl=url;it.bytes=estimateObjectBytes(gltf.scene);it.lastUsed=performance.now();
+    if(old)dropPatchObject(old);
+    evictPatchFor(patchDist(it.m,controls.target.x,controls.target.z),0,it.id);
     groundVis();
     try{
       const r = await fetch(url.replace(/\.glb$/, '.json'));
@@ -1855,33 +1880,29 @@ async function loadPatch(it){
   }catch(e){
     it.failedUrl = url;
   }finally{
-    it.loading = false; P.loading--;
-    if(PATCHES === P) patchesTick();
+    it.loading=false;P.loading--;
+    if(PATCHES===P&&!webglLost)patchesTick();
   }
 }
 
 function dropPatchObject(obj){
   world.remove(obj);
   const mats = new Set();
-  obj.traverse(o => { if(o.geometry) o.geometry.dispose(); if(o.isMesh) for(const m of [].concat(o.material)) mats.add(m); });
-  // a material no patch in the view uses any more, from settings the view no longer builds with
-  const used = new Set();
-  world.traverse(o => { if(o.isMesh) for(const m of [].concat(o.material)) used.add(m); });
-  for(const m of mats) if(!used.has(m) && ![...PATCHES.mats.values()].includes(m)) disposeMaterial(m);
+  obj.traverse(o=>{if(o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose?.();}if(o.isMesh)for(const m of [].concat(o.material||[]))if(m)mats.add(m);});
+  if(PATCHES?.oldMats)for(const m of PATCHES.oldMats)mats.add(m);
+  prunePatchMaterials(mats,PATCHES);
 }
 
-function unloadPatch(it){
-  dropPatchObject(it.obj);
-  it.obj = null; it.objUrl = null; it.lamps = [];
-  groundVis();
-  patchLamps();
-  bvhFor = null; poolAt = null;
+function unloadPatch(it,opts){
+  if(!it.obj)return;dropPatchObject(it.obj);
+  it.obj=null;it.objUrl=null;it.lamps=[];it.bytes=0;it.lastUsed=0;
+  if(!opts?.quiet){groundVis();patchLamps();heavyLod?.release?.();batchDraw?.dispose?.();occlusion?.reset?.();renderer?.renderLists?.dispose?.();bvhFor=null;poolAt=null;}
 }
 
 // the street lamps of the patches in the view
 function patchLamps(){
-  const all = [];
-  for(const it of PATCHES.items.values()) if(it.obj) all.push(...it.lamps);
+  if(!PATCHES)return;const all=[];
+  for(const it of PATCHES.items.values())if(it.obj)all.push(...it.lamps);
   buildLamps(all);
 }
 
