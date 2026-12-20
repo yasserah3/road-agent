@@ -233,7 +233,7 @@ const CLOUDS = (() => {
 const saveClouds = () => { try{ localStorage.setItem('rta.view3d.clouds', JSON.stringify(CLOUDS)); }catch(e){} };
 let envScene, pmrem, envRT = null, nightTex = null, stars = null, ground, skyNow = null, skyToken = 0, sunBase = 1,linkedFov=null,linkedTimes=null;
 let sun, hemi, world = null, lamps = null, time = 'day', radius = 300, centre = new THREE.Vector3();
-let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, decals3D = null, clouds3D = null, trafficAt = 0, webExporting = false, modelExporting = false;
+let visible = false, running = false, webglLost = false, poolAt = null, photo = null, busy = false, trafficPanel = null, decals3D = null, clouds3D = null, trafficAt = 0, webExporting = false, modelExporting = false;
 
 // ----------------------------------------------------------------- set up
 function init(){
@@ -250,9 +250,21 @@ function init(){
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;   // three.js r180+ removed PCFSoftShadowMap (a pass that skips the shadow update then built shaders without shadows); softness comes from shadow.radius
   renderer.domElement.style.display = 'block';
+  renderer.domElement.addEventListener('webglcontextlost', e => {
+    e.preventDefault(); webglLost = true; running = false; endDots();
+    heavyLod?.release?.(); batchDraw?.dispose?.(); occlusion?.reset?.(); renderer?.renderLists?.dispose?.();
+    if(PATCHES) for(const it of PATCHES.items.values()) if(it.obj) unloadPatch(it,{quiet:true});
+    note('Graphics memory ran out (WebGL context lost). Cached patches and previews were released; waiting for restoration…',true);
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    webglLost=false; accDirty=true; bvhFor=null; poolAt=null; renderer.resetState();
+    if(visible&&!document.hidden&&!running){running=true;requestAnimationFrame(loop);}
+    if(PATCHES){note('Graphics context restored. Reloading nearby patches…');patchesTick();}
+  });
   host.appendChild(renderer.domElement);
 
   scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0b1120);
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
   const origUpdateCameraProj = camera.updateProjectionMatrix.bind(camera);
   camera._ortho = { active: false, halfH: 25 };
@@ -626,7 +638,7 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
-document.addEventListener('visibilitychange',()=>{keys.clear();trafficAt=0;if(!document.hidden&&visible&&!running){running=true;requestAnimationFrame(loop);}});
+document.addEventListener('visibilitychange',()=>{keys.clear();trafficAt=0;if(!document.hidden&&visible&&!running&&!webglLost){running=true;requestAnimationFrame(loop);}});
 
 // a step of walking, at a pace that suits the height: slow in the street, fast from above
 function walk(){
@@ -815,7 +827,9 @@ function setTime(name, render = true){
     sun.intensity = sunBase * LIGHT.sun;
     // exposed as the time of day it stands for (Strength then brightens or darkens it)
     const kind = SKY_KINDS[h.kind] || SKY_KINDS.day;
-    const exposure = kind.exposure || kind.bias * Math.PI / Math.max(h.level * h.scale, 1e-6);
+    const rawLevel=Number(h.level)*Number(h.scale);
+    const rawExposure=kind.exposure||(Number.isFinite(rawLevel)&&rawLevel>1e-4?kind.bias*Math.PI/rawLevel:1.0);
+    const exposure=THREE.MathUtils.clamp(Number.isFinite(rawExposure)?rawExposure:1.0,0.002,4.0);
     renderer.toneMappingExposure = exposure;
     setBloom(t, exposure);
     msg.textContent = '';
@@ -835,8 +849,9 @@ function setTime(name, render = true){
     sun.color.set(t.color);
     sunBase = t.sun * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
-    renderer.toneMappingExposure = t.exposure;
-    setBloom(t, t.exposure);
+    const exposure=THREE.MathUtils.clamp(Number.isFinite(Number(t.exposure))?Number(t.exposure):1.0,0.002,4.0);
+    renderer.toneMappingExposure=exposure;
+    setBloom(t,exposure);
     return;
   }
   // dawn and day: Blender's sky, worked out the first time
@@ -3981,7 +3996,7 @@ async function bakeOne(label = ''){
 }
 
 function loop(){
-  if(!visible||document.hidden){ running = false;trafficAt=0; return; }
+  if(!visible||document.hidden||webglLost){ running = false;trafficAt=0; return; }
   if(FPS.on) fpsTick();
   if(document.querySelector('dialog[open] .studio-canvas')){trafficAt=0;requestAnimationFrame(loop);return;}
   // Keep the captured view still and let packaging use the CPU/GPU budget. UI
