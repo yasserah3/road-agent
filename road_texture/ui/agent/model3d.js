@@ -91,7 +91,9 @@ export async function approveModelPreview(model, status = () => {}) {
   if (!sceneId) return { cancelled: true };
   if (window.rtaSceneAPI?.current?.id !== sceneId) {
     document.querySelector('.tabs .tab[data-tab="view3d"]')?.click();
-    await window.rtaSceneAPI?.open?.(sceneId);
+    for (let i = 0; i < 80 && !window.rtaSceneAPI?.open; i++) await new Promise(resolve => setTimeout(resolve, 100));
+    if (!window.rtaSceneAPI?.open) throw new Error('The 3D scene editor did not finish opening.');
+    await window.rtaSceneAPI.open(sceneId);
   }
   const blob = await (await fetch(model.glb_url)).blob();
   const file = new File([blob], (model.name || 'model').replace(/[^\\w.-]+/g, '_') + '.glb', { type: 'model/gltf-binary' });
@@ -121,7 +123,7 @@ export async function downloadModelPreview(model) {
     box.querySelector('[data-save]').onclick = () => finish(box.querySelector('input:checked')?.value || 'glb');
   });
   if (!format) return;
-  const url = '/api/agent/model3d/download/' + encodeURIComponent(model.id) + '?format=' + encodeURIComponent(format);
+  const url = '/api/agent/model3d/download/' + encodeURIComponent(model.id) + '?format=' + encodeURIComponent(format) + '&name=' + encodeURIComponent(model.name || '3d-model');
   const response = await fetch(url);
   if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || 'The model ZIP could not be prepared.'); }
   const blob = await response.blob(), href = URL.createObjectURL(blob);
