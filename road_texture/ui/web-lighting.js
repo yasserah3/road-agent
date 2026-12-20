@@ -1066,7 +1066,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   const onLightKey = e => {
     if (e.key === 'Escape' && $('lightingPanel') && !$('lightingPanel').hidden) setLightOpen(false);
   };
-  document.addEventListener('pointerdown', onLightOutside, true);
+  document.addEventListener?.('pointerdown', onLightOutside, true);
   window.addEventListener('keydown', onLightKey);
   // Staggered background warm-up: pre-computes physical skies + PMREM env maps and any baked
   // maps with breathing room between each step so page startup stays smooth and time clicks are instant.
@@ -1228,7 +1228,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     generated=null;restore();
   }
   applyWeather();
-  const dispose=()=>{disposed=true;document.removeEventListener('pointerdown',onLightOutside,true);window.removeEventListener('keydown',onLightKey);stopAnim();revision++;clearTimeout(timer);scheduler?.dispose();pmrem?.dispose?.();if(rain){scene.remove(rain);rain.geometry.dispose();rain.material.dispose();rain=null;}uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values())disposeSkyEntry(value);physicalCache.clear();for(const value of skyCache.values())disposeSkyEntry(value);skyCache.clear();};
+  const dispose=()=>{disposed=true;document.removeEventListener?.('pointerdown',onLightOutside,true);window.removeEventListener?.('keydown',onLightKey);stopAnim();revision++;clearTimeout(timer);scheduler?.dispose();pmrem?.dispose?.();if(rain){scene.remove(rain);rain.geometry.dispose();rain.material.dispose();rain=null;}uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values())disposeSkyEntry(value);physicalCache.clear();for(const value of skyCache.values())disposeSkyEntry(value);skyCache.clear();};
   const applyLevelLightingRules = async (rules = null) => {
     const allowedTimes = Array.isArray(rules?.times) ? new Set(rules.times) : null;
     const allowedHdris = Array.isArray(rules?.hdris) ? new Set(rules.hdris) : null;
