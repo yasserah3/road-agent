@@ -33,6 +33,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+import zipfile
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -609,3 +610,34 @@ def register(app, work: Path):
         if not path.is_file():
             raise HTTPException(404, "No such file.")
         return FileResponse(path, media_type="model/gltf-binary" if name.endswith(".glb") else "image/png")
+
+    @app.get("/api/agent/model3d/download/{mid}")
+    def agent_model3d_download(mid: str, format: str = "glb", name: str = "3d-model"):
+        """Download one generated model as a ZIP containing the chosen format and a textures folder."""
+        if not re.fullmatch(r"[0-9a-f]{12}", mid):
+            raise HTTPException(404, "No such model.")
+        fmt = str(format or "").lower()
+        if fmt not in ("fbx", "obj", "glb"):
+            raise HTTPException(400, "Choose FBX, OBJ or GLB.")
+        glb = MB.out_dir(work) / mid / "model.glb"
+        if not glb.is_file():
+            raise HTTPException(404, "The generated 3D model is no longer available.")
+        stem = re.sub(r"[^\\w .()+,'&-]+", "_", str(name or "3d-model"), flags=re.UNICODE).strip(" .")[:100] or "3d-model"
+        out_dir = Path(work) / "agent" / "model3d" / "exports"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = out_dir / (mid + "_" + fmt + ".zip")
+        try:
+            from app import formats as FMT
+            if fmt in ("fbx", "obj"):
+                FMT.convert(str(glb), str(out), fmt, stem, False, False, "+y", "textures")
+            else:
+                model = FMT.read_glb(str(glb))
+                with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+                    archive.write(glb, stem + ".glb")
+                    ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" }
+                    for index, (raw, mime) in enumerate(model.get("images", []), 1):
+                        archive.writestr(f"textures/texture_{index:03d}{ext.get(mime, '.bin')}", raw)
+        except Exception as exc:
+            out.unlink(missing_ok=True)
+            raise HTTPException(500, f"Could not package the {fmt.upper()} model: {exc}")
+        return FileResponse(out, media_type="application/zip", filename=stem + ".zip")
