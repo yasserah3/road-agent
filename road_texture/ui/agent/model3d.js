@@ -89,6 +89,7 @@ export async function approveModelPreview(model, status = () => {}) {
   let sceneId = window.rtaSceneAPI?.current?.id || null;
   if (!sceneId) sceneId = await chooseTargetScene();
   if (!sceneId) return { cancelled: true };
+  document.querySelector('.tabs .tab[data-tab="view3d"]')?.click();
   if (window.rtaSceneAPI?.current?.id !== sceneId) {
     document.querySelector('.tabs .tab[data-tab="view3d"]')?.click();
     for (let i = 0; i < 80 && !window.rtaSceneAPI?.open; i++) await new Promise(resolve => setTimeout(resolve, 100));
@@ -259,7 +260,7 @@ async function windowImage(s) {
   const keep = ['none', 'openai', 'stability', 'custom', 'a1111', 'comfyui'];
   const p0 = g.provider && g.provider !== 'none' ? g.provider : 'openai';
   const box = shell('Image model', `
-    <p class="gx-note">The agent first makes a picture of what you ask for with this image model${s.ready.api3d ? `, then turns it into a 3D model with ${esc(s.names[s.provider])}` : ' (set up a 3D API too and the picture is turned into 3D)'}. Online services need your own key; a model on this PC (Automatic1111 / Forge, ComfyUI) is free.</p>
+    <p class="gx-note">The agent first makes a picture of what you ask for with this image model${s.ready.api3d ? `, then turns it into a 3D model with ${esc(s.names[s.provider])}` : ' (set up a 3D API too and the picture is turned into 3D)'}. 3D results appear as an interactive chat preview before you approve import or save. Online services need your own key; a model on this PC (Automatic1111 / Forge, ComfyUI) is free.</p>
     <label>Service<select data-f="provider">${keep.map(k => `<option value="${k}"${k === p0 ? ' selected' : ''}>${esc(k === 'custom' ? 'Custom model / address…' : G.PROVIDER_NAMES[k])}</option>`).join('')}</select></label>
     <div data-p="openai">${keyField('openai', 'OpenAI API key', g.keys_set.openai)}${modelField('im_openai', 'Model', IMAGE_MODELS.openai, g.models.openai)}</div>
     <div data-p="stability">${keyField('stability', 'Stability AI API key', g.keys_set.stability)}${modelField('im_stability', 'Model', IMAGE_MODELS.stability, g.models.stability)}</div>
