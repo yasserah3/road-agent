@@ -3259,9 +3259,10 @@ async function singleTextureRelief(m, r, parser){
   useSingleTextureRelief(m, r);
 }
 const RELIEF_U = { reliefScale: { value: LIGHT.relief }, reliefFar: { value: 40 } };
-async function loadRelief(gltf, { layoutSurface = false } = {}){
+async function loadRelief(gltf, { layoutSurface = false, onlyMats = null } = {}){
   const mats = new Set();
-  gltf.scene.traverse(o => { if(o.isMesh) for(const m of [].concat(o.material)) mats.add(m); });
+  if(onlyMats){for(const m of onlyMats)if(m)mats.add(m);}
+  else gltf.scene.traverse(o=>{if(o.isMesh)for(const m of [].concat(o.material))mats.add(m);});
   const tex = async (i, srgb) => { const t = await gltf.parser.getDependency('texture', i); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
   await Promise.all([...mats].map(async m => {
     await applyHeightBump(m, gltf.parser);                         // ordinary height detail remains a bump map, not POM
