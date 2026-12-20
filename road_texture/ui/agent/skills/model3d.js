@@ -28,8 +28,8 @@ export const model3dSkills = [
   {
     id: 'model.make', name: '3D model from a sentence', cat: 'objects', anyAct: true,
     acts: ['make', 'create', 'build', 'generate', 'design', 'model', 'produce', 'craft', 'give', 'need', 'want'],
-    summary: 'A textured 3D model from a sentence, added to the scene as layers: “make a modern 3-seater sofa 2.4 m wide in grey”, “build a modern two storey villa with a pool”, “generate a 3D model of a sci-fi crate”. The button next to the message box chooses who makes it: the built-in Agent (Sculta, free, offline), a 3D API (Meshy, Tripo, Rodin or your own) or an image API.',
-    how: 'The built-in Agent reads the sentence (the object, sizes in m / cm, counts, colours, “high detail”) into a spec, writes a Sculta script from its recipe, checks the model (watertight, no overlapping parts), unwraps the UVs and puts the program’s own textures on every part. A 3D API gets the sentence (or the picture of an image model) and its textured GLB is imported the same way. Every part becomes a layer of the scene “Agent models”.',
+    summary: 'Creates a textured 3D model and shows an interactive preview in the chat. Approve it to add it to a scene, or download it as a ZIP containing the chosen model format and textures.',
+    how: 'The model is generated first and remains separate from the open scene. The chat shows an orbitable 3D preview with Approve & add to scene and Download ZIP actions. No scene is created or changed before approval.',
     params: [{ name: 'text', type: 'text', label: 'What to make' }],
     match(frame, ctx) {
       const t = whole(frame, ctx);
@@ -67,16 +67,13 @@ export const model3dSkills = [
         return { text: `Made a picture with ${r.provider_name}${r.model ? ' · ' + r.model : ''}. A 3D model needs a 3D API too: press the model button → “3D API” and say it again.`, image, value: image, offer: offerSource('api3d', 'Set up a 3D API'),
           changes: [{ what: 'AI picture', from: '—', to: r.name }] };
       }
-      ctx.progress?.('Adding it to the scene', 0.96);
-      let placed;
-      try { placed = await M3.placeModel(r.glb_url, r.name, m => ctx.progress?.(m), r.size); }
-      catch (e) { return { ok: false, text: `The model was made (${r.provider_name}) but could not be added to the scene: ${e.message}` }; }
       const bits = r.source === 'agent'
         ? [`${r.parts} parts`, r.watertight ? 'watertight' : 'not watertight', r.lint?.length ? `lint: ${r.lint.join(', ')}` : 'no overlaps', `${r.textured_parts} textured`, `${(r.ms / 1000).toFixed(1)} s`]
         : [`${r.model || 'default model'}`, `${(r.ms / 1000).toFixed(0)} s`, r.bytes ? `${(r.bytes / 1048576).toFixed(1)} MB` : ''].filter(Boolean);
       ctx.mood?.('happy');
-      return { text: `Made “${r.name}” with ${r.provider_name} (${bits.join(' · ')}) and added it to the scene “Agent models”${placed.objects ? ` as ${plural(placed.objects, 'layer')}` : ''}.${r.source === 'agent' ? '' : ' Say “make the sofa bigger” or “move the sofa” to change it like any other object.'}`,
-        changes: [{ what: '3D model', from: '—', to: r.name }], value: r, offer: { label: 'Show it in 3D', skill: 'model.show', args: { scene: placed.sceneId } } };
+      return { text: `Made “${r.name}” with ${r.provider_name} (${bits.join(' · ')}). Review the interactive preview below. It has not been added to any scene yet.`,
+        changes: [{ what: 'Generated 3D model', from: 'Not in scene', to: 'Preview ready' }],
+        modelPreview: { id: r.id, name: r.name, glb_url: r.glb_url, source: r.source, provider_name: r.provider_name, size: r.size || null } };
     },
   },
   {
