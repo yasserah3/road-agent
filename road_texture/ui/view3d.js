@@ -1674,12 +1674,14 @@ const patchLine = s => s.prepared === false && !s.ready ? 'preparing the whole m
   : `${s.ready} of ${s.total} patches built`;
 
 function endPatches(){
-  if(!PATCHES) return;
-  clearInterval(PATCHES.timer);
-  controls.removeEventListener('change', PATCHES.onMove);
-  if(PATCHES.job) PATCHES.job.done(true, 'stopped: another scene');
-  for(const m of PATCHES.mats.values()) disposeMaterial(m);
-  if(PATCHES.flatMat){ if(PATCHES.flatMat.map) PATCHES.flatMat.map.dispose(); PATCHES.flatMat.dispose(); }
+  if(!PATCHES)return;
+  const P=PATCHES;P.cancelled=true;clearInterval(P.timer);controls.removeEventListener('change',P.onMove);
+  if(P.job)P.job.done(true,'stopped: another scene');
+  const mats=new Set(P.mats.values());for(const m of P.oldMats||[])mats.add(m);
+  for(const m of mats)disposeMaterialSafe(m);
+  P.mats.clear();P.oldMats?.clear?.();
+  if(P.flat)P.flat.traverse(o=>{if(o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose?.();}});
+  if(P.flatMat){if(P.flatMat.map){P.flatMat.map.dispose();P.flatMat.map.source?.data?.close?.();}P.flatMat.dispose();}
   PATCHES = null;
   endDots();
   buildPicking = false; host.style.cursor = ''; markBuildPoint(null); buildFromUI();
@@ -1932,9 +1934,9 @@ function dotTexture(){
   return dotTex;
 }
 
-function dotMaterial(size){
+function dotMaterial(size,building=0){
   const m = new THREE.PointsMaterial({ size, sizeAttenuation: true, vertexColors: true, alphaMap: dotTexture(), alphaTest: 0.5 });
-  m.userData.uBuild = { value: 0 };
+  m.userData.uBuild = { value: building };
   m.onBeforeCompile = sh => {
     sh.uniforms.uBuild = m.userData.uBuild;
     for(const k of Object.keys(DOTS_U)) sh.uniforms[k] = DOTS_U[k];
@@ -1959,7 +1961,7 @@ function dotMaterial(size){
 		float band = 1.0 - smoothstep( 0.0, 0.06, abs( s - 0.5 ) );
 		diffuseColor.rgb = diffuseColor.rgb * ( 1.0 + 0.25 * uBuild * sin( uTime * 2.5 ) ) + uBuild * band * vec3( 0.45, 0.9, 1.0 );
 	}
-	diffuseColor.rgb *= uLift;                                    // the same on screen by day or night`);
+	diffuseColor.rgb = clamp(diffuseColor.rgb * uLift, vec3(0.0), vec3(6.0)); // cap shader brightness`);
   };
   m.customProgramCacheKey = () => 'dots1';
   return m;
@@ -1975,17 +1977,18 @@ async function loadDots(gid){
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
   const pos = new Float32Array(buf, 4 + n, head.count * 3), col = new Uint8Array(buf, 4 + n + head.count * 12, head.count * 3);
   const group = new THREE.Group(); group.name = 'Map as dots';
+  const idleMat=dotMaterial(head.spacing_m*1.25,0),buildMat=dotMaterial(head.spacing_m*1.25,1);
   const cells = new Map();
   for(const c of head.cells){
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos.subarray(c.start * 3, (c.start + c.count) * 3), 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col.subarray(c.start * 3, (c.start + c.count) * 3), 3, true));
     geo.computeBoundingSphere();
-    const pts = new THREE.Points(geo, dotMaterial(head.spacing_m * 1.25));
+    const pts = new THREE.Points(geo, idleMat);
     pts.name = 'dots_' + c.id; pts.frustumCulled = true;
     group.add(pts); cells.set(c.id, pts);
   }
-  return { gid, head, group, cells, building: new Set(), all: false };
+  return { gid, head, group, cells, idleMat, buildMat, building: new Set(), all: false };
 }
 
 // the map as dots while it is built: shown at once (the server makes them in seconds)
@@ -2011,9 +2014,11 @@ async function showDots(gid, all, early){
 }
 
 function disposeDots(d){
-  if(!d || !d.group) return;
-  d.group.traverse(o => { if(o.isPoints){ o.geometry.dispose(); o.material.dispose(); } });
-  if(d.group.parent) d.group.parent.remove(d.group);
+  if(!d)return;
+  if(d.group){d.group.traverse(o=>{if(o.isPoints&&o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose();}});
+    if(d.group.parent)d.group.parent.remove(d.group);d.group=null;}
+  d.idleMat?.dispose?.();d.buildMat?.dispose?.();d.idleMat=null;d.buildMat=null;d.cells?.clear?.();
+  renderer?.renderLists?.dispose?.();
 }
 
 function endDots(){
@@ -2029,7 +2034,8 @@ function groundVis(){
     for(const [id, pts] of DOTS.cells){
       const it = PATCHES && PATCHES.items.get(id);
       pts.visible = !(it && it.obj);
-      pts.material.userData.uBuild.value = DOTS.all || (it && it.state === 'building') ? 1 : 0;
+      const nextMat=(DOTS.all||(it&&it.state==='building'))?DOTS.buildMat:DOTS.idleMat;
+      if(nextMat&&pts.material!==nextMat)pts.material=nextMat;
     }
   }
   if(PATCHES) for(const sq of PATCHES.flat.children){
@@ -2068,7 +2074,8 @@ function buildFromUI(){
 function dotsTick(){
   if(!DOTS || !DOTS.group) return;
   DOTS_U.uTime.value = performance.now() / 1000;
-  DOTS_U.uLift.value = 1 / Math.max(renderer.toneMappingExposure, 1e-3);
+  const exp=Number.isFinite(renderer?.toneMappingExposure)?renderer.toneMappingExposure:1;
+  DOTS_U.uLift.value=THREE.MathUtils.clamp(1/Math.max(exp,1e-2),0.1,40);
 }
 
 // the parts of the model the server builds again on their own (app/model3d.py)
