@@ -39,7 +39,10 @@ import numpy as np
 from app import lanes as LN
 
 PATCH_M = 1000.0          # a patch's side (metres)
-WORKER_GB = 1.5           # what a worker may take at most (1.4 GB measured on a 12 x 9 km city at 2.5 m a pixel)
+WORKER_GB = 1.5           # measured peak working set per patch process
+WORKER_RESERVE_GB = 3.0    # leave this much physical memory for the OS and the web server
+MAX_PATCH_WORKERS = 3      # hard ceiling; each process can hold a large map's working arrays
+WORKER_MAX_JOBS = 4        # recycle processes periodically to return allocator/mmap memory to the OS
 MARGIN_M = 100.0          # built with this much of its neighbours around it, then cut to its square
 BIG_KM2 = 4.0             # maps bigger than this are built in patches
 
@@ -465,12 +468,20 @@ def free_gb():
 
 
 def workers():
-    """How many patches to build at once: all cores but one, as many as the free memory holds (2 GB kept back)."""
+    """A bounded worker count, limited by CPU, free RAM and an explicit hard ceiling."""
     n = max(1, (os.cpu_count() or 2) - 1)
+    cap = min(n, MAX_PATCH_WORKERS)
+    requested = os.environ.get("ROAD_AGENT_PATCH_WORKERS")
+    if requested:
+        try:
+            cap = min(cap, max(1, int(requested)))
+        except (TypeError, ValueError):
+            pass
     gb = free_gb()
     if gb is None:
-        return min(n, 4)
-    return max(1, min(n, int((gb - 2.0) / WORKER_GB)))
+        return max(1, min(cap, 2))
+    memory_slots = max(1, int(max(0.0, gb - WORKER_RESERVE_GB) / WORKER_GB))
+    return max(1, min(cap, memory_slots))
 
 
 class Pool:
@@ -483,7 +494,7 @@ class Pool:
     """
 
     def __init__(self, n=None, module="app.patches"):
-        self.n = n or workers()
+        self.n = max(1, min(int(workers() if n is None else n), MAX_PATCH_WORKERS))
         self.module = module                  # the workers' module (python -m <module> --worker)
         self.lock = threading.Condition()
         self.queue = []                       # [job]: {"key", "fn": callable(result) , "task": dict}
@@ -522,6 +533,11 @@ class Pool:
         with self.lock:
             return list(self.queue)
 
+    def status(self):
+        """A lightweight snapshot for the viewer's progress/status panel."""
+        with self.lock:
+            return {"workers": self.n, "active": len(self.busy), "queued": len(self.queue)}
+
     def _run(self, k):
         while True:
             with self.lock:
@@ -541,7 +557,20 @@ class Pool:
                 if not line:
                     raise RuntimeError("the worker stopped (out of memory?)")
                 res = json.loads(line)
+                recycle = bool(res.pop("_recycle_worker", False))
                 res.setdefault("seconds", round(time.time() - t0, 1))
+                if recycle:
+                    # The child has flushed its final result and is exiting. Reap it
+                    # now; the next queued patch gets a fresh address space.
+                    try:
+                        p.stdin.close()
+                        p.wait(timeout=5)
+                    except Exception:
+                        try:
+                            p.kill()
+                        except Exception:
+                            pass
+                    self.procs[k] = None
             except Exception as e:
                 res = {"ok": False, "error": str(e)}
                 try:
@@ -560,14 +589,17 @@ class Pool:
 
 
 def _worker():
-    """A worker's loop: one job a line in, one answer a line out."""
+    """One process builds a bounded number of jobs, then exits to return memory to the OS."""
+    import gc
     out = sys.stdout
     sys.stdout = sys.stderr                             # anything printed while building goes to the log
+    completed = 0
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
         t0 = time.time()
+        task = info = None
         try:
             task = json.loads(line)
             if task.get("kind") == "prepare":
@@ -586,9 +618,20 @@ def _worker():
             ans["peak_gb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2)
         except Exception:
             pass
+        completed += 1
+        recycle = completed >= WORKER_MAX_JOBS
+        if recycle:
+            ans["_recycle_worker"] = True
         ans["seconds"] = round(time.time() - t0, 1)
         out.write(json.dumps(ans, default=str) + "\n")
         out.flush()
+        # Drop references to the completed patch before collecting. The shared
+        # read-only .npy maps and args cache remain reusable until this process
+        # is recycled; the OS releases everything when it exits.
+        del task, info, ans
+        gc.collect()
+        if recycle:
+            break
 
 
 if __name__ == "__main__" and "--worker" in sys.argv:

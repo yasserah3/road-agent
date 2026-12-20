@@ -20,9 +20,11 @@ import struct
 import numpy as np
 from scipy import ndimage as ndi
 
-MAX_POINTS = 2_500_000      # the map's dots at most (about 38 MB to the browser, 30 MB on the graphics card)
+MAX_POINTS = 1_200_000      # terrain/road dots; keep the preview payload bounded
 MIN_SPACING_M = 0.5         # and never closer than this
-OBJECT_POINTS = 400_000     # the objects' dots at most
+OBJECT_POINTS = 150_000     # separate, bounded budget for placed-object dots
+OBJECT_INSTANCES_MAX = 12_000  # prevents thousands of tiny instances exceeding the point budget
+MAX_AREA_M2 = 36_000_000    # skip point clouds beyond 36 km²; use the far ground texture instead
 OBJECT_COLOUR = (96, 150, 84)
 
 
@@ -94,6 +96,11 @@ def build(road, colours, mpp, patch_m, sidewalk_m=None, sidewalk_h=None, block_h
     x, y, z, rgb = x[keep], y[keep], z[keep], rgb[keep]
     # the objects: a cloud on the ellipsoid filling each one's box, about as dense as the map's dots
     if objects:
+        # Keep object samples spatially distributed while bounding the temporary
+        # list of ellipsoids and the minimum eight points emitted per instance.
+        if len(objects) > OBJECT_INSTANCES_MAX:
+            step = int(math.ceil(len(objects) / OBJECT_INSTANCES_MAX))
+            objects = objects[::step][:OBJECT_INSTANCES_MAX]
         so = max(0.25, s / 2)
         sizes = []
         for (ox, oy, ang, w, d, h, stand) in objects:
