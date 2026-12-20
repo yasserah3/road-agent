@@ -1545,14 +1545,23 @@ window.openLargeRoadScene=async(doc,ids)=>{
     if(state.cancelled||LARGE_ROAD_SCENE!==state)return;
     try{
       const response=await fetch('/api/large-areas/'+state.id);if(!response.ok)throw new Error('Could not read road project progress');const latest=await response.json();
+      let changed=false;
       for(const patch of latest.patches){
         if(state.cancelled||LARGE_ROAD_SCENE!==state)return;
         if(!state.wanted.has(patch.id)||patch.model_state!=='ready'||patch.model_revision!==latest.revision||state.loaded.get(patch.id)?.url===patch.model)continue;
-        const gltf=await new GLTFLoader().loadAsync(patch.model);if(state.cancelled){disposeAreaModel(gltf.scene);return;}
-        const old=state.loaded.get(patch.id);if(old){world.remove(old.root);disposeAreaModel(old.root);}
-        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[],traffic=[];try{const r=await fetch(patch.model.replace('.glb','.json')),report=await r.json();lamps=report.lamps||[];traffic=report.traffic||[];}catch(_){}
-        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,lamps,traffic});buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));trafficPanel?.setScene('generated',[...state.loaded.values()].flatMap(p=>p.traffic||[]));
+        while(state.loaded.size>=PATCH_MAX_LOADED&&!state.loaded.has(patch.id)){
+          const t=controls.target;let farId=null,farD=-1;
+          for(const [id,entry] of state.loaded){const d=entry.m?patchDist(entry.m,t.x,t.z):0;if(d>farD){farD=d;farId=id;}}
+          if(!farId)break;
+          const victim=state.loaded.get(farId);state.loaded.delete(farId);world.remove(victim.root);disposeAreaModel(victim.root);changed=true;
+        }
+        const gltf=await new GLTFLoader().loadAsync(patch.model);if(state.cancelled||LARGE_ROAD_SCENE!==state){disposeAreaModel(gltf.scene);return;}
+        const previous=state.loaded.get(patch.id);if(previous){world.remove(previous.root);disposeAreaModel(previous.root);}
+        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[],traffic=[];
+        try{const r=await fetch(patch.model.replace('.glb','.json')),report=await r.json();lamps=report.lamps||[];traffic=report.traffic||[];}catch(_){}
+        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,m:patch.m,lamps,traffic});changed=true;
       }
+      if(changed){buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));trafficPanel?.setScene('generated',[...state.loaded.values()].flatMap(p=>p.traffic||[]));renderer?.renderLists?.dispose?.();}
       note(`Road area: ${state.loaded.size} of ${state.wanted.size} selected patches visible. ${latest.stage}. Unfinished patches are hidden.`);
       $('#btnPhoto').disabled=!state.loaded.size;$('#btnSaveImg').disabled=!state.loaded.size;$('#btnBake').disabled=!state.loaded.size;$('#btnExportWeb').disabled=!state.loaded.size;$('#btnScene3dUpdate').disabled=false;
       builtFrom='large-area:'+doc.id;
