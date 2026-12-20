@@ -73,6 +73,10 @@ class PatchWorkerBudget(unittest.TestCase):
             state = pool.status()
             self.assertFalse(state["exclusive_active"])
             self.assertEqual(state["stages"]["decals"]["completed"], 1)
+            self.assertIn("peak_worker_gb", state["stages"]["decals"])
+            with self.assertRaisesRegex(RuntimeError, "decal failure"):
+                pool.run_exclusive("decals", lambda: (_ for _ in ()).throw(RuntimeError("decal failure")))
+            self.assertEqual(pool.status()["stages"]["decals"]["failed"], 1)
         finally:
             for proc in pool.procs:
                 if proc is not None:
