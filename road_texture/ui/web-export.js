@@ -688,6 +688,7 @@ async function viewerRuntime() {
     document.addEventListener('visibilitychange', clearKeys);
     let dragging = false, lastX = 0, lastY = 0;
     renderer.domElement.addEventListener('pointerdown', e => {
+      if(playPhotoMode)return; // OrbitControls owns orbit/pan while Photo Mode is active.
       if(floors?.handlesCamera)return;if (e.button !== 0 || (!free && e.shiftKey)) return;
       if(!free||window.__rtaSimMatEditing)navigation.beginOrbit(e.clientX,e.clientY,renderer.domElement.getBoundingClientRect());
       dragging = true; lastX = e.clientX; lastY = e.clientY; renderer.domElement.setPointerCapture(e.pointerId);
@@ -697,6 +698,7 @@ async function viewerRuntime() {
     renderer.domElement.addEventListener('lostpointercapture', () => { dragging = false; });
     const angles = new THREE.Euler(0, 0, 0, 'YXZ');
     renderer.domElement.addEventListener('pointermove', e => {
+      if(playPhotoMode)return; // Avoid competing with OrbitControls' pointer gesture handlers.
       if(floors?.handlesCamera)return;if (!dragging) return;
       if(!free||window.__rtaSimMatEditing){navigation.orbit(e.clientX-lastX,e.clientY-lastY,renderer.domElement.clientHeight);lastX=e.clientX;lastY=e.clientY;return;}
       angles.setFromQuaternion(camera.quaternion, 'YXZ');
