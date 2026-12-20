@@ -4059,7 +4059,7 @@ def _patches_pool():
     global _patch_pool
     with _patch_lock:
         if _patch_pool is None:
-            _patch_pool = PT.Pool()
+            _patch_pool = PT.shared_pool()
         return _patch_pool
 
 
@@ -4300,6 +4300,12 @@ def _patch_state(pl):
                 "ready": len(ready), "total": len(ps), "elapsed": round(time.time() - pl["started"], 1),
                 "left": round(avg * left_n / n_work, 0) if avg else None, "workers": n_work,
                 "workers_active": pool_stats["active"], "workers_waiting": pool_stats["queued"],
+                "workers_active_limit": PT.workers(),
+                "worker_jobs_completed": pool_stats.get("completed", 0),
+                "worker_jobs_failed": pool_stats.get("failed", 0),
+                "worker_peak_gb": pool_stats.get("peak_worker_gb", 0),
+                "worker_average_seconds": pool_stats.get("average_seconds"),
+                "worker_queue_by_kind": pool_stats.get("queued_by_kind", {}),
                 "worker_jobs_before_recycle": PT.WORKER_MAX_JOBS,
                 "finished": pl["finished"] is not None}
 
