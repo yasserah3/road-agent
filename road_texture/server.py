@@ -4820,13 +4820,14 @@ def coords_analysis(key: str):
 
 
 @app.post("/api/coords/analyse/{key}")
-def coords_analyse(key: str):
+def coords_analyse(key: str, specialized_workers: bool = False):
     """The satellite analysis of an area again (or for the first time)."""
     from app import sat_analysis as SA
     folder = COORDS / key
     if not re.fullmatch(r"[0-9a-f]{12}", key) or not (folder / "area.json").exists():
         raise HTTPException(404, "unknown area")
     area = json.loads((folder / "area.json").read_text())
+    area["specialized_workers"] = bool(specialized_workers)
     if not (folder / "alpha.png").exists():
         raise HTTPException(409, "make the area's alpha first")
     return {"job": SA.start(folder, area)}
