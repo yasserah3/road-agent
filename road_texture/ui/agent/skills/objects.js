@@ -596,7 +596,9 @@ export const objectSkills = [
         : 'edit';
       const namedEditor = /\b(object\s+editor|uv\s+editor|edit\s+mode|material\s+package)\b/.test(s);
       const oeOpen = !!document.querySelector('dialog.oe-dialog[open] .oe-tab');
-      if (!['edit'].includes(frame.act) && !namedEditor && !(oeOpen && (tab !== 'edit' || /\bedit\b/.test(s))) && !/\b(edit|editor|mesh|uvs?|udim|vertices|edges|faces)\b/.test(s) && !(tab === 'materials' && frame.target && /\b(for|of|in)\b/.test(s))) return null;
+      if (['create', 'make', 'build', 'generate', 'design', 'model', 'produce', 'craft'].includes(frame.act) && !namedEditor) return null;
+      const openVerb = /\b(edit|open|switch|show|view|inspect)\b/.test(s);
+      if (!['edit'].includes(frame.act) && !namedEditor && !(oeOpen && (tab !== 'edit' || /\bedit\b/.test(s))) && !/\b(edit|editor|mesh|uvs?|udim|vertices|edges|faces)\b/.test(s) && !(tab === 'materials' && openVerb && frame.target && /\b(for|of|in)\b/.test(s))) return null;
       if (oeOpen && (namedEditor || !frame.target?.words?.filter(w => !['object', 'editor', 'uv', 'mode', 'tab', 'material', 'package'].includes(w)).length)) {
         return { score: 1.92, args: { ids: [], tab }, sure: true, why: `Object editor → ${tab} tab.` };
       }
