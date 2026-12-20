@@ -3778,7 +3778,7 @@ body.rta-wm-open .rta-int-hud{display:none}
   return {
     open: () => setOpen(true),
     close: () => setOpen(false),
-    showTab,
+    showTab: setWizardView,
     refreshMaterials: () => { collectMaterials(); syncMatUI(); },
     walkMaterials,
   };
