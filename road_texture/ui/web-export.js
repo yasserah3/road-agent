@@ -939,7 +939,7 @@ async function viewerRuntime() {
         for(const row of rows){const b=document.createElement('button'),name=document.createElement('strong'),meta=document.createElement('small');b.type='button';name.textContent=row.properties?.name||row.name||'Building';meta.textContent=[row.properties?.category,row.copy_id?'Copy '+row.copy_id:''].filter(Boolean).join(' · ')||'Building';b.append(name,meta);b.onclick=async()=>{const bounds=selection?.bounds?.(row.id);if(bounds){await focusBuilding(bounds);controls.enabled=false;}};list.append(b);}
       };
       $p('.rpt-search').addEventListener('input',renderBuildings);
-      const endPhoto=()=>{if(!playPhotoMode)return;playPhotoMode=false;document.body.classList.remove('rta-play-photo');setFree(false);controls.enabled=false;};
+      const endPhoto=()=>{if(!playPhotoMode)return;playPhotoMode=false;document.body.classList.remove('rta-play-photo');restorePose(photoSaved);photoSaved=null;setFree(false);controls.enabled=false;};
       const activate=name=>{
         if(name!=='gps'&&gpsPane&&!gpsPane.hidden)clientEditor.showTab('walk');
         if(name!=='photo'&&playPhotoMode)endPhoto();
@@ -947,17 +947,20 @@ async function viewerRuntime() {
         if(name==='gps'){clientEditor.showTab('measure');if(gpsPane)gpsPane.hidden=false;controls.enabled=false;}
         if(name==='day'||name==='weather'||name==='buildings')clientEditor.showTab('walk');
         if(name==='buildings')renderBuildings();
-        if(name==='photo'){clientEditor.showTab('look');if(lookPane)lookPane.hidden=false;if(cameraPane)cameraPane.hidden=false;playPhotoMode=true;document.body.classList.add('rta-play-photo');setFree(true);controls.enabled=true;}
+        if(name==='photo'){clientEditor.showTab('look');if(lookPane)lookPane.hidden=false;if(cameraPane)cameraPane.hidden=false;photoSaved=capturePose();playPhotoMode=true;document.body.classList.add('rta-play-photo');setFree(true);controls.enabled=true;}
         if(name==='materials'){clientEditor.showTab('walk');panel.hidden=true;isOpen=false;if(!clientEditor.walkMaterials?.enterMode?.()){panel.hidden=false;isOpen=true;return;}active='materials';}
       };
-      let active='home',isOpen=false;
-      const open=()=>{if(!walkSim?.on)return;walkSim.pause();clientEditor.showTab('walk');hidePanes();panel.hidden=false;isOpen=true;active='home';activate('home');};
+      let active='home',isOpen=false,panelSavedPose=null,photoSaved=null;
+      const capturePose=()=>({position:camera.position.clone(),quaternion:camera.quaternion.clone(),target:controls.target.clone(),fov:camera.fov});
+      const restorePose=pose=>{if(!pose)return;camera.position.copy(pose.position);camera.quaternion.copy(pose.quaternion);camera.fov=pose.fov;camera.updateProjectionMatrix();controls.target.copy(pose.target);camera.updateMatrixWorld();controls.update();};
+      const restorePanelCamera=async()=>{const pose=panelSavedPose;panelSavedPose=null;if(!pose)return;controls.enabled=true;try{await animateFloorCamera({camera,controls,position:pose.position,target:pose.target,duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:650});restorePose(pose);}finally{controls.enabled=false;}};
+      const open=()=>{if(!walkSim?.on)return;walkSim.pause();panelSavedPose=capturePose();clientEditor.showTab('walk');hidePanes();panel.hidden=false;isOpen=true;active='home';activate('home');};
       const close=async()=>{
         if(active==='materials'){await clientEditor.walkMaterials?.exitMode?.();active='home';isOpen=false;panel.hidden=true;return;}
-        if(active==='gps')clientEditor.showTab('walk');if(playPhotoMode)endPhoto();hidePanes();panel.hidden=true;isOpen=false;if(walkSim?.on)walkSim.resume();
+        if(active==='gps')clientEditor.showTab('walk');if(playPhotoMode)endPhoto();hidePanes();panel.hidden=true;isOpen=false;await restorePanelCamera();if(walkSim?.on)walkSim.resume();
       };
-      const onStart=()=>{mountNodes();clientEditor.showTab(null);panel.hidden=true;isOpen=false;active='home';};
-      const onStop=async()=>{if(active==='materials')await clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto();clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';restoreNodes();controls.enabled=true;};
+      const onStart=()=>{mountNodes();clientEditor.showTab(null);panelSavedPose=null;photoSaved=null;panel.hidden=true;isOpen=false;active='home';};
+      const onStop=async()=>{if(active==='materials')await clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto();clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';panelSavedPose=null;photoSaved=null;restoreNodes();controls.enabled=true;};
       const key=e=>{
         if(e.code==='Tab'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){
           e.preventDefault();if(active==='materials'){clientEditor.walkMaterials?.exitMode?.();active='home';isOpen=false;panel.hidden=true;}else if(isOpen)close();else open();return true;
