@@ -439,6 +439,7 @@ export function createWalkSim(THREE, o) {
     if (s && c) { c.position.copy(s.position); c.quaternion.copy(s.quaternion); c.near = s.near; c.updateProjectionMatrix(); if (ctl) { ctl.target.copy(s.target); ctl.enabled = s.enabled; ctl.update?.(); } }
     st.saved = null; bar(null); sync(); o.invalidate();
     o.note('Walk simulation stopped.');
+    o.afterStop?.();
   }
 
   // ---- keys and mouse while playing: the walk owns them (shortcuts.js leaves keys to body[data-rta-play])

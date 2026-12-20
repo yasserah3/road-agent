@@ -221,14 +221,14 @@ await test('portable HTML safely embeds scene, dependencies, license and extensi
   const directory = new URL('../.dev-workspace/web-export/', import.meta.url); await mkdir(directory, {recursive: true});
   await writeFile(new URL('road-scene.html', directory), html);
 });
-await test('live and exported renderers use higher desktop sampling and soft shadows without raising phone costs', async () => {
+await test('live and exported renderers use higher desktop sampling and the supported PCF shadow mode without raising phone costs', async () => {
   const view = await readFile(new URL('../road_texture/ui/view3d.js', import.meta.url), 'utf8');
   const web = await readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
   assert.match(view, /setPixelRatio\(Math\.min\(window\.devicePixelRatio \|\| 1, 1\.75\)\)/);
-  assert.match(view, /shadowMap\.type = THREE\.PCFSoftShadowMap/);
+  assert.match(view, /shadowMap\.type = THREE\.PCFShadowMap/,'live viewport uses the supported PCF shadow mode in the current Three.js release');
   assert.match(web, /WebGLRenderer\(\{antialias: !mobileQ,/,'desktop export enables hardware MSAA; phone export keeps it off');
   assert.match(web, /mobileQ \? mobileQ\.dpr : 1\.75/,'desktop export receives the higher pixel-ratio ceiling while phones retain their quality preset');
-  assert.match(web, /mobileQ \? THREE\.PCFShadowMap : THREE\.PCFSoftShadowMap/,'soft desktop shadows do not force the more expensive mode on phones');
+  assert.match(web, /renderer\.shadowMap\.type = THREE\.PCFShadowMap/,'exported desktop and mobile viewers use the supported PCF shadow mode');
   assert.match(web, /low:\{mapSize:1024,shadowRadius:1\},medium:\{mapSize:2048,shadowRadius:1\.5\},high:\{mapSize:3072,shadowRadius:2\.5\},ultra:\{mapSize:4096,shadowRadius:3\}/,'desktop HTML exposes four shadow quality levels');
   assert.match(web, /data\.shadowQuality\] \|\| desktopShadowPresets\.medium/,'exported desktop viewer uses the selected shadow preset with a safe default');
   assert.match(web, /mobileQ \? \(mobileQ\.shadows \? \{count: mobileQ\.shadows, mapSize: mobileQ\.mapSize/,'mobile shadow map presets remain independent of desktop quality');
@@ -349,6 +349,27 @@ await test('global illumination and indirect light are preserved in the live vie
   assert.match(phone, /n\.lightMap = map/, 'the mobile bake is applied as a light map');
   assert.match(web, /mobileWebHTML\(template\)/, 'the mobile HTML is generated from the same scene state and lighting data');
   assert.match(html, /Global illumination and indirect light/, 'the 3D tab explains the GI and export behavior to the user');
+});
+
+await test('Play Simulation owns TAB tools, object-only material editing, GPS, weather and photo capture', async () => {
+  const web = await readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
+  const editor = await readFile(new URL('../road_texture/ui/web-client-editor.js', import.meta.url), 'utf8');
+  const walk = await readFile(new URL('../road_texture/ui/walk-sim.js', import.meta.url), 'utf8');
+  for (const tab of ['materials','gps','day','buildings','photo','weather']) assert.match(web, new RegExp('data-rpt-tab="' + tab + '"'));
+  assert.match(web, /const setupPlayTools=\(\)=>\{\s*if\(walkSim&&clientEditor\)\{/, 'Play tools are initialized inside a local setup function, not by returning from viewerRuntime');
+  assert.match(web, /return null;\s*\};\s*playTools=setupPlayTools\(\);/, 'viewer initialization continues after Play tools are created');
+  assert.match(web, /body\[data-rta-play\] #clientEditorToggle/, 'the regular Wizard is hidden during simulation');
+  assert.match(web, /onKey:e=>\(playTools\?\.key\?\.\(e\)===true\)/, 'Tab is handled by the walk simulation before browser focus navigation');
+  assert.match(web, /clientEditor\.showTab\('measure'\)/, 'GPS uses the existing top-view route measurement mode');
+  assert.match(web, /await focusBuilding\(bounds\)/, 'building selection uses the smooth camera focus transition');
+  assert.match(web, /renderer\.domElement\.toBlob/, 'Photo Mode saves the post-processed viewport as PNG');
+  assert.match(web, /data-rpt-mount="weather"/, 'weather controls are hosted inside the Play panel');
+  assert.match(editor, /enterMode\(\)/);
+  assert.match(editor, /roles\.some\(role => role === 'building' \|\| role\.includes\('building'\)\)/, 'building-role objects cannot be selected for material editing');
+  assert.match(editor, /ignoreRoot = aimRoot \|\| S\.root/, 'Escape deselects the selected material object');
+  assert.match(editor, /showTab: setWizardView/, 'Play tools can switch the existing Wizard tabs');
+  assert.doesNotMatch(editor, /if \(\(e\.key === 'm' \|\| e\.key === 'M'\) && isFree\?\.\(\)\)/, 'M-key material editing is disabled outside Play Simulation');
+  assert.match(walk, /o\.afterStop\?\.\(\)/, 'normal viewer controls are restored when Play Simulation stops');
 });
 
 console.log(`${count + 1} web export tests passed`);

@@ -482,7 +482,7 @@ async function viewerRuntime() {
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    let floors=null,walkSim=null;
+    let floors=null,walkSim=null,playTools=null,playPhotoMode=false;
     const {createWebNavigation,createSceneDepthController,levelCamera:level} = await import(moduleURL(libs.navigation));levelCamera=level||null;
     const depth=createSceneDepthController(THREE,camera,{target:()=>controls.target,clip:data.camera.clip});depth.setScene(scene);
     // Camera clip panel: Auto fits the scene; Manual uses the typed near/far (metres).
@@ -620,7 +620,7 @@ async function viewerRuntime() {
       if (ch) ch.hidden = !free || !!window.__rtaSimMatEditing;
       if (lh) lh.hidden = !free || !!window.__rtaSimMatEditing;
       status.textContent = MOBILE ? (free ? 'Drag to look · Joystick to walk · ▲ ▼ up and down · Tap a building' : 'Drag to orbit · Pinch to zoom · Two fingers to pan · Tap a building')
-        : free ? 'Drag to look · WASD move · Q/E down/up · Aim & press M to edit materials' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
+        : free ? 'Drag to look · WASD move · Q/E down/up · Shift faster' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
     };
     mode.onclick = () => { setFree(!free); mode.blur(); };
     renderer.domElement.addEventListener('wheel', event => {
@@ -688,6 +688,7 @@ async function viewerRuntime() {
     document.addEventListener('visibilitychange', clearKeys);
     let dragging = false, lastX = 0, lastY = 0;
     renderer.domElement.addEventListener('pointerdown', e => {
+      if(playPhotoMode)return; // OrbitControls owns orbit/pan while Photo Mode is active.
       if(floors?.handlesCamera)return;if (e.button !== 0 || (!free && e.shiftKey)) return;
       if(!free||window.__rtaSimMatEditing)navigation.beginOrbit(e.clientX,e.clientY,renderer.domElement.getBoundingClientRect());
       dragging = true; lastX = e.clientX; lastY = e.clientY; renderer.domElement.setPointerCapture(e.pointerId);
@@ -697,6 +698,7 @@ async function viewerRuntime() {
     renderer.domElement.addEventListener('lostpointercapture', () => { dragging = false; });
     const angles = new THREE.Euler(0, 0, 0, 'YXZ');
     renderer.domElement.addEventListener('pointermove', e => {
+      if(playPhotoMode)return; // Avoid competing with OrbitControls' pointer gesture handlers.
       if(floors?.handlesCamera)return;if (!dragging) return;
       if(!free||window.__rtaSimMatEditing){navigation.orbit(e.clientX-lastX,e.clientY-lastY,renderer.domElement.clientHeight);lastX=e.clientX;lastY=e.clientY;return;}
       angles.setFromQuaternion(camera.quaternion, 'YXZ');
@@ -761,8 +763,8 @@ async function viewerRuntime() {
       traffic?.update(dt);
       clouds?.update(dt, camera);
       clientEditor?.walkMaterials?.update(!!walkSim?.on);
-      if (walkSim?.on) walkSim.step(dt);
-      else if (free && !window.__rtaSimMatEditing) {
+      if (walkSim?.on && !playPhotoMode) walkSim.step(dt);
+      else if ((free || playPhotoMode) && !window.__rtaSimMatEditing) {
         camera.getWorldDirection(forward); forward.y = 0;
         if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1); forward.normalize();
         right.crossVectors(forward, camera.up).normalize(); move.set(0, 0, 0);
@@ -792,6 +794,7 @@ async function viewerRuntime() {
           }
         }
       } else if(controls.enabled)controls.update();
+      if (playPhotoMode && controls.enabled) controls.update();
       if(!floors?.handlesCamera&&(free||controls.enabled))navigation.constrain();
       plantFields?.update(camera);mobileCuller?.update(now,camera);
       depth.update();
@@ -895,8 +898,8 @@ async function viewerRuntime() {
         const doc={walk_start:data.walkStart||null,character:data.character||null};
         walkSim=createWalkSim(THREE,{viewer:true,host:renderer.domElement,renderer:()=>renderer,camera:()=>camera,controls:()=>controls,world:()=>scene,colliders:()=>[scene],doc:()=>doc,
           note:text=>{status.textContent=text;},invalidate:()=>{},hidden:()=>false,floorView:()=>!!(floors?.isOpen||floors?.handlesCamera||floors?.isLocked||heroMoving),
-          transformMode:()=>'translate',otherGizmo:()=>false,clearSelection:()=>{},onKey:e=>clientEditor?.walkMaterials?.key(e)===true,
-          beforePlay:()=>{setFree(false);clearKeys();selection?.clear?.();},
+          transformMode:()=>'translate',otherGizmo:()=>false,clearSelection:()=>{},onKey:e=>(playTools?.key?.(e)===true)||(clientEditor?.walkMaterials?.key(e)===true),
+          beforePlay:()=>{setFree(false);clearKeys();selection?.clear?.();playTools?.onStart?.();},afterStop:()=>playTools?.onStop?.(),
           interior:{start:cam=>{if(!interior||!data.interiorSetup)return null;interior.begin({camera:cam,metre:1,contains:()=>true});return interior;},stop:()=>{if(interior?.walking)interior.end();}}});
         clientEditor?.walkMaterials?.attach(walkSim);
         addEventListener('keydown',e=>{if(e.altKey&&e.code==='KeyP'&&!e.ctrlKey&&!e.metaKey&&!walkSim.on&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();walkSim.start();}});
@@ -906,6 +909,79 @@ async function viewerRuntime() {
       if(play&&walkSim)play.onclick=()=>{document.getElementById('sceneMenu')?.classList.remove('open','wizard-open');document.getElementById('menuToggle')?.setAttribute('aria-expanded','false');walkSim.start();};
       else if(tab)tab.hidden=true;}
     // Public extension point for future UI, hotspots, selection and scene interactions.
+    // Play-only TAB tools: reuse the existing GPS, lighting, look and camera controls.
+    const setupPlayTools=()=>{
+    if(walkSim&&clientEditor){
+      const style=document.createElement('style');style.id='rtaPlayToolsStyle';
+      style.textContent='#rtaPlayTools{position:fixed;z-index:80;left:14px;top:14px;bottom:14px;width:min(430px,calc(100vw - 28px));display:grid;grid-template-columns:116px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:9px;padding:12px;border:1px solid #ffffff25;border-radius:18px;background:rgba(8,15,24,.95);backdrop-filter:blur(18px);color:#e2e8f0;box-shadow:0 24px 70px #0009;font:13px/1.4 system-ui,sans-serif}#rtaPlayTools[hidden]{display:none!important}#rtaPlayTools .rpt-head{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:2px 2px 9px;border-bottom:1px solid #ffffff18}#rtaPlayTools .rpt-head strong{flex:1;color:#6ee7d1;font-size:13px;letter-spacing:.08em;text-transform:uppercase}#rtaPlayTools .rpt-head span{font-size:11px;color:#94a3b8}#rtaPlayTools button{color:inherit;cursor:pointer}#rtaPlayTools .rpt-close{width:30px;height:30px;border:1px solid #ffffff20;border-radius:9px;background:#ffffff0c;font-size:18px}#rtaPlayTools .rpt-nav{display:flex;flex-direction:column;gap:5px;overflow:auto}#rtaPlayTools .rpt-nav button{width:100%;text-align:left;padding:10px 8px;border:1px solid transparent;border-radius:10px;background:#ffffff08;font-size:12px}#rtaPlayTools .rpt-nav button[aria-pressed=true]{border-color:#34f5c577;background:#34f5c51c;color:#8ff8df}#rtaPlayTools .rpt-content{min-width:0;min-height:0;overflow:auto;padding:2px 4px 4px 0}#rtaPlayTools [data-rpt-section][hidden]{display:none!important}#rtaPlayTools .rpt-intro{padding:12px;border:1px solid #ffffff18;border-radius:12px;background:#ffffff08}#rtaPlayTools .rpt-intro h3{margin:0 0 5px;font-size:14px}#rtaPlayTools .rpt-intro p{margin:0;color:#94a3b8;font-size:12px}#rtaPlayTools .rpt-action{display:block;width:100%;margin-top:9px;padding:10px 11px;border:1px solid #ffffff1c;border-radius:10px;background:#ffffff0b;text-align:left;font-size:12px}#rtaPlayTools .rpt-action small{display:block;color:#94a3b8;margin-top:2px}#rtaPlayTools .rpt-section-title{margin:4px 0 10px;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#6ee7d1}#rtaPlayTools #lightQuickBar{position:static;top:auto;right:auto;z-index:auto;width:max-content;max-width:100%;margin:0 0 12px;padding:4px;background:#ffffff0b}#rtaPlayTools #lightQuickBar button{width:34px;height:34px}#rtaPlayTools #lightingPanel{display:none!important}#rtaPlayTools #lightingToggle{display:none!important}#rtaPlayTools .weather-icons{grid-template-columns:repeat(4,minmax(0,1fr));margin:4px 0 12px}#rtaPlayTools .lp-sec{margin-top:12px;padding:10px 0 0;border-top:1px solid #ffffff18}#rtaPlayTools .lp-sec-title{margin:0 0 7px;color:#94a3b8;font-size:10px;letter-spacing:.1em;text-transform:uppercase}#rtaPlayTools label{display:block;margin:10px 0;color:#cbd5e1;font-size:12px}#rtaPlayTools label span{float:right;color:#94a3b8}#rtaPlayTools input[type=range]{display:block;width:100%;margin-top:6px;accent-color:#34f5c5}#rtaPlayTools select{display:block;width:100%;margin-top:5px;padding:7px;border:1px solid #ffffff24;border-radius:8px;background:#14202c;color:#fff}#rtaPlayTools #gpsRouteHud,#rtaPlayTools #ridePopover{position:static;inset:auto;display:flex;flex-wrap:wrap;width:100%;max-width:none;margin-top:10px;box-sizing:border-box}#rtaPlayTools #ridePopover{display:block}#rtaPlayTools #ridePopover[hidden],#rtaPlayTools #gpsRouteHud[hidden]{display:none!important}#rtaPlayTools [data-ce-pane="measure"],#rtaPlayTools [data-ce-pane="look"],#rtaPlayTools [data-ce-pane="camera"]{display:block}#rtaPlayTools [data-ce-pane="measure"][hidden],#rtaPlayTools [data-ce-pane="look"][hidden],#rtaPlayTools [data-ce-pane="camera"][hidden]{display:none!important}#rtaPlayTools .rpt-buildings{display:flex;flex-direction:column;gap:6px;max-height:62vh;overflow:auto}#rtaPlayTools .rpt-buildings button{padding:9px 10px;border:1px solid #ffffff16;border-radius:9px;background:#ffffff08;text-align:left}#rtaPlayTools .rpt-buildings strong{display:block;font-size:12px}#rtaPlayTools .rpt-buildings small{display:block;color:#94a3b8;font-size:10px;margin-top:2px}#rtaPlayTools .rpt-search{width:100%;box-sizing:border-box;padding:9px 10px;margin:0 0 8px;border:1px solid #ffffff24;border-radius:9px;background:#ffffff0a;color:#fff}#rtaPlayTools .rpt-photo-hint{padding:8px 10px;margin:8px 0;border-radius:9px;background:#ffffff09;color:#94a3b8;font-size:11px}#rtaPlayTools .rpt-photo-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:10px 0}#rtaPlayTools .rpt-photo-actions button{padding:10px;border:1px solid #34f5c577;border-radius:9px;background:#34f5c51c;color:#8ff8df;font-weight:650}#rtaPlayTools .rpt-photo-actions .secondary{border-color:#ffffff24;background:#ffffff0a;color:#e2e8f0}body.rta-play-photo #simCrosshair,body.rta-play-photo #simLookHint{display:none!important}body[data-rta-play] #clientEditorToggle{display:none!important}@media(max-width:650px){#rtaPlayTools{left:8px;top:8px;bottom:8px;width:calc(100vw - 16px);grid-template-columns:90px minmax(0,1fr);gap:7px;padding:9px}#rtaPlayTools .rpt-nav button{padding:9px 6px;font-size:11px}}';
+      document.head.append(style);
+      const panel=document.createElement('aside');panel.id='rtaPlayTools';panel.hidden=true;panel.setAttribute('aria-label','Play simulation tools');
+      panel.innerHTML='<div class="rpt-head"><strong>Play Simulation</strong><span>Tab to close</span><button type="button" class="rpt-close" aria-label="Close tools">×</button></div><nav class="rpt-nav" aria-label="Simulation features"><button type="button" data-rpt-tab="home" aria-pressed="true">⌂ Overview</button><button type="button" data-rpt-tab="materials" aria-pressed="false">◈ Materials</button><button type="button" data-rpt-tab="gps" aria-pressed="false">⌖ GPS</button><button type="button" data-rpt-tab="day" aria-pressed="false">☼ Day Time</button><button type="button" data-rpt-tab="buildings" aria-pressed="false">▥ Buildings</button><button type="button" data-rpt-tab="photo" aria-pressed="false">▣ Photo Mode</button><button type="button" data-rpt-tab="weather" aria-pressed="false">☁ Weather</button></nav><div class="rpt-content"><section data-rpt-section="home"><div class="rpt-intro"><h3>Simulation controls</h3><p>Choose a tool. Press Tab to return to walking.</p></div><button class="rpt-action" data-rpt-go="materials">◈ Materials <small>Hover and select an interior object to edit its exported materials.</small></button><button class="rpt-action" data-rpt-go="gps">⌖ GPS <small>Top view and route measurement.</small></button><button class="rpt-action" data-rpt-go="day">☼ Day Time <small>Change sun, sky and lighting.</small></button><button class="rpt-action" data-rpt-go="buildings">▥ Buildings <small>Fly smoothly to a building.</small></button><button class="rpt-action" data-rpt-go="photo">▣ Photo Mode <small>Move, orbit, grade and save a PNG.</small></button><button class="rpt-action" data-rpt-go="weather">☁ Weather <small>Clear, haze, dust, fog, dense fog and rain.</small></button></section><section data-rpt-section="materials" hidden><div class="rpt-section-title">Material edit mode</div><p>Hover over an interior object to lift and highlight it. Click it to open its material slots and exported material library. Buildings are excluded. Escape deselects; Tab exits material mode.</p><button class="rpt-action" data-rpt-enter-materials>Enter material edit mode</button></section><section data-rpt-section="gps" hidden><div class="rpt-section-title">GPS · Top view</div><div data-rpt-mount="gps"></div></section><section data-rpt-section="day" hidden><div class="rpt-section-title">Day time &amp; sun</div><div data-rpt-mount="day"></div></section><section data-rpt-section="buildings" hidden><div class="rpt-section-title">Buildings in this scene</div><input class="rpt-search" type="search" placeholder="Search buildings…" aria-label="Search buildings"><div class="rpt-buildings" data-rpt-buildings></div></section><section data-rpt-section="photo" hidden><div class="rpt-section-title">Photo mode</div><div class="rpt-photo-hint">W A S D move · Q / E down / up · Shift faster · drag to orbit · right-drag to pan · scroll to zoom</div><div class="rpt-section-title">Color correction &amp; post-processing</div><div data-rpt-mount="look"></div><div class="rpt-section-title">Camera settings</div><div data-rpt-mount="camera"></div><div class="rpt-photo-actions"><button type="button" data-rpt-capture>Save photo PNG</button><button type="button" class="secondary" data-rpt-reset-camera>Reset camera</button></div></section><section data-rpt-section="weather" hidden><div class="rpt-section-title">Weather conditions</div><div data-rpt-mount="weather"></div></section></div>';
+      document.body.append(panel);
+      const $p=sel=>panel.querySelector(sel),sections=[...panel.querySelectorAll('[data-rpt-section]')],tabs=[...panel.querySelectorAll('[data-rpt-tab]')];
+      const gpsPane=document.querySelector('[data-ce-pane="measure"]'),lookPane=document.querySelector('[data-ce-pane="look"]'),cameraPane=document.querySelector('[data-ce-pane="camera"]');
+      const lightBar=document.getElementById('lightQuickBar'),lightPanel=document.getElementById('lightingPanel');
+      const weatherIcons=lightPanel?.querySelector('.weather-icons'),weatherMode=lightPanel?.querySelector('#ceWeatherMode'),weatherDensity=lightPanel?.querySelector('#ceWeatherDensity')?.parentElement;
+      const daySecs=lightPanel?[...lightPanel.querySelectorAll(':scope > .lp-sec')]:[],weatherTitle=lightPanel?.querySelector(':scope > .lp-sec-title');
+      const moved=[];let lightingWasHidden=!!lightPanel?.hidden;
+      const mount=(name,node)=>{const host=$p('[data-rpt-mount="'+name+'"]');if(!host||!node||!node.parentNode)return;const mark=document.createComment('play-tools-return');node.parentNode.insertBefore(mark,node);moved.push({node,mark});host.append(node);};
+      const mountNodes=()=>{
+        if(moved.length)return;lightingWasHidden=!!lightPanel?.hidden;
+        mount('gps',gpsPane);mount('gps',document.getElementById('gpsRouteHud'));mount('gps',document.getElementById('ridePopover'));
+        mount('look',lookPane);mount('camera',cameraPane);mount('day',lightBar);daySecs.forEach(node=>mount('day',node));
+        mount('weather',weatherTitle);mount('weather',weatherIcons);mount('weather',weatherMode);mount('weather',weatherDensity);
+        if(lightPanel)lightPanel.hidden=true;
+      };
+      const restoreNodes=()=>{for(let i=moved.length-1;i>=0;i--){const item=moved[i];if(item.mark.parentNode)item.mark.parentNode.insertBefore(item.node,item.mark);item.mark.remove();}moved.length=0;if(lightPanel)lightPanel.hidden=lightingWasHidden;};
+      const hidePanes=()=>{if(gpsPane)gpsPane.hidden=true;if(lookPane)lookPane.hidden=true;if(cameraPane)cameraPane.hidden=true;};
+      const renderBuildings=()=>{
+        const list=$p('[data-rpt-buildings]'),q=$p('.rpt-search').value.trim().toLowerCase();
+        const rows=(selection?.list?.()||[]).filter(x=>x.kind==='building'||x.scene_role==='building'||x.format==='building').filter(x=>(x.properties?.name||x.name||'Building').toLowerCase().includes(q));
+        list.replaceChildren();
+        if(!rows.length){const empty=document.createElement('p');empty.textContent='No matching buildings were included in this export.';empty.style.cssText='color:#94a3b8;font-size:12px';list.append(empty);return;}
+        for(const row of rows){const b=document.createElement('button'),name=document.createElement('strong'),meta=document.createElement('small');b.type='button';name.textContent=row.properties?.name||row.name||'Building';meta.textContent=[row.properties?.category,row.copy_id?'Copy '+row.copy_id:''].filter(Boolean).join(' · ')||'Building';b.append(name,meta);b.onclick=async()=>{const bounds=selection?.bounds?.(row.id);if(bounds){await focusBuilding(bounds);controls.enabled=false;}};list.append(b);}
+      };
+      $p('.rpt-search').addEventListener('input',renderBuildings);
+      const endPhoto=(restore=true)=>{if(!playPhotoMode)return;playPhotoMode=false;document.body.classList.remove('rta-play-photo');if(restore)restorePose(photoSaved);photoSaved=null;setFree(false);controls.enabled=false;};
+      const activate=name=>{
+        if(name!=='gps'&&gpsPane&&!gpsPane.hidden)clientEditor.showTab('walk');
+        if(name!=='photo'&&playPhotoMode)endPhoto();
+        sections.forEach(sec=>sec.hidden=sec.dataset.rptSection!==name);tabs.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.rptTab===name)));
+        if(name==='gps'){clientEditor.showTab('measure');if(gpsPane)gpsPane.hidden=false;controls.enabled=false;}
+        if(name==='day'||name==='weather'||name==='buildings')clientEditor.showTab('walk');
+        if(name==='buildings')renderBuildings();
+        if(name==='photo'){clientEditor.showTab('look');if(lookPane)lookPane.hidden=false;if(cameraPane)cameraPane.hidden=false;photoSaved=capturePose();playPhotoMode=true;document.body.classList.add('rta-play-photo');setFree(true);controls.enabled=true;}
+        if(name==='materials'){clientEditor.showTab('walk');panel.hidden=true;isOpen=false;if(!clientEditor.walkMaterials?.enterMode?.()){panel.hidden=false;isOpen=true;return;}active='materials';}
+      };
+      let active='home',isOpen=false,panelSavedPose=null,photoSaved=null;
+      const capturePose=()=>({position:camera.position.clone(),quaternion:camera.quaternion.clone(),target:controls.target.clone(),fov:camera.fov});
+      const restorePose=pose=>{if(!pose)return;camera.position.copy(pose.position);camera.quaternion.copy(pose.quaternion);camera.fov=pose.fov;camera.updateProjectionMatrix();controls.target.copy(pose.target);camera.updateMatrixWorld();controls.update();};
+      const restorePanelCamera=async()=>{const pose=panelSavedPose;panelSavedPose=null;if(!pose)return;controls.enabled=true;try{await animateFloorCamera({camera,controls,position:pose.position,target:pose.target,duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:650});restorePose(pose);}finally{controls.enabled=false;}};
+      const open=()=>{if(!walkSim?.on)return;walkSim.pause();panelSavedPose=capturePose();clientEditor.showTab('walk');hidePanes();panel.hidden=false;isOpen=true;active='home';activate('home');};
+      const close=async()=>{
+        if(active==='materials'){await clientEditor.walkMaterials?.exitMode?.();active='home';isOpen=false;panel.hidden=true;return;}
+        if(active==='gps')clientEditor.showTab('walk');if(playPhotoMode)endPhoto();hidePanes();panel.hidden=true;isOpen=false;await restorePanelCamera();if(walkSim?.on)walkSim.resume();
+      };
+      const onStart=()=>{mountNodes();document.getElementById('sceneMenu')?.classList.remove('open','wizard-open');document.getElementById('menuToggle')?.setAttribute('aria-expanded','false');clientEditor.close?.();clientEditor.showTab(null);panelSavedPose=null;photoSaved=null;panel.hidden=true;isOpen=false;active='home';};
+      const onStop=async()=>{if(active==='materials')await clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto(false);clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';panelSavedPose=null;photoSaved=null;restoreNodes();controls.enabled=true;};
+      const key=e=>{
+        if(e.code==='Tab'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){
+          e.preventDefault();if(active==='materials'){clientEditor.walkMaterials?.exitMode?.();active='home';isOpen=false;panel.hidden=true;}else if(isOpen)close();else open();return true;
+        }
+        if(e.key==='Escape'&&isOpen){e.preventDefault();close();return true;}return false;
+      };
+      tabs.forEach(b=>b.onclick=()=>{active=b.dataset.rptTab;activate(active);});
+      panel.querySelectorAll('[data-rpt-go]').forEach(b=>b.onclick=()=>{active=b.dataset.rptGo;activate(active);});
+      $p('[data-rpt-enter-materials]').onclick=()=>{active='materials';activate(active);};
+      $p('.rpt-close').onclick=()=>close();$p('[data-rpt-reset-camera]').onclick=()=>home();
+      $p('[data-rpt-capture]').onclick=()=>{try{requestAnimationFrame(()=>{present();renderer.domElement.toBlob(blob=>{if(!blob){status.textContent='Could not capture the photo. Try again.';return;}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='road-agent-photo-'+new Date().toISOString().replace(/[:.]/g,'-')+'.png';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);status.textContent='Photo saved as PNG.';},'image/png');});}catch(error){status.textContent='Photo capture failed: '+error.message;}};
+      const keyHandler=e=>{if(!walkSim?.on||!walkSim.paused)return;if(e.code==='Tab'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();e.stopImmediatePropagation();key(e);}else if(e.key==='Escape'&&isOpen){e.preventDefault();e.stopImmediatePropagation();key(e);}};
+      window.addEventListener('keydown',keyHandler,true);
+      return {key,open,close,onStart,onStop,toggle:()=>{if(active==='materials'){close();return;}if(isOpen)close();else open();},get isOpen(){return isOpen;},get active(){return active;}};
+    }
+    return null;
+    };
+    playTools=setupPlayTools();
     const updateState=async next=>{
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
       // Keep the page and canvas alive; rebuild controllers against the updated objects.
@@ -1303,7 +1379,7 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
   #simMatTree{overflow:auto;max-height:46vh;display:flex;flex-direction:column;gap:5px;padding-right:2px}
 </style>
 <div id="simCrosshair" hidden></div>
-<div id="simLookHint" hidden>Aim at an object · Press <b style="color:#34f5c5">[M]</b> to Edit Materials</div>
+<div id="simLookHint" hidden>W A S D move · Q / E down / up · Shift faster</div>
 <aside id="simMaterialPanel" aria-label="Simulation material editor" hidden>
   <h3><span id="simMatObjTitle">Object Materials</span><button type="button" id="simMatCloseBtn" style="background:none;border:none;color:#94a3b8;font-size:17px;cursor:pointer" aria-label="Cancel">×</button></h3>
   <div style="font-size:11px;color:#94a3b8;line-height:1.35" id="simMatHint">Click a slot pill or click directly on any surface of this object, preview materials below, then Apply or Cancel.</div>
