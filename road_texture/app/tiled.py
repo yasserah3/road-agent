@@ -330,21 +330,10 @@ TASKS = {"texture_tile": make_tile, "finish_tile": finish_tile}
 
 # ------------------------------------------------------------------ the whole area
 
-_pool = None
-_pool_lock = threading.Lock()
-
-
-def workers():
-    return max(1, min(4, (os.cpu_count() or 2) - 1))
-
-
 def pool():
-    global _pool
-    with _pool_lock:
-        if _pool is None:
-            from app import patches as PT
-            _pool = PT.Pool(n=workers(), module="app.tiled")
-        return _pool
+    """Use the same RAM/CPU-budgeted process pool as 3D patch generation."""
+    from app import patches as PT
+    return PT.shared_pool()
 
 
 class Run:
@@ -414,7 +403,10 @@ class Run:
             return fn
         p = pool()
         for task in tasks:
-            p.submit({"key": f"{kind}:{self.dir.name}:{task['id']}", "fn": answer(task), "task": task})
+            # Background texture work yields to interactive/visible 3D patch jobs.
+            priority = -2 if kind == "finish_tile" else -1
+            p.submit({"key": f"{kind}:{self.dir.name}:{task['id']}", "priority": priority,
+                      "fn": answer(task), "task": task})
         while not done.wait(0.25):
             pass
         if failed:

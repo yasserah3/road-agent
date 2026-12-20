@@ -37,6 +37,36 @@ class PatchWorkerBudget(unittest.TestCase):
         with patch.dict(os.environ, {"ROAD_AGENT_PATCH_WORKERS": "99"}):
             self.assertEqual(PT.workers(), PT.MAX_PATCH_WORKERS)
 
+    def test_texture_pool_is_the_same_global_pool_as_3d_patch_generation(self):
+        from app import tiled as TL
+        shared_pool = object()
+        with patch.object(PT, "shared_pool", return_value=shared_pool) as shared:
+            self.assertIs(TL.pool(), shared_pool)
+            shared.assert_called_once_with()
+
+    def test_satellite_analysis_uses_the_same_global_pool(self):
+        from app import sat_analysis as SA
+        shared_pool = object()
+        with patch.object(PT, "shared_pool", return_value=shared_pool) as shared:
+            self.assertIs(SA.pool(), shared_pool)
+            shared.assert_called_once_with()
+
+    def test_texture_worker_recycles_after_a_larger_batch(self):
+        tasks = "".join(json.dumps({"kind": "texture_tile", "id": str(i)}) + "\n"
+                        for i in range(PT.TEXTURE_WORKER_MAX_JOBS))
+        output = io.StringIO()
+        from app import tiled as TL
+        with (
+            patch("sys.stdin", io.StringIO(tasks)),
+            patch("sys.stdout", output),
+            patch("sys.stderr", io.StringIO()),
+            patch.dict(TL.TASKS, {"texture_tile": lambda task: {"id": task["id"]}}),
+        ):
+            PT._worker()
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(rows), PT.TEXTURE_WORKER_MAX_JOBS)
+        self.assertTrue(rows[-1].get("_recycle_worker"))
+
     def test_worker_recycles_after_bounded_number_of_jobs(self):
         tasks = "".join(json.dumps({
             "kind": "prepare", "store": "s", "mask": "m", "base": None,

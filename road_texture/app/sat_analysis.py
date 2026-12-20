@@ -623,18 +623,13 @@ def _group(parts, mpp):
 
 # ------------------------------------------------------------------ the whole area
 
-_pool = None
-_pool_lock = threading.Lock()
 _runs = {}                  # area key -> {"state", "tiles", "done", "total", "job", "error", "started", "summary"}
 
 
 def pool():
-    global _pool
-    with _pool_lock:
-        if _pool is None:
-            from app import patches as PT
-            _pool = PT.Pool(n=max(1, min(4, (os.cpu_count() or 2) - 1)), module="app.sat_analysis")
-        return _pool
+    """Share the single adaptive pool with texture synthesis and 3D patch builds."""
+    from app import patches as PT
+    return PT.shared_pool()
 
 
 def state(key):
@@ -695,7 +690,8 @@ def _run(folder, area, jid):
             for t in order:
                 task = {"kind": "tile", "dir": str(folder / "analysis"), "mpp": area["mpp"], "stats": info["stats"],
                         "id": t["id"], "core": t["core"], "ctx": t["ctx"]}
-                p.submit({"key": f"sat:{key}:{t['id']}", "fn": take(t), "task": task})
+                p.submit({"key": f"sat:{key}:{t['id']}", "priority": -1,
+                          "fn": take(t), "task": task})
             while not done.wait(1.0):
                 pass
             prog.stage("pictures", "the findings and confidence pictures")

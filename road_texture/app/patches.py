@@ -42,7 +42,10 @@ PATCH_M = 1000.0          # a patch's side (metres)
 WORKER_GB = 1.5           # measured peak working set per patch process
 WORKER_RESERVE_GB = 3.0    # leave this much physical memory for the OS and the web server
 MAX_PATCH_WORKERS = 3      # hard ceiling; each process can hold a large map's working arrays
-WORKER_MAX_JOBS = 4        # recycle processes periodically to return allocator/mmap memory to the OS
+WORKER_MAX_JOBS = 4        # heavy 3D patch jobs per child before recycling
+TEXTURE_WORKER_MAX_JOBS = 12
+FINISH_WORKER_MAX_JOBS = 16
+ANALYSIS_WORKER_MAX_JOBS = 8
 MARGIN_M = 100.0          # built with this much of its neighbours around it, then cut to its square
 BIG_KM2 = 4.0             # maps bigger than this are built in patches
 
@@ -467,21 +470,30 @@ def free_gb():
     return None
 
 
-def workers():
-    """A bounded worker count, limited by CPU, free RAM and an explicit hard ceiling."""
-    n = max(1, (os.cpu_count() or 2) - 1)
-    cap = min(n, MAX_PATCH_WORKERS)
+def worker_ceiling():
+    """Maximum process slots before the live RAM budget is applied."""
+    cap = min(max(1, (os.cpu_count() or 2) - 1), MAX_PATCH_WORKERS)
     requested = os.environ.get("ROAD_AGENT_PATCH_WORKERS")
     if requested:
         try:
             cap = min(cap, max(1, int(requested)))
         except (TypeError, ValueError):
             pass
+    return max(1, cap)
+
+
+def workers():
+    """A live worker limit, recalculated from CPU ceiling and currently available RAM."""
+    cap = worker_ceiling()
     gb = free_gb()
     if gb is None:
         return max(1, min(cap, 2))
     memory_slots = max(1, int(max(0.0, gb - WORKER_RESERVE_GB) / WORKER_GB))
     return max(1, min(cap, memory_slots))
+
+
+_SHARED_POOL = None
+_SHARED_POOL_LOCK = threading.Lock()
 
 
 class Pool:
@@ -494,13 +506,17 @@ class Pool:
     """
 
     def __init__(self, n=None, module="app.patches"):
-        self.n = max(1, min(int(workers() if n is None else n), MAX_PATCH_WORKERS))
+        self.n = max(1, min(int(worker_ceiling() if n is None else n), MAX_PATCH_WORKERS))
         self.module = module                  # the workers' module (python -m <module> --worker)
         self.lock = threading.Condition()
         self.queue = []                       # [job]: {"key", "fn": callable(result) , "task": dict}
         self.busy = {}                        # worker index -> job
         self.procs = [None] * self.n
         self.threads = []
+        self.jobs_completed = 0
+        self.jobs_failed = 0
+        self.peak_worker_gb = 0.0
+        self.total_seconds = 0.0
         for k in range(self.n):
             t = threading.Thread(target=self._run, args=(k,), daemon=True)
             t.start()
@@ -514,13 +530,18 @@ class Pool:
 
     def submit(self, job):
         with self.lock:
-            self.queue.append(job)
-            self.lock.notify()
+            # Interactive 3D patch work (priority 0) can pass a long backlog of
+            # background texture tiles (negative priority). Equal priorities stay FIFO.
+            priority = float(job.get("priority", 0))
+            at = next((i for i, queued in enumerate(self.queue)
+                       if priority > float(queued.get("priority", 0))), len(self.queue))
+            self.queue.insert(at, job)
+            self.lock.notify_all()
 
     def reorder(self, key_fn):
         """Sort the waiting jobs (key_fn: job -> sort key), e.g. by distance to the camera."""
         with self.lock:
-            self.queue.sort(key=key_fn)
+            self.queue.sort(key=lambda job: (-float(job.get("priority", 0)), key_fn(job)))
 
     def drop(self, pred):
         """Take the waiting jobs that match out of the list."""
@@ -536,13 +557,27 @@ class Pool:
     def status(self):
         """A lightweight snapshot for the viewer's progress/status panel."""
         with self.lock:
-            return {"workers": self.n, "active": len(self.busy), "queued": len(self.queue)}
+            kinds = {}
+            for job in self.queue:
+                kind = str((job.get("task") or {}).get("kind", "patch"))
+                kinds[kind] = kinds.get(kind, 0) + 1
+            active_kinds = {}
+            for job in self.busy.values():
+                kind = str((job.get("task") or {}).get("kind", "patch"))
+                active_kinds[kind] = active_kinds.get(kind, 0) + 1
+            return {"workers": self.n, "active_limit": workers(), "active": len(self.busy), "queued": len(self.queue),
+                    "completed": self.jobs_completed, "failed": self.jobs_failed,
+                    "peak_worker_gb": round(self.peak_worker_gb, 2),
+                    "average_seconds": round(self.total_seconds / self.jobs_completed, 2) if self.jobs_completed else None,
+                    "queued_by_kind": kinds, "active_by_kind": active_kinds}
 
     def _run(self, k):
         while True:
             with self.lock:
-                while not self.queue:
-                    self.lock.wait()
+                while not self.queue or len(self.busy) >= workers():
+                    # Re-evaluate available physical RAM while jobs are running. Both
+                    # texture and 3D work share this gate and cannot each claim a full pool.
+                    self.lock.wait(timeout=0.5)
                 job = self.queue.pop(0)
                 self.busy[k] = job
             res = None
@@ -559,6 +594,14 @@ class Pool:
                 res = json.loads(line)
                 recycle = bool(res.pop("_recycle_worker", False))
                 res.setdefault("seconds", round(time.time() - t0, 1))
+                with self.lock:
+                    self.jobs_completed += 1
+                    self.total_seconds += float(res.get("seconds") or 0)
+                    if not res.get("ok"):
+                        self.jobs_failed += 1
+                    peak = res.get("peak_gb")
+                    if peak is not None:
+                        self.peak_worker_gb = max(self.peak_worker_gb, float(peak))
                 if recycle:
                     # The child has flushed its final result and is exiting. Reap it
                     # now; the next queued patch gets a fresh address space.
@@ -582,10 +625,20 @@ class Pool:
             finally:
                 with self.lock:
                     self.busy.pop(k, None)
+                    self.lock.notify_all()
             try:
                 job["fn"](res)
             except Exception as e:                      # the server's own bookkeeping
                 print("patch result could not be kept:", repr(e))
+
+
+def shared_pool():
+    """One process pool shared by 3D patch builds and texture-tile stages."""
+    global _SHARED_POOL
+    with _SHARED_POOL_LOCK:
+        if _SHARED_POOL is None:
+            _SHARED_POOL = Pool(module="app.patches")
+        return _SHARED_POOL
 
 
 def _worker():
@@ -602,10 +655,21 @@ def _worker():
         task = info = None
         try:
             task = json.loads(line)
-            if task.get("kind") == "prepare":
+            kind = task.get("kind")
+            if kind == "prepare":
                 prepare(task["store"], task["mask"], task.get("base"), task["output_scale"], task["mpp"],
                         task["result"], task.get("markings"), task["variation"], kerb_mask_path=task.get("kerb"))
                 ans = {"ok": True, "info": {}}
+            elif kind in ("texture_tile", "finish_tile"):
+                # The texture and 3D queues deliberately use this same process pool.
+                from app import tiled as tiled_app
+                info = tiled_app.TASKS[kind](task)
+                ans = {"ok": True, "info": info}
+            elif kind == "tile":
+                # Satellite analysis tiles share the same CPU/RAM budget too.
+                from app import sat_analysis as sat_app
+                info = sat_app.analyse_tile(task)
+                ans = {"ok": True, "info": info}
             else:
                 info = build(task["store"], task["args"], task["patch"], task["out"])
                 ans = {"ok": True, "info": info}
@@ -615,11 +679,21 @@ def _worker():
             ans = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         try:
             import resource
-            ans["peak_gb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2)
+            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            ans["peak_gb"] = round(peak / (1e9 if sys.platform in ("win32", "darwin") else 1e6), 2)
         except Exception:
-            pass
+            try:
+                import psutil
+                memory = psutil.Process().memory_info()
+                ans["peak_gb"] = round(getattr(memory, "peak_wset", memory.rss) / 1e9, 2)
+            except Exception:
+                pass
         completed += 1
-        recycle = completed >= WORKER_MAX_JOBS
+        kind = (task or {}).get("kind")
+        limit = (TEXTURE_WORKER_MAX_JOBS if kind == "texture_tile" else
+                 FINISH_WORKER_MAX_JOBS if kind == "finish_tile" else
+                 ANALYSIS_WORKER_MAX_JOBS if kind == "tile" else WORKER_MAX_JOBS)
+        recycle = completed >= limit
         if recycle:
             ans["_recycle_worker"] = True
         ans["seconds"] = round(time.time() - t0, 1)
