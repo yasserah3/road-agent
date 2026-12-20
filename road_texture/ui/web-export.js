@@ -957,7 +957,7 @@ async function viewerRuntime() {
         if(active==='gps')clientEditor.showTab('walk');if(playPhotoMode)endPhoto();hidePanes();panel.hidden=true;isOpen=false;if(walkSim?.on)walkSim.resume();
       };
       const onStart=()=>{mountNodes();clientEditor.showTab(null);panel.hidden=true;isOpen=false;active='home';};
-      const onStop=()=>{if(active==='materials')clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto();clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';restoreNodes();controls.enabled=true;};
+      const onStop=async()=>{if(active==='materials')await clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto();clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';restoreNodes();controls.enabled=true;};
       const key=e=>{
         if(e.code==='Tab'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){
           e.preventDefault();if(active==='materials'){clientEditor.walkMaterials?.exitMode?.();active='home';isOpen=false;panel.hidden=true;}else if(isOpen)close();else open();return true;
