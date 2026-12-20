@@ -566,6 +566,13 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     if (r.changes?.length) o.changes = r.changes.map(c => ({ what: String(c.what), from: String(c.from ?? '—'), to: String(c.to ?? '—') }));
     if (r.image?.rid) o.image = { rid: r.image.rid, label: r.image.label, w: r.image.w, h: r.image.h, passes: r.image.passes, meta: { steps: r.image.meta?.steps || [], ...(r.image.meta?.order ? { order: r.image.meta.order, labels: r.image.meta.labels || {} } : {}) } };
     if (r.video) o.video = { draftId: r.video.draftId, url: r.video.url, label: r.video.label, width: r.video.width, height: r.video.height, fps: r.video.fps, duration: r.video.duration, mime: r.video.mime, sizeBytes: r.video.sizeBytes, source: r.video.source, status: r.video.status };
+    // Keep the generated model reference with the chat result so the preview can render now and after reopening the chat.
+    if (r.modelPreview?.id && r.modelPreview?.glb_url) o.modelPreview = {
+      id: String(r.modelPreview.id), name: String(r.modelPreview.name || '3D model'),
+      glb_url: String(r.modelPreview.glb_url), source: String(r.modelPreview.source || ''),
+      provider_name: String(r.modelPreview.provider_name || ''),
+      size: Array.isArray(r.modelPreview.size) ? r.modelPreview.size.slice(0, 3).map(Number) : null,
+    };
     if (r.swatches?.length) o.swatches = r.swatches.slice(0, 12);
     if (r.focus?.length) o.focus = r.focus.slice(0, 400);
     if (r.offer) o.offer = { label: r.offer.label, skill: r.offer.skill, args: clean(r.offer.args) };
