@@ -336,6 +336,15 @@ def pool():
     return PT.shared_pool()
 
 
+def workers():
+    """Return the live worker limit from the shared RAM/CPU scheduler.
+
+    Kept here as a small compatibility API for generation.py's tiled report.
+    """
+    from app import patches as PT
+    return PT.workers()
+
+
 class Run:
     """
     One texture made in tiles: a folder of the arrays its tiles share (memory-mapped),
