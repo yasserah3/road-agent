@@ -6,6 +6,19 @@ export function sanitizeProperties(raw) {
   for(const [key,limit] of Object.entries({name:160,description:4000,category:100,status:100}))out[key]=String(raw[key]||'').trim().slice(0,limit);
   out.image=typeof raw.image==='string' && /^[0-9a-f]{64}$/.test(raw.image)?raw.image:'';
   out.custom=(Array.isArray(raw.custom)?raw.custom:[]).slice(0,30).filter(f=>f && typeof f==='object' && String(f.label||'').trim()).map(f=>({label:String(f.label).trim().slice(0,100),value:String(f.value||'').trim().slice(0,2000)}));
+  for(const key of ['category_id','type_id'])if(typeof raw[key]==='string'&&/^[a-z0-9][a-z0-9_-]{0,79}$/.test(raw[key]))out[key]=raw[key];
+  for(const [key,limit] of Object.entries({type_name:100,type_icon:12}))if(typeof raw[key]==='string')out[key]=raw[key].trim().slice(0,limit);
+  if(typeof raw.type_color==='string'&&/^#[0-9a-f]{6}$/i.test(raw.type_color))out.type_color=raw.type_color;
+  out.tags=(Array.isArray(raw.tags)?raw.tags:[]).slice(0,20).map(v=>String(v).trim().slice(0,60)).filter(Boolean);
+  out.importance=['low','normal','high'].includes(raw.importance)?raw.importance:'normal';
+  if(typeof raw.public_access==='boolean')out.public_access=raw.public_access;
+  out.typed_properties={};
+  if(raw.typed_properties&&typeof raw.typed_properties==='object')for(const [key,value] of Object.entries(raw.typed_properties).slice(0,30)){
+    if(!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(key))continue;
+    if(typeof value==='boolean')out.typed_properties[key]=value;
+    else if(typeof value==='number'&&Number.isFinite(value))out.typed_properties[key]=value;
+    else if(typeof value==='string')out.typed_properties[key]=value.slice(0,1000);
+  }
   if(Array.isArray(raw.floors))out.floors=raw.floors.slice(0,200).filter(f=>f&&Number.isInteger(f.number)&&f.number>0&&f.number<=200&&Number.isFinite(f.elevation_m)&&f.elevation_m>=0&&Number.isFinite(f.height_m)&&f.height_m>=(f.kind==='roof'?.05:.5)&&f.height_m<=100).map(f=>({number:f.number,elevation_m:f.elevation_m,height_m:f.height_m,...(f.kind?{kind:f.kind}:{}),...(f.name?{name:String(f.name).slice(0,100)}:{}),...(Array.isArray(f.outline)?{outline:f.outline}:{} )}));
   if(Array.isArray(raw.units))out.units=raw.units.slice(0,1000).filter(u=>u&&typeof u==='object').map((u,i)=>({
     id:String(u.id||'unit_'+(i+1)).slice(0,80),number:String(u.number||i+1).slice(0,40),floor:Math.max(1,Math.min(200,Math.trunc(Number(u.floor)||1))),floor_id:String(u.floor_id||'').slice(0,80),
@@ -145,7 +158,15 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     const photo=propertyImages[properties.image];
     if(typeof photo==='string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)){image.src=photo;image.alt=properties.name||info.name;image.hidden=false;}
     if(properties.category)field('Category',properties.category);
+    if(properties.type_name)field('Type',(properties.type_icon?properties.type_icon+' ':'')+properties.type_name);
     if(properties.status)field('Status',properties.status);
+    if(properties.tags?.length)field('Tags',properties.tags.join(', '));
+    if(properties.importance&&properties.importance!=='normal')field('Importance',properties.importance[0].toUpperCase()+properties.importance.slice(1));
+    if(properties.public_access!==undefined)field('Public access',properties.public_access?'Yes':'No');
+    for(const [key,value] of Object.entries(properties.typed_properties||{})){
+      const label=key.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
+      field(label,typeof value==='boolean'?(value?'Yes':'No'):value);
+    }
     for(const custom of properties.custom||[])field(custom.label,custom.value);
     const number=value=>Number(value.toFixed(2)).toLocaleString();
     if(info.size_m)field('Model size · W × D × H',`${number(info.size_m[0])} × ${number(info.size_m[2])} × ${number(info.size_m[1])} m`);
