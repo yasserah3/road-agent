@@ -68,6 +68,37 @@ class BuildingPropertiesTests(baseline.RestoredBaseline):
         del loaded[0]['copy_properties']['1-1']
         self.assertEqual(exported(loaded)['1-1']['name'], 'Shared villa')
 
+    def test_workspace_object_type_library_and_typed_object_properties(self):
+        from app import property_info as PI
+        library = self.client.get('/api/object-types')
+        self.assertEqual(library.status_code, 200)
+        defaults = library.json()
+        buildings = next(c for c in defaults['categories'] if c['id'] == 'buildings')
+        self.assertTrue(any(t['id'] == 'hospital' for t in buildings['types']))
+        self.assertTrue(any(t['id'] == 'coffee_shop' for t in buildings['types']))
+        custom = {'categories': defaults['categories'] + [
+            {'id': 'civic', 'name': 'Civic', 'types': [
+                {'id': 'community_center', 'name': 'Community Center', 'icon': '🏛️', 'color': '#123456',
+                 'fields': [{'id': 'capacity', 'label': 'Capacity', 'kind': 'number'},
+                            {'id': 'open_weekends', 'label': 'Open weekends', 'kind': 'boolean'}]}]}]}
+        saved = self.client.post('/api/object-types', json=custom)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertTrue(any(c['id'] == 'civic' for c in self.client.get('/api/object-types').json()['categories']))
+        clean = PI.clean({'category': 'Civic', 'category_id': 'civic', 'type_id': 'community_center',
+                          'type_name': 'Community Center', 'type_icon': '🏛️', 'type_color': '#123456',
+                          'tags': ['public', 'heritage', 'public'], 'importance': 'high',
+                          'public_access': True, 'typed_properties': {'capacity': 250, 'open_weekends': True,
+                                                                       'bad key!': 'ignored'}})
+        self.assertEqual(clean['tags'], ['public', 'heritage'])
+        self.assertEqual(clean['typed_properties'], {'capacity': 250.0, 'open_weekends': True})
+        self.assertEqual(clean['importance'], 'high')
+        self.assertTrue(clean['public_access'])
+        _, obj = self.publish()
+        response = self.client.post('/api/objects/' + obj['id'], json={'properties': clean})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['properties']['type_id'], 'community_center')
+        self.assertEqual(response.json()['properties']['typed_properties']['capacity'], 250.0)
+
     def test_uploaded_image_is_normalized_deduplicated_and_served(self):
         data = io.BytesIO()
         Image.new('RGBA', (1800, 1200), (10, 80, 150, 128)).save(data, format='PNG')

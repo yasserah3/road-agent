@@ -86,6 +86,7 @@ from app import autoplace as AP
 from app import buildings as BLD
 from app import placements as PL
 from app import property_info as PI
+from app import object_types as OT
 from app import tiles as TL
 from app import objects as OB
 from app import quadmesh as QMB
@@ -1304,6 +1305,21 @@ def imported_building_setup_model(oid:str):
         if not path.exists():
             temporary=path.with_suffix('.tmp');IB.write_preview(temporary,OB.load_saved(folder));temporary.replace(path)
     return FileResponse(path,media_type='model/gltf-binary')
+
+
+@app.get("/api/object-types")
+def get_object_types():
+    """Workspace-persistent categories, types and their typed field definitions."""
+    return OT.load(WORK / "object-types.json")
+
+
+@app.post("/api/object-types")
+def save_object_types(payload: dict):
+    """Save a validated object-type library without touching existing object assignments."""
+    try:
+        return OT.save(WORK / "object-types.json", payload)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(400, str(error))
 
 
 @app.post("/api/property-images")

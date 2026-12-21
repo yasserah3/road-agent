@@ -19,6 +19,35 @@ def clean(raw):
         label = str(field.get("label") or "").strip()[:100]
         if label:
             out["custom"].append({"label": label, "value": str(field.get("value") or "").strip()[:2000]})
+    # Reusable object classification. Labels/icons are snapshotted for offline exports.
+    for key in ("category_id", "type_id"):
+        value = str(raw.get(key) or "").strip().lower()
+        if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,79}", value):
+            out[key] = value
+    for key, limit in (("type_name", 100), ("type_icon", 12)):
+        value = str(raw.get(key) or "").strip()
+        if value:
+            out[key] = value[:limit]
+    colour = str(raw.get("type_color") or "")
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+        out["type_color"] = colour.lower()
+    tags = raw.get("tags") if isinstance(raw.get("tags"), list) else []
+    out["tags"] = list(dict.fromkeys(str(tag).strip()[:60] for tag in tags[:20] if str(tag).strip()))
+    out["importance"] = raw.get("importance") if raw.get("importance") in ("low", "normal", "high") else "normal"
+    if isinstance(raw.get("public_access"), bool):
+        out["public_access"] = raw["public_access"]
+    typed = raw.get("typed_properties") if isinstance(raw.get("typed_properties"), dict) else {}
+    out["typed_properties"] = {}
+    for key, value in list(typed.items())[:30]:
+        field_id = str(key).strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,79}", field_id):
+            continue
+        if isinstance(value, bool):
+            out["typed_properties"][field_id] = value
+        elif isinstance(value, (int, float)) and math.isfinite(float(value)):
+            out["typed_properties"][field_id] = float(value)
+        elif isinstance(value, str):
+            out["typed_properties"][field_id] = value.strip()[:1000]
     if isinstance(raw.get('units'),list):out['units']=clean_units(raw['units'])
     if isinstance(raw.get('floors'),list):out['floors']=clean_floors(raw['floors'])
     # imported buildings: how the floors were set at import (auto: the file's objects or groups,

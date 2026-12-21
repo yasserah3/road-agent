@@ -69,3 +69,12 @@ the saved properties and blue highlight. The individual-copy backend/GLB/reset
 flow was verified automatically; the final individual-copy browser selection
 check was interrupted by an unavailable browser-control session. User workspace
 data was not modified during feature testing.
+
+
+## Reusable object classification
+
+Object properties support a workspace-level classification library shared by buildings and imported scene objects. The default library includes building, infrastructure, street-furniture and vegetation types such as Hospital, Coffee Shop, Landmark, Road, Bridge, Street Lamp and Palm.
+
+Each object can store a category and type ID, display name/icon/colour snapshot, tags, importance, public-access flag and typed values. Type definitions can declare text, number, yes/no and dropdown fields. Use the object's **Add custom type** control to add a category/type and its field definitions; the library is stored in the workspace at `object-types.json`, independently of individual object metadata. Existing free-form custom fields remain supported.
+
+The exported HTML selection panel carries the classification metadata with the object, so it remains available when the export is opened offline.

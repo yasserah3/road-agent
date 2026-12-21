@@ -10,8 +10,8 @@ function add(id,name){const mesh=new THREE.Mesh(new THREE.BoxGeometry(2,4,2),new
 const a=add('a','Garden Villa'),b=add('b','Second Villa');
 const capture=()=>captureWebScene(THREE,{scene,world,camera:new THREE.PerspectiveCamera(),controls:{target:new THREE.Vector3()},renderer:{toneMappingExposure:1}});
 await test('property schema preserves plain text and excludes arbitrary URLs/private fields',()=>{
- const value=sanitizeProperties({...a.userData.road_object.properties,image:'javascript:alert(1)',private_path:'private',custom:[{label:'X',value:'<img src=x onerror=alert(1)>'}]});
- assert.equal(value.image,'');assert.equal(value.custom[0].value,'<img src=x onerror=alert(1)>');assert(!('private_path' in value));
+ const value=sanitizeProperties({...a.userData.road_object.properties,image:'javascript:alert(1)',private_path:'private',category_id:'buildings',type_id:'hospital',type_name:'Hospital',tags:['public','health'],importance:'high',public_access:true,typed_properties:{beds:120,emergency_department:true},custom:[{label:'X',value:'<img src=x onerror=alert(1)>'}]});
+ assert.equal(value.image,'');assert.equal(value.custom[0].value,'<img src=x onerror=alert(1)>');assert(!('private_path' in value));assert.equal(value.type_id,'hospital');assert.deepEqual(value.tags,['public','health']);assert.equal(value.typed_properties.beds,120);
 });
 await test('snapshot preserves independent properties without mutating original objects',()=>{
  const state=capture();const props=state.scene.object.children[0].children.map(n=>n.userData.road_object.properties);
