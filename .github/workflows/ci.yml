@@ -24,7 +24,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r road_texture/requirements.txt pytest
+          python -m pip install -r road_texture/requirements.txt pytest httpx2
 
       - name: Syntax check JS and Python modules
         run: |
