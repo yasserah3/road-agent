@@ -42,10 +42,11 @@
     const slug=value=>String(value||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,80);
     const categoryById=id=>typeLibrary.categories.find(c=>c.id===id);
     const typeById=(cid,id)=>categoryById(cid)?.types.find(t=>t.id===id);
-    const renderCategories=(selected='')=>{
+    const renderCategories=(selected='',legacy='')=>{
       const el=$('bpCategory');el.replaceChildren(new Option('Unclassified',''));
       for(const category of typeLibrary.categories)el.add(new Option(category.name,category.id));
-      el.value=selected&&categoryById(selected)?selected:'';
+      if(legacy&&!typeLibrary.categories.some(c=>c.name.toLowerCase()===legacy.toLowerCase()))el.add(new Option(legacy,'legacy:'+legacy));
+      el.value=selected&&categoryById(selected)?selected:(legacy&&!typeLibrary.categories.some(c=>c.name.toLowerCase()===legacy.toLowerCase())?'legacy:'+legacy:'');
     };
     const renderTypes=(selected='')=>{
       const el=$('bpType'),category=categoryById($('bpCategory').value);el.replaceChildren(new Option('No type',''));
@@ -97,8 +98,8 @@
       typeLibrary=saved;renderCategories(cid);renderTypes(tid);
     };
     const read=()=>{
-      const category=categoryById($('bpCategory').value),type=typeById($('bpCategory').value,$('bpType').value);
-      return {name:$('bpName').value,description:$('bpDescription').value,category:category?.name||'',
+      const category=categoryById($('bpCategory').value),type=typeById($('bpCategory').value,$('bpType').value),categoryValue=$('bpCategory').value;
+      return {name:$('bpName').value,description:$('bpDescription').value,category:category?.name||(categoryValue.startsWith('legacy:')?categoryValue.slice(7):''),
         category_id:category?.id||'',type_id:type?.id||'',type_name:type?.name||'',type_icon:type?.icon||'',type_color:type?.color||'',
         status:$('bpStatus').value,tags:$('bpTags').value.split(',').map(v=>v.trim()).filter(Boolean).slice(0,20),
         importance:$('bpImportance').value,public_access:$('bpPublicAccess').checked,typed_properties:readTyped(),image,
@@ -134,10 +135,10 @@
       fetch('/api/object-types').then(r=>r.json()).then(library=>{
         if(!dialog.open||target!==options)return;typeLibrary=library;
         const legacy=String(properties.category||'').toLowerCase();
-        const matchedType=typeLibrary.categories.find(c=>c.types.some(t=>t.id===properties.type_id||t.name.toLowerCase()===String(properties.type_name||'').toLowerCase()));
-        const category=properties.category_id||typeLibrary.categories.find(c=>c.name.toLowerCase()===legacy)?.id||matchedType?.id||'';
-        renderCategories(category);
-        const type=properties.type_id||matchedType?.types.find(t=>t.name.toLowerCase()===String(properties.type_name||'').toLowerCase())?.id||'';
+        const matchedCategory=typeLibrary.categories.find(c=>c.types.some(t=>t.id===properties.type_id||t.name.toLowerCase()===String(properties.type_name||legacy).toLowerCase()));
+        const category=properties.category_id||typeLibrary.categories.find(c=>c.name.toLowerCase()===legacy)?.id||matchedCategory?.id||'';
+        renderCategories(category,legacy);
+        const type=properties.type_id||matchedCategory?.types.find(t=>t.id===properties.type_id||t.name.toLowerCase()===String(properties.type_name||legacy).toLowerCase())?.id||'';
         renderTypes(type);renderTypeFields(typeValues);
       }).catch(error=>{$('bpError').textContent='Could not load object types: '+error.message;});
     }};
