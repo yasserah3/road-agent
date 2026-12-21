@@ -1556,9 +1556,10 @@ def _finish_tiled(run, out_paths, params, material, wear_map, worn, road, covera
                                    align_lines, marks),
                         extra={"paint": paint, "yellow": yellow, "island": island, "island_top": island_top})
     from app import tiled as TL
+    from app import patches as PT
     tone_tiles = (tone_info or {}).get("tiles") or {}
     for r in reports:
         r.update(tone_tiles.get(r["id"]) or {})
     return {"count": len(reports), "with_road": sum(1 for r in reports if r.get("road_px")),
-            "tile_px": int(run.cfg.get("tile") or TL.TILE), "workers": "here" if run.cfg.get("local") else TL.workers(),
+            "tile_px": int(run.cfg.get("tile") or TL.TILE), "workers": "here" if run.cfg.get("local") else PT.workers(),
             "tone": {k: v for k, v in (tone_info or {}).items() if k != "tiles"} or None, "reports": reports}
