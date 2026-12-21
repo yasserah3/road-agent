@@ -93,6 +93,11 @@ class BuildingPropertiesTests(baseline.RestoredBaseline):
         self.assertEqual(clean['typed_properties'], {'capacity': 250.0, 'open_weekends': True})
         self.assertEqual(clean['importance'], 'high')
         self.assertTrue(clean['public_access'])
+        _, obj = self.publish()
+        response = self.client.post('/api/objects/' + obj['id'], json={'properties': clean})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['properties']['type_id'], 'community_center')
+        self.assertEqual(response.json()['properties']['typed_properties']['capacity'], 250.0)
 
     def test_uploaded_image_is_normalized_deduplicated_and_served(self):
         data = io.BytesIO()
