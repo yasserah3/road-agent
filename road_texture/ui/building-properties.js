@@ -45,7 +45,7 @@
     const renderCategories=(selected='')=>{
       const el=$('bpCategory');el.replaceChildren(new Option('Unclassified',''));
       for(const category of typeLibrary.categories)el.add(new Option(category.name,category.id));
-      el.value=selected&&categoryById(selected)?selected:(typeLibrary.categories[0]?.id||'');
+      el.value=selected&&categoryById(selected)?selected:'';
     };
     const renderTypes=(selected='')=>{
       const el=$('bpType'),category=categoryById($('bpCategory').value);el.replaceChildren(new Option('No type',''));
@@ -77,6 +77,8 @@
       const categoryName=prompt('Category name (existing categories are reused):',categoryById($('bpCategory').value)?.name||'Buildings');
       if(!categoryName?.trim())return;
       const typeName=prompt('New object type name:');if(!typeName?.trim())return;
+      const icon=prompt('Type icon or emoji:','◻️')||'◻️';
+      const color=prompt('Type colour in hex format:','#7c858d')||'#7c858d';
       const fieldText=prompt('Optional fields. Example: Beds:number, Emergency department:boolean, Seating:select=Indoor|Outdoor|Both','');
       const fields=String(fieldText||'').split(',').map(part=>{
         const bits=part.trim().split(':');const label=bits.shift()?.trim();if(!label)return null;
@@ -89,7 +91,7 @@
       const categories=structuredClone(typeLibrary.categories);let category=categories.find(c=>c.id===cid);
       if(!category){category={id:cid,name:categoryName.trim().slice(0,100),types:[]};categories.push(category);}
       if(category.types.some(t=>t.id===tid)){alert('That type already exists in this category.');return;}
-      category.types.push({id:tid,name:typeName.trim().slice(0,100),icon:'◻️',color:'#7c858d',fields});
+      category.types.push({id:tid,name:typeName.trim().slice(0,100),icon:icon.slice(0,12),color:/^#[0-9a-f]{6}$/i.test(color)?color:'#7c858d',fields});
       const response=await fetch('/api/object-types',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({categories})});
       const saved=await response.json();if(!response.ok)throw new Error(saved.detail||'Could not save object types');
       typeLibrary=saved;renderCategories(cid);renderTypes(tid);
@@ -111,7 +113,7 @@
     $('bpForm').onsubmit=event=>{event.preventDefault();save(false);};
     $('bpCancel').onclick=()=>dialog.close();$('bpReset').onclick=()=>save(true);
     dialog.addEventListener('cancel',event=>{if(busy||unitEditor.busy)event.preventDefault();});
-    $('bpAddField').onclick=()=>row({});$('bpAddType').onclick=()=>addType().catch(error=>$('bpError').textContent=error.message);$('bpCategory').onchange=()=>renderTypes('');$('bpType').onchange=()=>renderTypeFields(typeValues);$('bpRemoveImage').onclick=()=>{image='';$('bpImageFile').value='';showImage();};
+    $('bpAddField').onclick=()=>row({});$('bpAddType').onclick=()=>addType().catch(error=>$('bpError').textContent=error.message);$('bpCategory').onchange=()=>{typeValues={};renderTypes('');};$('bpType').onchange=()=>{typeValues={};renderTypeFields({});};$('bpRemoveImage').onclick=()=>{image='';$('bpImageFile').value='';showImage();};
     $('bpImageFile').onchange=async()=>{
       const file=$('bpImageFile').files[0];if(!file)return;
       if(file.size>5*1048576){$('bpError').textContent='Choose an image smaller than 5 MB';return;}
@@ -132,9 +134,10 @@
       fetch('/api/object-types').then(r=>r.json()).then(library=>{
         if(!dialog.open||target!==options)return;typeLibrary=library;
         const legacy=String(properties.category||'').toLowerCase();
-        const category=properties.category_id||typeLibrary.categories.find(c=>c.name.toLowerCase()===legacy)?.id||'';
+        const matchedType=typeLibrary.categories.find(c=>c.types.some(t=>t.id===properties.type_id||t.name.toLowerCase()===String(properties.type_name||'').toLowerCase()));
+        const category=properties.category_id||typeLibrary.categories.find(c=>c.name.toLowerCase()===legacy)?.id||matchedType?.id||'';
         renderCategories(category);
-        const type=properties.type_id||typeLibrary.categories.flatMap(c=>c.types.map(t=>({category:c.id,...t}))).find(t=>t.name.toLowerCase()===String(properties.type_name||'').toLowerCase())?.id||'';
+        const type=properties.type_id||matchedType?.types.find(t=>t.name.toLowerCase()===String(properties.type_name||'').toLowerCase())?.id||'';
         renderTypes(type);renderTypeFields(typeValues);
       }).catch(error=>{$('bpError').textContent='Could not load object types: '+error.message;});
     }};
