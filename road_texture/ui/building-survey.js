@@ -131,7 +131,8 @@ export function openBuildingSurvey({title = 'Building info', info = {}, units = 
         <label><span>Area <small>m²</small></span><input data-k="area_m2" type="number" min="0" step="0.01"></label>
         <label><span>Rooms</span><input data-k="room_count" type="number" min="0" max="500" step="1"></label></div>
       <label><span>Floor</span><input value="${esc(u.floor_name || 'Floor ' + u.floor)}" readonly aria-label="Floor of ${esc(u.name)}"></label>
-      <div><span style="display:block;margin-bottom:6px;font-size:12.5px;font-weight:500;color:var(--muted)">Gallery <small style="font-weight:400;color:var(--faint)">· up to 20</small></span><div class="bs-gallery"></div></div>`;
+      <div><span style="display:block;margin-bottom:6px;font-size:12.5px;font-weight:500;color:var(--muted)">Gallery <small style="font-weight:400;color:var(--faint)">· up to 20</small></span><div class="bs-gallery"></div></div>
+      <div class="bs-pano" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line,#334155)"></div>`;
     for (const input of el.querySelectorAll('[data-k]')) {
       const key = input.dataset.k; input.value = u[key] ?? '';
       input.oninput = () => { u[key] = input.type === 'number' ? (input.value === '' ? null : Number(input.value)) : input.value; };
@@ -157,6 +158,38 @@ export function openBuildingSurvey({title = 'Building info', info = {}, units = 
       }
     };
     gallery();
+    const pano = () => {
+      const host = el.querySelector('.bs-pano'); host.replaceChildren();
+      const chkLabel = document.createElement('label');
+      chkLabel.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:500;color:var(--muted)';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox'; chk.checked = !!u.pano_enabled; chk.style.width = 'auto';
+      chk.setAttribute('aria-label', `Enable 360° experience for ${u.name}`);
+      chk.onchange = () => { u.pano_enabled = chk.checked; pano(); };
+      chkLabel.append(chk, document.createTextNode('360° experience (upload panorama)'));
+      host.append(chkLabel);
+      if (!u.pano_enabled) return;
+      const box = document.createElement('div'); box.className = 'bs-gallery'; box.style.marginTop = '6px';
+      if (u.pano_image) {
+        const f = document.createElement('figure'); f.style.width = '112px'; f.style.height = '56px';
+        f.innerHTML = `<img alt="${esc(u.name)} · 360° panorama" src="/api/property-images/${esc(u.pano_image)}"><button type="button" aria-label="Remove 360° image">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button>`;
+        f.querySelector('button').onclick = () => { u.pano_image = ''; pano(); };
+        box.append(f);
+      }
+      const add = document.createElement('button'); add.type = 'button'; add.className = 'bs-add';
+      add.innerHTML = icon('<path d="M12 5v14M5 12h14"/>') + (u.pano_image ? 'Replace 360°' : 'Upload 360°');
+      const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.hidden = true;
+      add.onclick = () => file.click();
+      file.onchange = async () => {
+        if (!file.files[0]) return;
+        busy++; note(`Uploading 360° image for ${u.name}…`);
+        try { u.pano_image = await upload(file.files[0]); u.pano_enabled = true; note(`${u.name}: 360° panorama ready.`); }
+        catch (e) { note(e.message, true); } finally { busy--; pano(); }
+      };
+      box.append(add, file);
+      host.append(box);
+    };
+    pano();
     return el;
   }
   paintUnits();

@@ -334,7 +334,7 @@ export function unitList(model) {
     for (const r of s.rooms) {
       const m = /^Apt (\d+) · /.exec(r.name); if (!m) continue;
       let unit = units.find(u => u.floor_id === s.id && u.number === m[1]);
-      if (!unit) { const id = 'unit_' + s.id.slice(-8) + '_' + ++k, prior = old.get(id); unit = {id, number: m[1], floor: i, floor_id: s.id, room_ids: [], status: prior?.status || 'available', gallery: prior?.gallery || [], plan_image: prior?.plan_image || ''}; units.push(unit); }
+      if (!unit) { const id = 'unit_' + s.id.slice(-8) + '_' + ++k, prior = old.get(id); unit = {id, number: m[1], floor: i, floor_id: s.id, room_ids: [], status: prior?.status || 'available', gallery: prior?.gallery || [], plan_image: prior?.plan_image || '', pano_enabled: !!prior?.pano_enabled, pano_image: prior?.pano_image || ''}; units.push(unit); }
       unit.room_ids.push(r.id);
     }
   });

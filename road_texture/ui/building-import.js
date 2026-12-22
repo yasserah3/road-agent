@@ -193,7 +193,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     entry.units.on = !!props.units_on || units.length > 0;
     const allUnitGroups = entry.sources.groups.flatMap(g => g.unitGroups || []);
     for (const u of units) {
-      const details = {status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery || [], pins: u.pins || []};
+      const details = {status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery || [], pins: u.pins || [], pano_enabled: !!u.pano_enabled, pano_image: u.pano_image || ''};
       if (u.nodes?.length) {
         const uParts = u.nodes.map(n => partOf[n]).filter(Boolean);
         const uKey = [...uParts].sort().join('|');
@@ -454,10 +454,10 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     const info = {name: entry.name, units_count: units.length, ...(entry.info || {}), floors_count: entry.info?.floors_count ?? floorCount(entry)};
     if (!entry.info) info.units_count = units.length;
     const result = await openBuildingSurvey({title: 'Building info · ' + (info.name || entry.name), info,
-      units: units.map(u => ({key: u.key, floor: u.floor, floor_name: u.floor_name, name: u.ref.name, color: u.ref.color, status: u.ref.status || 'available', price: u.ref.price ?? null, area_m2: u.ref.area_m2 ?? u.auto_area, room_count: u.ref.room_count ?? null, gallery: u.ref.gallery || []}))});
+      units: units.map(u => ({key: u.key, floor: u.floor, floor_name: u.floor_name, name: u.ref.name, color: u.ref.color, status: u.ref.status || 'available', price: u.ref.price ?? null, area_m2: u.ref.area_m2 ?? u.auto_area, room_count: u.ref.room_count ?? null, gallery: u.ref.gallery || [], pano_enabled: !!u.ref.pano_enabled, pano_image: u.ref.pano_image || ''}))});
     if (!result) return;
     entry.info = result.info;
-    for (const r of result.units) { const u = units.find(x => x.key === r.key); if (u) Object.assign(u.ref, {name: r.name, status: r.status, price: r.price, area_m2: r.area_m2, room_count: r.room_count, gallery: r.gallery}); }
+    for (const r of result.units) { const u = units.find(x => x.key === r.key); if (u) Object.assign(u.ref, {name: r.name, status: r.status, price: r.price, area_m2: r.area_m2, room_count: r.room_count, gallery: r.gallery, pano_enabled: !!r.pano_enabled, pano_image: r.pano_image || ''}); }
     renderSide(); paint(); note(); $('note').textContent = 'Building info saved for ' + (entry.info.name || entry.name) + '.';
   }
   async function surveySeparate(entry, t) {
@@ -612,7 +612,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   // ---------------------------------------------------------------- result
   function unitsSpec(e) {
     if (!e.units.on) return {on: false};
-    const details = u => ({status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery, pins: u.pins || []});
+    const details = u => ({status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery, pins: u.pins || [], pano_enabled: !!u.pano_enabled, pano_image: u.pano_image || ''});
     if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: u.parts, grouped: !!u.isGroup, name: u.ref.name, color: u.ref.color, ...details(u.ref)}))};
     return {on: true, rows: e.units.manual.filter(u => u.floor <= e.manual.count).map(u => ({id: u.id, floor: u.floor, name: u.name, color: u.color, polygon: u.polygon, ...details(u)}))};
   }
