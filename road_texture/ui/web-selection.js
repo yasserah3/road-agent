@@ -28,6 +28,9 @@ export function sanitizeProperties(raw) {
     ...(Array.isArray(u.polygon)&&u.polygon.length>=3&&u.polygon.length<=128&&u.polygon.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))?{polygon:u.polygon.map(p=>p.slice())}:{}),
     gallery:(Array.isArray(u.gallery)?u.gallery:[]).slice(0,20).filter(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)),plan_image:typeof u.plan_image==='string'&&/^[0-9a-f]{64}$/.test(u.plan_image)?u.plan_image:'',
     pano_enabled:!!u.pano_enabled,pano_image:typeof u.pano_image==='string'&&/^[0-9a-f]{64}$/.test(u.pano_image)?u.pano_image:'',
+    pano_depth:typeof u.pano_depth==='string'&&/^[0-9a-f]{64}$/.test(u.pano_depth)?u.pano_depth:'',
+    pano_seg:typeof u.pano_seg==='string'&&/^[0-9a-f]{64}$/.test(u.pano_seg)?u.pano_seg:'',
+    pano_elements:(Array.isArray(u.pano_elements)?u.pano_elements:[]).slice(0,32).filter(e=>e&&typeof e==='object'&&Number.isFinite(Number(e.id))&&Number(e.id)>=1&&Number(e.id)<=255).map(e=>({id:Math.round(Number(e.id)),name:String(e.name||`Element ${e.id}`).slice(0,60),category:String(e.category||'furniture').slice(0,24),color:typeof e.color==='string'&&/^#[0-9a-f]{6}$/i.test(e.color)?e.color.toLowerCase():'#8899aa',area_pct:Number.isFinite(Number(e.area_pct))?Math.round(Number(e.area_pct)*100)/100:0,depth_avg:Number.isFinite(Number(e.depth_avg))?Math.round(Number(e.depth_avg)*1000)/1000:0})),
     // set in the floors window and the Building info survey
     ...(u.name?{name:String(u.name).trim().slice(0,100)}:{}),...(typeof u.color==='string'&&/^#[0-9a-f]{6}$/i.test(u.color)?{color:u.color}:{}),
     ...surveyNumber(u,'price',1e12),...surveyNumber(u,'area_m2',1e6),

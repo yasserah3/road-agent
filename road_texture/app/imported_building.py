@@ -264,6 +264,9 @@ def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
         if isinstance(row.get('gallery'),list):unit['gallery']=list(dict.fromkeys(g for g in row['gallery'][:20] if isinstance(g,str) and re.fullmatch(r'[0-9a-f]{64}',g)))
         unit['pano_enabled']=bool(row.get('pano_enabled'))
         unit['pano_image']=row.get('pano_image') if isinstance(row.get('pano_image'),str) and re.fullmatch(r'[0-9a-f]{64}',row['pano_image']) else ''
+        unit['pano_depth']=row.get('pano_depth') if isinstance(row.get('pano_depth'),str) and re.fullmatch(r'[0-9a-f]{64}',row['pano_depth']) else ''
+        unit['pano_seg']=row.get('pano_seg') if isinstance(row.get('pano_seg'),str) and re.fullmatch(r'[0-9a-f]{64}',row['pano_seg']) else ''
+        unit['pano_elements']=[{'id':int(e['id']),'name':str(e.get('name') or f"Element {e['id']}")[:60],'category':str(e.get('category') or 'furniture')[:24],'color':e['color'].lower() if isinstance(e.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',e['color']) else '#8899aa','area_pct':round(float(e.get('area_pct') or 0),2),'depth_avg':round(float(e.get('depth_avg') or 0),3)} for e in (row.get('pano_elements') if isinstance(row.get('pano_elements'),list) else [])[:32] if isinstance(e,dict) and isinstance(e.get('id'),(int,float)) and 1<=int(e['id'])<=255]
         # where a walkthrough of the unit starts (pins dropped in the Units setup page, the window's
         # coordinates like a drawn outline); a pin outside the unit is left out
         unit['pins']=unit_pins(row.get('pins'),shape,offset)

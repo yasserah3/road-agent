@@ -1356,10 +1356,32 @@ async def upload_property_image(file: UploadFile = File(...)):
 def property_image(image_id: str):
     if not re.fullmatch(r"[0-9a-f]{64}", image_id):
         raise HTTPException(404, "unknown property image")
-    path = WORK / "property-images" / (image_id + ".jpg")
+    folder = WORK / "property-images"
+    png_path = folder / (image_id + ".png")
+    if png_path.is_file():
+        return FileResponse(png_path, media_type="image/png")
+    path = folder / (image_id + ".jpg")
     if not path.is_file():
         raise HTTPException(404, "property image is missing; choose the image again")
     return FileResponse(path, media_type="image/jpeg")
+
+
+@app.post("/api/property-images/{image_id}/depth360")
+def generate_property_image_depth360(image_id: str):
+    """Generate a 360° depth map and selectable element segmentation map for a panorama image."""
+    if not re.fullmatch(r"[0-9a-f]{64}", image_id):
+        raise HTTPException(404, "unknown property image")
+    folder = WORK / "property-images"
+    src_path = folder / (image_id + ".jpg")
+    if not src_path.is_file():
+        src_path = folder / (image_id + ".png")
+    if not src_path.is_file():
+        raise HTTPException(404, "panorama image is missing; upload it again")
+    try:
+        from app.pano_depth import generate_pano_depth_and_elements
+        return generate_pano_depth_and_elements(src_path, folder)
+    except Exception as exc:
+        raise HTTPException(500, f"Could not generate 360° depth map: {exc}")
 
 
 @app.delete("/api/objects/{oid}")
