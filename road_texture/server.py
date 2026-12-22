@@ -4022,6 +4022,28 @@ def _export3d(payload):
                 ground_image=ground_img,
             )
             info["lamps"] = []
+        elif mode == "curve":
+            from app import smooth_roads as SR
+            scale = float(art["meta"]["scale"])
+            tile_m = float(payload.get("tile_m", 6.0))
+            opts = SR.SmoothOptions(
+                alpha_weak_thresh=float(payload.get("alpha_weak_thresh", 0.07)),
+                thin_road_rescue=bool(payload.get("thin_road_rescue", True)),
+                curve_smooth=float(payload.get("curve_smooth", 85)),
+                width_mode=str(payload.get("width_mode", "per_street_avg")),
+                curve_step_m=float(payload.get("curve_step_m", 1.5)),
+                curve_min_len_m=float(payload.get("curve_min_len_m", 12.0)),
+                line_snap_tol_m=float(payload.get("line_snap_tol_m", 1.2)),
+                corner_angle_deg=float(payload.get("corner_angle_deg", 22.0)),
+                gap_bridge_m=float(payload.get("gap_bridge_m", 28.0)),
+                min_width_m=float(payload.get("min_width_m", 1.5)),
+                flare_clamp=bool(payload.get("flare_clamp", True)),
+                marking_lock_centerline=bool(payload.get("marking_lock_centerline", True)),
+                roundabout_fit=bool(payload.get("roundabout_fit", True)),
+                straightness=float(payload.get("straightness", 100)),
+                tile_m=tile_m,
+            )
+            info = SR.export_smooth_glb(rec["path"], m_per_px=scale, out_path=out, opts=opts, tile_m=tile_m)
         elif mode == "traced":
             info = M3.export_road_glb(rec["path"], result["path"], float(art["meta"]["scale"]),
                                       int(art["meta"].get("output_scale", 1)), out)

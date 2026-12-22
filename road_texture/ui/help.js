@@ -97,9 +97,31 @@
     if (target) target.removeAttribute('aria-describedby');
     lent = null;
   }
+  const hostForTip = el => {
+    const dlg = el?.closest?.('dialog');
+    if (dlg?.open) {
+      try { if (dlg.matches(':modal')) return dlg; } catch { return dlg; }
+    }
+    return doc.body;
+  };
+  const supportsPopover = typeof tip.showPopover === 'function';
+  if (supportsPopover) tip.setAttribute('popover', 'manual');
+  const openTipLayer = el => {
+    const host = hostForTip(el);
+    if (tip.parentNode !== host) host.append(tip);
+    if (supportsPopover) {
+      try { if (!tip.matches(':popover-open')) tip.showPopover(); } catch { /* ignore */ }
+    }
+  };
+  const closeTipLayer = () => {
+    if (supportsPopover) {
+      try { if (tip.matches(':popover-open')) tip.hidePopover(); } catch { /* ignore */ }
+    }
+    if (tip.parentNode && tip.parentNode !== doc.body) doc.body.append(tip);
+  };
   function hideTip(now) {
     clearTimeout(showTimer); clearTimeout(hideTimer);
-    const go = () => { tip.classList.remove('show'); tip.querySelector('.rta-bang').tabIndex = -1; giveBack(); target = null; };
+    const go = () => { tip.classList.remove('show'); tip.querySelector('.rta-bang').tabIndex = -1; closeTipLayer(); giveBack(); target = null; };
     if (now) go(); else hideTimer = setTimeout(go, 180);
   }
   function placeTip(el) {
@@ -124,7 +146,7 @@
     target = el;
     // the browser's own tooltip would show too: lend the title to ours while it shows
     if (el.hasAttribute('title')) { lent = el.getAttribute('title'); el.removeAttribute('title'); }
-    if (!tip.isConnected) doc.body.append(tip);
+    openTipLayer(el);
     const line = tip.querySelector('span');
     line.textContent = h.why && h.text !== h.why ? firstSentence(h.text) : (h.why ? '' : firstSentence(h.text));
     if (h.why) { const w = doc.createElement('em'); w.className = 'rta-why'; w.textContent = h.why; line.prepend(w); }

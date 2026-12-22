@@ -999,6 +999,7 @@
           <div style="margin-top:14px;font-weight:600;font-size:13px">3D model</div>
           <div class="field"><label for="meshMode">Mesh</label>
             <select id="meshMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+              <option value="curve" selected>Smooth curves (centerline + avg width)</option>
               <option value="tiled">Tiled material, sharp up close</option>
               <option value="vector">Fast vector (Blosm-style roads)</option>
               <option value="quads">Quads, generated image baked on</option>
@@ -1009,8 +1010,29 @@
               <option value="full">Full: a row every 2 m</option>
               <option value="optimised">Optimised: rows only where the road bends</option>
             </select></div>
-          <div class="field"><label for="straight">Straightness <span id="straightVal" class="mono" style="color:var(--faint)">70</span></label><input type="range" id="straight" min="0" max="100" value="70"></div>
+          <div class="field"><label for="straight">Straightness <span id="straightVal" class="mono" style="color:var(--faint)">100</span></label><input type="range" id="straight" min="0" max="100" value="100"></div>
           <div class="note" style="margin:-2px 0 6px">0 follows the mask, 100 one constant width per street</div>
+          <div id="curveOpts">
+            <div class="field"><label for="curveSmooth">Curve smoothness <span id="curveSmoothVal" class="mono" style="color:var(--faint)">85</span></label><input type="range" id="curveSmooth" min="0" max="100" value="85"></div>
+            <div class="note" style="margin:-2px 0 6px">Fits smooth continuous splines through the alpha centerline instead of jagged pixels</div>
+            <div class="field"><label for="curveWidthMode">Street width</label>
+              <select id="curveWidthMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+                <option value="per_street_avg" selected>Average width per street (cleanest)</option>
+                <option value="tapered">Smoothly tapered width</option>
+                <option value="mask">Follow raw alpha width</option>
+              </select></div>
+            <div class="field"><label for="curveStep">Curve segment length (m)</label><input type="number" id="curveStep" value="1.5" step="0.5" min="0.5" max="10"></div>
+            <div class="field"><label for="curveMinLen">Drop fragments under (m)</label><input type="number" id="curveMinLen" value="12" step="1" min="0" max="100"></div>
+            <div class="field"><label for="lineSnapTol">Straight-line snap (m)</label><input type="number" id="lineSnapTol" value="1.2" step="0.1" min="0" max="6" title="Snaps near-straight highway/street runs onto an exact straight line so edges, median and markings never wobble"></div>
+            <div class="field"><label for="cornerAngle">Corner split angle (°)</label><input type="number" id="cornerAngle" value="22" step="2" min="8" max="60" title="Turns sharper than this stay corners; straight stretches between them snap flat"></div>
+            <div class="field"><label for="gapBridgeM">Bridge broken gaps (m)</label><input type="number" id="gapBridgeM" value="28" step="2" min="0" max="80" title="Reconnects facing collinear thin-road stubs across missing cross-streets or gaps"></div>
+            <div class="field"><label for="minRoadWidth">Min road width (m)</label><input type="number" id="minRoadWidth" value="1.5" step="0.1" min="0.8" max="6" title="Lower value keeps narrow port, yard and service lanes instead of dropping them"></div>
+            <div class="field"><label for="alphaWeak">Thin-road alpha min</label><input type="number" id="alphaWeak" value="0.07" step="0.01" min="0.02" max="0.3" title="Weak threshold for hysteresis rescue: keeps faint 1–3 px roads connected to strong road pixels"></div>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:4px 0 4px"><input type="checkbox" id="roundaboutFit" checked> Fit roundabouts as true circles</label>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:2px 0 4px"><input type="checkbox" id="markingLock" checked> Lock markings &amp; median to straight centerline</label>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:2px 0 4px"><input type="checkbox" id="thinRoadRescue" checked> Preserve thin faint roads (hysteresis + ridge)</label>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:2px 0 8px"><input type="checkbox" id="flareClamp" checked> Remove intersection diamond flares</label>
+          </div>
           <div class="field"><label for="rowSpacing">Row spacing (m)</label><input type="number" id="rowSpacing" value="2" step="0.5" min="0.5"></div>
           <div class="field"><label for="variation">Large variation <span id="variationVal" class="mono" style="color:var(--faint)">100</span></label><input type="range" id="variation" min="0" max="150" value="100"></div>
           <div class="note" style="margin:-2px 0 6px">Lighter and darker areas across the city, which hide the tile repeating</div>
@@ -1037,8 +1059,10 @@
             <div id="islandSlots"></div>
             <div class="btn-row">
               <button type="button" class="btn secondary" id="btnAddSlot" title="A new material slot: choose its material, then Pick the islands that get it">Add material slot</button>
+              <button type="button" class="btn secondary" id="btnAddSeaSlot" title="Add a Sea (Water) material slot and Pick islands to turn them into animated sea water">Set as Sea</button>
               <button type="button" class="btn secondary toggle" id="btnShowIslands" aria-pressed="false" disabled title="Show every island's outline and number on the map">Show islands</button>
             </div>
+            <button type="button" class="btn secondary" id="btnSync3dToMap" style="margin-top:4px" title="Update the map with everything currently in the 3D view (sea mask, sea islands, placed/imported 3D objects, road objects, decals, and street assets)">Update 3D view</button>
             <button type="button" class="btn" id="btnIslandsTex" disabled title="Make a texture of only the islands, each with its material, the same size as the road texture">Generate islands texture</button>
             <div class="btn-row" id="islandSaves" hidden>
               <a class="btn secondary" id="saveIslands" download style="text-align:center;text-decoration:none" title="The islands only, the roads transparent (PNG with alpha)">Save islands</a>
@@ -1511,6 +1535,69 @@
           <div class="field"><label for="gndColour">Colour</label><input type="color" id="gndColour" value="#5c6648" disabled title="The land's own colour (untick Colour by time)" style="justify-self:start;width:52px;height:26px;padding:0;border:1px solid var(--line);background:none"></div>
           <button class="btn secondary" id="btnGndReset">Reset ground</button>
           <div class="note">Kept in this browser. Render photo and Bake light trace it too.</div>
+        </div>
+      </section>
+      <section class="panel" id="seaPanel">
+        <div class="panel-h">Sea level &amp; water <small>ocean plane &amp; map hue</small></div>
+        <div class="panel-b">
+          <div class="field"><label for="seaShow">Show sea</label><input type="checkbox" id="seaShow" style="justify-self:start;accent-color:var(--blue)" title="Show the animated sea plane at the elevation below"></div>
+          <div class="field"><label for="seaLevel">Sea level (m)</label><input type="number" id="seaLevel" value="-0.18" step="0.05" title="Height of the sea surface in metres (streets are at 0, default ground is -0.30)"></div>
+          <div class="field"><label for="seaMode">Apply mode</label>
+            <select id="seaMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:4px 6px;width:100%" title="Full sea plane everywhere, masked strictly to sea detected from the map, or both">
+              <option value="plane" selected>Full sea plane</option>
+              <option value="mask">Detected map sea only</option>
+              <option value="both">Base plane + map sea</option>
+            </select>
+          </div>
+          <div class="field"><label for="seaPreset">Water look</label>
+            <select id="seaPreset" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:4px 6px;width:100%">
+              <option value="coastal" selected>Coastal Slate Blue</option>
+              <option value="tropical">Tropical Turquoise</option>
+              <option value="deep">Deep Ocean Navy</option>
+              <option value="abyss">Abyssal Calm Sea</option>
+            </select>
+          </div>
+          <div class="field"><label for="seaWave">Wave height</label><input type="range" id="seaWave" min="0.05" max="2.5" step="0.05" value="1.05" title="Normal map wave strength for specular ripples and sun glints"></div>
+          <div class="field"><label for="seaScale">Wave size (m)</label><input type="number" id="seaScale" value="55" min="5" max="400" step="5" title="Metres per wave texture tile"></div>
+          <div class="field"><label for="seaSpeed">Wave speed</label><input type="range" id="seaSpeed" min="0.1" max="3" step="0.1" value="1.0"></div>
+          <div class="field"><label for="seaSpec">Sun glint</label><input type="range" id="seaSpec" min="0.2" max="2.5" step="0.05" value="1.35" title="Reflection &amp; specular highlight intensity"></div>
+          <div class="field"><label for="seaRough">Roughness</label><input type="range" id="seaRough" min="0.02" max="0.65" step="0.01" value="0.08" title="Lower = sharper sparkling sun path on the waves"></div>
+          <div class="field"><label for="seaFoam">Foam / caustics</label><input type="range" id="seaFoam" min="0" max="1" step="0.02" value="0.16" title="Subtle veined caustic &amp; foam variation"></div>
+          <div class="field"><label for="seaOpacity">Opacity</label><input type="range" id="seaOpacity" min="0.25" max="1" step="0.01" value="0.94"></div>
+          <div class="field"><label for="seaAnim">Animate waves</label><input type="checkbox" id="seaAnim" checked style="justify-self:start;accent-color:var(--blue)"></div>
+
+          <div style="border-top:1px solid var(--line);margin:10px 0 8px;padding-top:8px">
+            <div style="font-size:11.5px;font-weight:600;color:var(--ink);margin-bottom:6px">Read sea from map (exact blue hue)</div>
+            <div class="field"><label for="seaHex">Sea hue colour</label>
+              <div style="display:flex;align-items:center;gap:6px">
+                <input type="color" id="seaHex" value="#94daee" style="width:42px;height:24px;padding:0;border:1px solid var(--line);background:none" title="Only this specific blue hue (and tolerance) is detected as sea">
+                <button type="button" class="btn secondary toggle" id="btnSeaPick" aria-pressed="false" style="padding:3px 8px;font-size:11px" title="Click on the preview map below to sample the exact sea blue">Pick hue</button>
+              </div>
+            </div>
+            <div class="field"><label for="seaHueTol">Hue tolerance (±°)</label><input type="range" id="seaHueTol" min="2" max="35" step="1" value="10" title="Tight tolerance excludes blue-grey highways and other blues"></div>
+            <div class="field"><label for="seaSatMin">Min saturation</label><input type="range" id="seaSatMin" min="0.05" max="0.8" step="0.01" value="0.28"></div>
+            <div class="field"><label for="seaValMin">Min brightness</label><input type="range" id="seaValMin" min="0.1" max="0.95" step="0.01" value="0.72"></div>
+            <input type="file" id="seaMapFile" accept="image/*" hidden>
+            <div class="btn-row" style="margin-top:6px">
+              <button type="button" class="btn secondary" id="btnSeaMapFile" title="Load a street/coastal map image (PNG/JPG) to detect its sea blue">Load map</button>
+              <button type="button" class="btn secondary" id="btnSeaUseMap" title="Read the street map currently loaded in the Generate tab">Current map</button>
+            </div>
+            <div class="btn-row" style="margin-top:4px">
+              <button type="button" class="btn" id="btnSeaDetect" disabled title="Detect only pixels matching the exact sea hue">Detect sea</button>
+              <button type="button" class="btn secondary" id="btnSeaClearMask" disabled>Clear</button>
+            </div>
+            <canvas id="seaPreview" hidden style="width:100%;max-height:190px;object-fit:contain;margin-top:6px;border:1px solid var(--line);border-radius:4px;background:var(--field);cursor:crosshair"></canvas>
+            <div class="note" id="seaDetectNote" style="margin-top:4px">Default hue #94daee (H 193° ±10°) isolates coastal water and ignores blue-grey highways (#8ca4c4).</div>
+            <details style="margin-top:6px">
+              <summary style="font-size:11.5px;color:var(--muted);cursor:pointer">Mask placement (m)</summary>
+              <div class="field" style="margin-top:6px"><label for="seaMaskW">Width (0 = auto)</label><input type="number" id="seaMaskW" value="0" min="0" step="20"></div>
+              <div class="field"><label for="seaMaskL">Length (0 = auto)</label><input type="number" id="seaMaskL" value="0" min="0" step="20"></div>
+              <div class="field"><label for="seaMaskX">Offset X</label><input type="number" id="seaMaskX" value="0" step="10"></div>
+              <div class="field"><label for="seaMaskZ">Offset Z</label><input type="number" id="seaMaskZ" value="0" step="10"></div>
+            </details>
+          </div>
+          <button type="button" class="btn secondary" id="btnSeaReset" style="margin-top:6px">Reset sea</button>
+          <div class="note">Kept in this browser. Assign Sea material to islands in the Generate tab under Island materials.</div>
         </div>
       </section>
     </aside>

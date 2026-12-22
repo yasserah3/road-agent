@@ -247,8 +247,22 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const m = MAT.lib && MAT.lib.materials.find(x => x.id === v);
     return m ? { id: m.id, name: m.name, ball: API + `/api/materials/${m.id}/ball`, m } : { id: 'tiles', name: 'Your tiles', ball: yourBall(part) };
   }
+  const SEA_MAT_PRESETS = [
+    { id: 'coastal', name: 'Sea · Coastal Blue', sub: 'slate blue waves & sun glint', color: '#1e566e' },
+    { id: 'tropical', name: 'Sea · Tropical Turquoise', sub: 'clear teal with foam veins', color: '#0d9aa8' },
+    { id: 'deep', name: 'Sea · Deep Navy', sub: 'open ocean dark ripples', color: '#0c2d4e' },
+    { id: 'abyss', name: 'Sea · Abyssal Calm', sub: 'deep indigo calm swell', color: '#081b33' },
+  ];
+  const isSeaMaterial = v => typeof v === 'string' && v.startsWith('sea:');
+  const seaPresetOf = v => isSeaMaterial(v) ? (v.slice(4) || 'coastal') : null;
   function slotMaterial(i){
     const v = (ISLS.slots[i] || {}).material;
+    if(isSeaMaterial(v)){
+      const pid = seaPresetOf(v);
+      const sp = SEA_MAT_PRESETS.find(p => p.id === pid) || SEA_MAT_PRESETS[0];
+      const ball = window.rtaSeaAPI?.getBallUrl?.(sp.id) || null;
+      return { id: 'sea:' + sp.id, name: sp.name, ball, sea: sp };
+    }
     const m = MAT.lib && MAT.lib.materials.find(x => x.id === v);
     if(m) return { id: m.id, name: m.name, ball: API + `/api/materials/${m.id}/ball`, m };
     const sq = materialOf('square');
@@ -320,6 +334,11 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     if(slot != null){
       const sq = materialOf('square');
       card('same', 'As the other islands', sq.name, sq.ball, 'This slot\'s islands laid as the islands in no slot (the Squares, blocks and islands material)');
+      group('Water / Sea (3D animated)');
+      for(const sp of SEA_MAT_PRESETS){
+        const ball = window.rtaSeaAPI?.getBallUrl?.(sp.id) || null;
+        card('sea:' + sp.id, sp.name, sp.sub, ball, 'Procedural animated ocean water with normal waves, roughness noise & specular sun glints');
+      }
     }else if(part === 'square'){
       const sw = materialOf('sidewalk');
       card('same', 'Same as sidewalks', sw.name, sw.ball, 'The blocks and islands paved as the sidewalks, their paving running on from them');
@@ -1722,8 +1741,10 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     log('Top view: building the 3D model to show the streets, sidewalks and kerbs with their materials…');
     const built = JSON.stringify(exportSettings());
     try{
+      const es = exportSettings();
+      const topMesh = (es.mesh === 'curve' || es.mesh === 'vector') ? es.mesh : 'tiled';
       const res = await api('/api/export3d', { method:'POST', headers:{'Content-Type':'application/json'}, job:'Building the top view',
-        body: JSON.stringify({ ...exportSettings(), generation: gid, mesh: 'tiled' }) });
+        body: JSON.stringify({ ...es, generation: gid, mesh: topMesh }) });
       if(!window.renderTopView) throw new Error('the top view drawing is not loaded');
       const canvas = await window.renderTopView(API + res.url, res.size_m);
       if(!S.gen.result || S.gen.result.id !== gid) return;               // a newer texture since
@@ -1753,8 +1774,10 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     let painter = null;
     try{
       if(!window.topViewPainter) throw new Error('the top view drawing is not loaded');
+      const es = exportSettings();
+      const patchMesh = (es.mesh === 'curve' || es.mesh === 'vector') ? es.mesh : 'tiled';
       let st = await api('/api/patches/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...exportSettings(), generation: gid, mesh: 'tiled' }) });
+        body: JSON.stringify({ ...es, generation: gid, mesh: patchMesh }) });
       painter = window.topViewPainter(st.size_m);
       const canvas = painter.canvas, ctx = canvas.getContext('2d');
       const ground = await loadImage(API + st.ground).catch(() => null);
@@ -1791,6 +1814,19 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   // the 3D model settings, shared by the export and the 3D tab's scene (ui/view3d.js)
   const exportSettings = () => ({ mesh: $('#meshMode').value,
           straightness: +$('#straight').value, spacing_m: +$('#rowSpacing').value,
+          curve_smooth: $('#curveSmooth') ? +$('#curveSmooth').value : 85,
+          width_mode: $('#curveWidthMode') ? $('#curveWidthMode').value : 'per_street_avg',
+          curve_step_m: $('#curveStep') ? Math.max(0.5, +$('#curveStep').value || 1.5) : 1.5,
+          curve_min_len_m: $('#curveMinLen') ? Math.max(0, +$('#curveMinLen').value || 0) : 12,
+          line_snap_tol_m: $('#lineSnapTol') ? Math.max(0, +$('#lineSnapTol').value || 0) : 1.2,
+          corner_angle_deg: $('#cornerAngle') ? Math.max(8, +$('#cornerAngle').value || 22) : 22,
+          gap_bridge_m: $('#gapBridgeM') ? Math.max(0, +$('#gapBridgeM').value || 0) : 28,
+          min_width_m: $('#minRoadWidth') ? Math.max(0.8, +$('#minRoadWidth').value || 1.5) : 1.5,
+          alpha_weak_thresh: $('#alphaWeak') ? Math.max(0.02, Math.min(0.4, +$('#alphaWeak').value || 0.07)) : 0.07,
+          roundabout_fit: $('#roundaboutFit') ? $('#roundaboutFit').checked : true,
+          marking_lock_centerline: $('#markingLock') ? $('#markingLock').checked : true,
+          thin_road_rescue: $('#thinRoadRescue') ? $('#thinRoadRescue').checked : true,
+          flare_clamp: $('#flareClamp') ? $('#flareClamp').checked : true,
           variation: +$('#variation').value, seed: +$('#seed').value,
           sidewalks: $('#swOn').checked, sw_height_cm: +$('#swHeight').value, sw_share: +$('#swShare').value,
           sw_min_m: +$('#swMin').value, sw_max_m: +$('#swMax').value,
@@ -2131,11 +2167,14 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
 
   $('#grainAmt').addEventListener('input', () => { $('#grainVal').textContent = $('#grainAmt').value; });
   $('#straight').addEventListener('input', () => { $('#straightVal').textContent = $('#straight').value; });
+  if($('#curveSmooth')) $('#curveSmooth').addEventListener('input', () => { $('#curveSmoothVal').textContent = $('#curveSmooth').value; });
   $('#meshMode').addEventListener('change', () => {
     const mode = $('#meshMode').value;
     $('#straight').disabled = mode === 'traced'; $('#rowSpacing').disabled = mode === 'traced';
-    $('#variation').disabled = mode !== 'tiled';
+    $('#variation').disabled = mode !== 'tiled' && mode !== 'curve';
+    if($('#curveOpts')) $('#curveOpts').hidden = mode !== 'curve';
   });
+  if($('#curveOpts')) $('#curveOpts').hidden = $('#meshMode').value !== 'curve';
   $('#variation').addEventListener('input', () => { $('#variationVal').textContent = $('#variation').value; });
 
   function applyAdjustment(c){
@@ -2360,11 +2399,24 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     if(!linkedMapVisible)return;const data=window.linkedSceneMap;if(!data)return;
     const m=S.gen.mask,sc=mppMask();
     const frame=m?(m.plan?{x:m.plan.x0,z:m.plan.z0,width:m.width*m.plan.mpp,depth:m.height*m.plan.mpp,pixelsW:m.width,pixelsH:m.height}:{x:-m.width*sc/2,z:-m.height*sc/2,width:m.width*sc,depth:m.height*sc,pixelsW:m.width,pixelsH:m.height}):linkedPlanFrame;if(!frame)return;
-    const labels=[];for(const object of data.objects){const b=object.bounds,p=data.projectPoint([b[0],b[1]],frame),q=data.projectPoint([b[2],b[3]],frame);if(!inView(v,[...p,...q]))continue;const x=p[0]*v.k+v.ox,y=p[1]*v.k+v.oy,w=(q[0]-p[0])*v.k,h=(q[1]-p[1])*v.k;ctx.fillStyle='rgba(67,191,235,.23)';ctx.strokeStyle='#63d3ff';ctx.lineWidth=Math.max(1,v.dpr);ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);if(w>35*v.dpr&&h>16*v.dpr)labels.push([x+w/2,y+h/2,Math.max(9*v.dpr,Math.min(13*v.dpr,w/8)),object.name,'#e8f9ff']);}overlayLabels(ctx,labels,.2);
+    const labels=[];for(const object of data.objects){const b=object.bounds,p=data.projectPoint([b[0],b[1]],frame),q=data.projectPoint([b[2],b[3]],frame);if(!inView(v,[...p,...q]))continue;const x=p[0]*v.k+v.ox,y=p[1]*v.k+v.oy,rawW=(q[0]-p[0])*v.k,rawH=(q[1]-p[1])*v.k,w=Math.max(2*v.dpr,rawW),h=Math.max(2*v.dpr,rawH);const role=String(object.role||'').toLowerCase();const col=role==='decal'?['rgba(245,158,11,.28)','#fbbf24','#fef3c7']:role==='foliage'?['rgba(34,197,94,.24)','#4ade80','#dcfce7']:role==='building'?['rgba(59,130,246,.24)','#60a5fa','#eff6ff']:['rgba(67,191,235,.23)','#63d3ff','#e8f9ff'];ctx.fillStyle=col[0];ctx.strokeStyle=col[1];ctx.lineWidth=Math.max(1,v.dpr);ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);if(w>35*v.dpr&&h>16*v.dpr)labels.push([x+w/2,y+h/2,Math.max(9*v.dpr,Math.min(13*v.dpr,w/8)),object.name,col[2]]);}overlayLabels(ctx,labels,.2);
+  }
+  let showSeaOnMap = false;
+  function drawSeaMaskOn(ctx, v){
+    if(!showSeaOnMap) return;
+    const oc = window.rtaSeaAPI?.getOverlayCanvas?.();
+    if(!oc || !oc.width || !oc.height) return;
+    const targetW = (S.gen.mask && S.gen.mask.width) || (genVp.canvas ? genVp.canvas.width / shown() : oc.width);
+    const targetH = (S.gen.mask && S.gen.mask.height) || (genVp.canvas ? genVp.canvas.height / shown() : oc.height);
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(oc, v.ox, v.oy, targetW * v.k, targetH * v.k);
+    ctx.restore();
   }
   function drawOverlay(){
     const gaHas = (window.roadSceneAssets?.length || 0) > 0 || (window.__gaSpline?.length || 0) > 0;
-    const want = gaHas || !!(SURF.canvas && S.gen.mask?.plan) || linkedMapVisible&&!!window.linkedSceneMap?.objects?.length&&(!!S.gen.mask||linkedPlanShown) || !!S.gen.mask && ((ISLS.data && (ISLS.show || ISLS.pick >= 0 || AUTO.pick >= 0)) || (LANES.on && LANES.streets) || hasAuto()
+    const seaVis = showSeaOnMap && !!window.rtaSeaAPI?.getOverlayCanvas?.();
+    const want = seaVis || gaHas || !!(SURF.canvas && S.gen.mask?.plan) || linkedMapVisible&&!!window.linkedSceneMap?.objects?.length&&(!!S.gen.mask||linkedPlanShown) || !!S.gen.mask && ((ISLS.data && (ISLS.show || ISLS.pick >= 0 || AUTO.pick >= 0)) || (LANES.on && LANES.streets) || hasAuto()
                                   || (PAREA.data && (PAREA.on || PAREA.sel.size > 0)) || layShown());
     ovl.hidden = !want;
     if(!want) return;
@@ -2382,6 +2434,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const f = shown(), k = dpr * s * f, ox = dpr * tx, oy = dpr * ty;
     const v = { k, ox, oy, x0: -ox / k, y0: -oy / k, x1: (W - ox) / k, y1: (H - oy) / k, dpr,
                 hr: handleRadius() * dpr * s, minFont: 7 * dpr };
+    drawSeaMaskOn(ctx, v);
     drawIslandsOn(ctx, v);
     drawPareaOn(ctx, v);
     drawBuildingsOn(ctx, v);
@@ -2677,8 +2730,9 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       $('small', chip).textContent = `Slot ${i + 1} · ${n} island${n === 1 ? '' : 's'}`;
       $('b', chip).textContent = cur.name;
       if(cur.ball) $('img', chip).src = cur.ball;
-      chip.title = cur.m ? `${cur.m.title} by ${(cur.m.authors || []).join(', ')}, Poly Haven, ${cur.m.licence}; ${cur.m.size_m[0]} m across. Click to change`
-                         : 'Laid as the islands in no slot. Click to choose a material, such as sand';
+      chip.title = cur.sea ? `${cur.sea.name}: animated 3D sea surface (${cur.sea.sub}). Click to change`
+                         : cur.m ? `${cur.m.title} by ${(cur.m.authors || []).join(', ')}, Poly Haven, ${cur.m.licence}; ${cur.m.size_m[0]} m across. Click to change`
+                         : 'Laid as the islands in no slot. Click to choose a material, such as sand or sea water';
       chip.addEventListener('click', e => { e.stopPropagation(); window.openMatPop(chip); });
       const pickBtn = $('.isl-pick', row);
       pickBtn.disabled = !ISLS.data;
@@ -2741,8 +2795,43 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     if(i >= 0) log(`Pick islands for slot ${i + 1} (${slotMaterial(i).name}): click an island to add it, click it again to take it out.`);
     renderSlots(); drawBridges();
   }
+  function syncSeaIslands(){
+    if(!window.rtaSeaAPI?.setSeaIslands) return;
+    if(!ISLS.data || !ISLS.slots.length){ window.rtaSeaAPI.setSeaIslands(null); return; }
+    const { lists } = slotIslands();
+    const groups = [];
+    ISLS.slots.forEach((s, i) => {
+      if(!isSeaMaterial(s.material) || !lists[i].length) return;
+      const islands = lists[i].map(id => islandById(id)).filter(Boolean);
+      if(islands.length) groups.push({ preset: seaPresetOf(s.material), islands });
+    });
+    if(!groups.length){ window.rtaSeaAPI.setSeaIslands(null); return; }
+    window.rtaSeaAPI.setSeaIslands({
+      width: (S.gen.mask && S.gen.mask.width) || ISLS.data.width || 1000,
+      height: (S.gen.mask && S.gen.mask.height) || ISLS.data.height || 1000,
+      mpp: mppMask(),
+      groups,
+    });
+  }
+  window.rtaSeaGetCurrentMap = () => {
+    if(CO.area && CO.area.key){
+      return {
+        url: `${API}/api/coords/area/${CO.area.key}/street?v=${Date.now().toString(36)}`,
+        mpp: Number(CO.area.mpp) || mppMask(),
+        label: `Street map (${CO.area.width}×${CO.area.height})`,
+      };
+    }
+    if(S.gen.mask && S.gen.mask.img && S.gen.mask.img.src){
+      return {
+        url: S.gen.mask.img.src,
+        mpp: mppMask(),
+        label: `Mask (${S.gen.mask.width}×${S.gen.mask.height})`,
+      };
+    }
+    return null;
+  };
   ISLS.changed = quiet => {
-    renderSlots(); drawBridges();
+    renderSlots(); drawBridges(); syncSeaIslands();
     S.gen.placements.forEach(p => {
       if(p.auto && autoOf(p).islands === 'slot' && autoLaidFor.has(p) && autoLaidFor.get(p) !== JSON.stringify(autoIslands(p))) relayAutoSoon(p);
     });
@@ -2755,6 +2844,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       body: JSON.stringify({ mask, slots }) }).catch(e => log('Island slots not saved: ' + e.message, 'bad')), 300);
   };
   window.addEventListener('materials', () => renderSlots());
+  window.addEventListener('load', () => { renderSlots(); syncSeaIslands(); });
   // the slots of a mask, kept on the server with its picture
   async function loadSlots(maskId){
     slotsMask = maskId; ISLS.slots = []; ISLS.data = null; ISLS.pick = -1;
@@ -2794,12 +2884,14 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     for(const isl of d.islands){
       if(!inView(v, isl.bbox)) continue;
       const s = au ? -1 : of.has(isl.id) ? of.get(isl.id) : -1, mine = au ? au.has(isl.id) : ISLS.pick >= 0 && s === ISLS.pick;
+      const isSea = s >= 0 && ISLS.slots[s] && isSeaMaterial(ISLS.slots[s].material);
       ctx.beginPath();
       isl.rings.forEach(r => tracePath(ctx, v, r, true));
       ctx.fillStyle = au ? (mine ? 'rgba(70,130,220,.5)' : 'rgba(255,255,255,.07)')
+        : isSea ? `rgba(28,178,214,${mine ? .68 : .52})`
         : s >= 0 ? `rgba(${slotColour(s)},${mine ? .62 : .42})` : (ISLS.pick >= 0 ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.03)');
       ctx.fill('evenodd');
-      ctx.strokeStyle = au ? (mine ? '#4682DC' : 'rgba(255,190,60,.9)') : s >= 0 ? `rgb(${slotColour(s)})` : 'rgba(255,190,60,.9)';
+      ctx.strokeStyle = au ? (mine ? '#4682DC' : 'rgba(255,190,60,.9)') : isSea ? '#6ce4ff' : s >= 0 ? `rgb(${slotColour(s)})` : 'rgba(255,190,60,.9)';
       ctx.lineWidth = Math.max(v.dpr, v.hr * (mine ? 0.45 : 0.25));
       ctx.stroke();
       // its number where it is widest, sized to fit; none too small to read
@@ -3667,6 +3759,52 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     log(`Island material slot ${i + 1} added (${slotMaterial(i).name}): click its ball to choose the material, then Pick its islands.`);
     if(ISLS.data) ISLS.pick = i;
     ISLS.changed();
+  });
+  $('#btnAddSeaSlot')?.addEventListener('click', () => {
+    let i = ISLS.slots.findIndex(s => isSeaMaterial(s.material));
+    if(i < 0){
+      const curPreset = window.rtaSeaAPI?.getSettings?.()?.preset || 'coastal';
+      ISLS.slots.push({ material: 'sea:' + curPreset, picks: [] });
+      i = ISLS.slots.length - 1;
+      log(`Sea water slot ${i + 1} added (${slotMaterial(i).name}): click islands on the map to assign animated sea water to them.`);
+    } else {
+      log(`Picking islands for Sea slot ${i + 1} (${slotMaterial(i).name}).`);
+    }
+    if(ISLS.data) ISLS.pick = i;
+    ISLS.show = true;
+    ISLS.changed();
+  });
+  $('#btnSync3dToMap')?.addEventListener('click', () => {
+    syncSeaIslands();
+    const hasSeaSlot = ISLS.slots.some(s => isSeaMaterial(s.material) && (s.picks || []).length > 0);
+    if(hasSeaSlot && ISLS.data){ ISLS.show = true; renderSlots(); }
+    linkedMapVisible = true;
+    const htmlChk = htmlMapPanel?.querySelector('[data-visible]');
+    if(htmlChk) htmlChk.checked = true;
+    const summary = window.rta3DView?.syncToMap?.() || null;
+    const hasSeaMask = !!window.rtaSeaAPI?.getOverlayCanvas?.();
+    showSeaOnMap = hasSeaMask;
+    if(!S.gen.mask && (window.linkedSceneMap?.objects?.length || 0) > 0){
+      showLinkedPlan();
+    }
+    drawBridges();
+    scheduleOverlay();
+    if(!summary){
+      log('3D view updated on map' + (hasSeaMask ? ' (sea mask shown).' : '. Open the 3D tab first to pull placed 3D objects.'), 'ok');
+      return;
+    }
+    const parts = [];
+    if(summary.objects) parts.push(`${summary.objects} 3D object${summary.objects === 1 ? '' : 's'}`);
+    if(summary.decals) parts.push(`${summary.decals} decal${summary.decals === 1 ? '' : 's'}`);
+    if(summary.assets) parts.push(`${summary.assets} street asset${summary.assets === 1 ? '' : 's'}`);
+    if(summary.seaMask) parts.push('sea mask');
+    if(summary.seaIslands) parts.push(`${summary.seaIslands} sea island${summary.seaIslands === 1 ? '' : 's'}`);
+    if(!parts.length && summary.seaPlane) parts.push('sea plane');
+    log(parts.length ? `Map updated from 3D view: ${parts.join(', ')}.` : 'Map updated from 3D view: no new objects, decals, or sea mask to place yet.', 'ok');
+  });
+  window.addEventListener('rta:sea-mask-changed', e => {
+    showSeaOnMap = !!e.detail?.hasMask;
+    drawBridges();
   });
   $('#btnShowIslands').addEventListener('click', () => { ISLS.show = !ISLS.show; renderSlots(); drawBridges(); });
   addEventListener('keydown', e => { if(e.key === 'Escape' && ISLS.pick >= 0 && !MAT.open) setPick(-1); });

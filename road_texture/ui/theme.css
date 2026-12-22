@@ -144,12 +144,14 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
 
 /* =================================================================== help: tooltips and "!" */
 .rta-tip{
-  position:fixed; z-index:2147483000; max-width:300px; padding:8px 10px 8px 12px; display:flex; align-items:flex-start; gap:10px;
+  position:fixed; inset:auto; margin:0; z-index:2147483000; max-width:300px; padding:8px 10px 8px 12px; display:flex; align-items:flex-start; gap:10px;
   background:linear-gradient(135deg,rgba(30,41,74,.97),rgba(17,26,46,.97)); color:#e2e8f0; font-size:12.5px; line-height:1.4;
   border:1px solid rgba(129,140,248,.35); border-radius:10px; box-shadow:0 16px 40px -14px rgba(2,6,23,.95),0 0 0 1px rgba(255,255,255,.02) inset;
   opacity:0; transform:translateY(4px) scale(.98); pointer-events:none;
   transition:opacity var(--t-fast) var(--ease-in),transform var(--t-fast) var(--ease-in);
 }
+.rta-tip[popover]{ margin:0; inset:auto; overflow:visible; }
+.rta-tip[popover]:not(:popover-open){ display:none; }
 .rta-tip.show{ opacity:1; transform:none; pointer-events:auto; transition:opacity var(--t) var(--ease),transform var(--t) var(--ease); }
 .rta-tip span{ flex:1; }
 .rta-bang{

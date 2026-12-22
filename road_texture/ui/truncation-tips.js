@@ -25,9 +25,25 @@
   }
   function text(el) { return (el.innerText || el.textContent || '').replace(/\s+\n/g, '\n').replace(/[ \t]+/g, ' ').trim(); }
 
+  function hostForTip(el) {
+    const dlg = el?.closest?.('dialog');
+    if (dlg?.open) {
+      try { if (dlg.matches(':modal')) return dlg; } catch { return dlg; }
+    }
+    return doc.body;
+  }
+
   function show(el) {
     const full = text(el); if (!full) return;
-    if (!tip) { tip = doc.createElement('div'); tip.className = 'rta-tip rta-trunc'; tip.setAttribute('role', 'tooltip'); tip.id = 'rtaTruncTip'; doc.body.append(tip); }
+    if (!tip) {
+      tip = doc.createElement('div'); tip.className = 'rta-tip rta-trunc'; tip.setAttribute('role', 'tooltip'); tip.id = 'rtaTruncTip';
+      if (typeof tip.showPopover === 'function') tip.setAttribute('popover', 'manual');
+    }
+    const host = hostForTip(el);
+    if (tip.parentNode !== host) host.append(tip);
+    if (typeof tip.showPopover === 'function') {
+      try { if (!tip.matches(':popover-open')) tip.showPopover(); } catch { /* ignore */ }
+    }
     tip.textContent = full; shownFor = el;
     el.setAttribute('aria-describedby', tip.id);
     const r = el.getBoundingClientRect(), margin = 8;
@@ -40,7 +56,13 @@
   function hide() {
     clearTimeout(timer); timer = 0; pending = null;
     if (shownFor) { if (shownFor.getAttribute('aria-describedby') === 'rtaTruncTip') shownFor.removeAttribute('aria-describedby'); shownFor = null; }
-    tip?.classList.remove('show');
+    if (tip) {
+      tip.classList.remove('show');
+      if (typeof tip.hidePopover === 'function') {
+        try { if (tip.matches(':popover-open')) tip.hidePopover(); } catch { /* ignore */ }
+      }
+      if (tip.parentNode && tip.parentNode !== doc.body) doc.body.append(tip);
+    }
   }
 
   doc.addEventListener('pointerover', e => {
