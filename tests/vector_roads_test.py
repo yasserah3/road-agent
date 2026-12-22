@@ -229,7 +229,7 @@ class FastModeIntegrationTests(unittest.TestCase):
 
                 captured = {}
 
-                def fake_start(bounds, zoom, s, root, register, jid=None):
+                def fake_start(bounds, zoom, s, root, register, jid=None, specialized_workers=False):
                     captured["method"] = s.get("method")
                     return "job123"
 

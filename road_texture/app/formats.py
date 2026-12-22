@@ -311,7 +311,9 @@ def write_obj_zip(model, path, stem, textures="textures"):
                 out.write("\n".join(f"vt {u:.5f} {1.0 - v:.5f}" for u, v in T.tolist()) + "\n")
             if N is not None:
                 out.write("\n".join(f"vn {a:.4f} {b:.4f} {c:.4f}" for a, b, c in N.tolist()) + "\n")
-            out.write(f"usemtl {mats[p['material']]}\n")
+            mi = p["material"]
+            if 0 <= mi < len(mats):
+                out.write(f"usemtl {mats[mi]}\n")
             I = p["indices"]
             fv = I + base[0]
             if T is not None and N is not None:
@@ -606,7 +608,8 @@ def write_fbx_zip(model, path, stem, textures="textures"):
             conns.append(("OO", mdl, 0))
             conns.append(("OO", gid, mdl))
             for mi in mats:
-                conns.append(("OO", mat_ids[mi], mdl))
+                if 0 <= mi < len(mat_ids):
+                    conns.append(("OO", mat_ids[mi], mdl))
 
     root = []
     hx = _Node("FBXHeaderExtension")
