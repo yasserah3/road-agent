@@ -218,7 +218,7 @@ def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
         seen.add(identity)
         name=str(row.get('name') or '').strip()[:100] or f'Unit {number}{len([u for u in units if u["floor"]==number])+1:02d}'
         colour=row.get('color') if isinstance(row.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',row['color']) else UNIT_COLOURS[i%len(UNIT_COLOURS)]
-        unit={'id':identity,'name':name,'number':name[:40],'color':colour.lower(),'floor':number,'floor_id':'','status':'available','room_ids':[],'room_count':0,'gallery':[],'plan_image':'',
+        unit={'id':identity,'name':name,'number':name[:40],'color':colour.lower(),'floor':number,'floor_id':'','status':'available','room_ids':[],'room_count':0,'gallery':[],'plan_image':'','pano_enabled':False,'pano_image':'',
               'elevation_m':floor['elevation_m'],'height_m':floor['height_m']}
         if mode=='auto':
             ids=row.get('part_ids')
@@ -262,6 +262,8 @@ def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
             if math.isfinite(v) and 0<=v<=high:unit[key]=round(v,2)
         unit.setdefault('area_m2',round(shape.area,2))
         if isinstance(row.get('gallery'),list):unit['gallery']=list(dict.fromkeys(g for g in row['gallery'][:20] if isinstance(g,str) and re.fullmatch(r'[0-9a-f]{64}',g)))
+        unit['pano_enabled']=bool(row.get('pano_enabled'))
+        unit['pano_image']=row.get('pano_image') if isinstance(row.get('pano_image'),str) and re.fullmatch(r'[0-9a-f]{64}',row['pano_image']) else ''
         # where a walkthrough of the unit starts (pins dropped in the Units setup page, the window's
         # coordinates like a drawn outline); a pin outside the unit is left out
         unit['pins']=unit_pins(row.get('pins'),shape,offset)

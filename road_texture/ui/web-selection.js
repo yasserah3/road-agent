@@ -27,6 +27,7 @@ export function sanitizeProperties(raw) {
     ...(Array.isArray(u.bounds)&&u.bounds.length===4&&u.bounds.every(Number.isFinite)?{bounds:u.bounds.slice()}:{}),
     ...(Array.isArray(u.polygon)&&u.polygon.length>=3&&u.polygon.length<=128&&u.polygon.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))?{polygon:u.polygon.map(p=>p.slice())}:{}),
     gallery:(Array.isArray(u.gallery)?u.gallery:[]).slice(0,20).filter(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)),plan_image:typeof u.plan_image==='string'&&/^[0-9a-f]{64}$/.test(u.plan_image)?u.plan_image:'',
+    pano_enabled:!!u.pano_enabled,pano_image:typeof u.pano_image==='string'&&/^[0-9a-f]{64}$/.test(u.pano_image)?u.pano_image:'',
     // set in the floors window and the Building info survey
     ...(u.name?{name:String(u.name).trim().slice(0,100)}:{}),...(typeof u.color==='string'&&/^#[0-9a-f]{6}$/i.test(u.color)?{color:u.color}:{}),
     ...surveyNumber(u,'price',1e12),...surveyNumber(u,'area_m2',1e6),
