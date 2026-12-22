@@ -17,7 +17,18 @@ const THREED = /\b(3 ?d|three[- ]?d)\s*(model|mesh|asset|object)s?\b|\b(model|me
 const CHANGE = /\b(bigger|smaller|taller|wider|longer|shorter|thicker|thinner|glossy|matte|darker|lighter|brighter|rougher|smoother|move|rotate|turn|delete|remove|hide|show|duplicate|copy|scale|resize|recolou?r|repaint|rename|select|isolate|align|undo|restore)\b/;
 const OTHER = /\b(report|summary|list|plan|schedule|note|notes|chat|template|node|skill|skills|camera|light|lighting|sky|sun|scene|material|texture|road|street|project|dataset|animation|video|shot|render|look|grade|sequence|story|scenario)\b/;
 const SECRET = /\b(sk-[a-z0-9_-]{16,}|sk-proj-[a-z0-9_-]{10,}|msy_[a-z0-9]{12,}|tsk_[a-z0-9]{12,})\b/i;
-const FALLBACK_WORDS = ['sofa', 'couch', 'settee', 'nesting table', 'coffee table', 'pendant lamp', 'pendant light', 'hanging lamp', 'villa', 'chair', 'armchair', 'stool', 'bench', 'desk', 'dining table', 'side table', 'bed', 'cabinet', 'bookshelf', 'lamp', 'vase', 'planter', 'crate', 'barrel', 'statue', 'fountain'];
+const FALLBACK_WORDS = [
+  'sofa', 'sectional', 'loveseat', 'couch', 'settee', 'daybed', 'chaise',
+  'chair', 'armchair', 'office chair', 'gaming chair', 'rocking chair', 'recliner',
+  'stool', 'bar stool', 'ottoman', 'pouf', 'bench',
+  'table', 'nesting table', 'coffee table', 'side table', 'end table', 'nightstand', 'console table', 'round table', 'bistro table', 'dining table', 'desk', 'vanity',
+  'bed', 'bunk bed', 'canopy bed',
+  'cabinet', 'sideboard', 'credenza', 'buffet', 'wardrobe', 'armoire', 'closet', 'cupboard', 'dresser', 'chest of drawers', 'tallboy', 'tv stand', 'media console', 'display cabinet', 'vitrine',
+  'bookshelf', 'bookcase', 'shelf', 'shelves', 'floating shelf', 'shoe rack', 'coat rack', 'hall tree',
+  'lamp', 'floor lamp', 'table lamp', 'desk lamp', 'pendant lamp', 'pendant light', 'hanging lamp', 'chandelier',
+  'kitchen island', 'breakfast bar', 'mirror', 'planter', 'potted plant', 'vase', 'rug', 'carpet', 'bathtub', 'tub', 'sink', 'basin',
+  'villa', 'crate', 'barrel', 'statue', 'fountain',
+];
 const words = () => (M3.cache?.objects || []).flatMap(o => o.words).concat(FALLBACK_WORDS);
 
 const offerSource = (source, label, pending) => ({ label, skill: 'model.source', args: { source, ...(pending ? { pending } : {}) } });

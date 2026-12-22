@@ -8,6 +8,49 @@ from shapely.ops import unary_union
 from app import objects as OB,model3d as M3,imported_building as IB,native_glb as NG
 
 ROLES={'building','street','layout','asset','foliage','interior','character'}
+RESERVED_SYSTEM_TYPES=ROLES|{'buildings','layouts','streets','plant','plants','assets','interiors','furniture','characters'}
+_ROLE_SLUG=re.compile(r'^[a-z0-9][a-z0-9_]{0,63}$')
+
+def _slug_type_id(raw,fallback=''):
+    s=re.sub(r'[^a-z0-9]+','_',str(raw or '').strip().lower()).strip('_')[:64]
+    return s or fallback
+
+def _is_valid_role(role):
+    return isinstance(role,str) and (role in ROLES or bool(_ROLE_SLUG.fullmatch(role)))
+
+def _normalize_custom_groups(raw):
+    out=[];seen=set()
+    for item in (raw if isinstance(raw,list) else []):
+        if isinstance(item,(list,tuple)) and item:
+            gid=_slug_type_id(item[0] or (item[1] if len(item)>1 else ''))
+            label=str(item[1] if len(item)>1 and item[1] else item[0]).strip()
+        elif isinstance(item,dict):
+            gid=_slug_type_id(item.get('id') or item.get('label') or item.get('name'))
+            label=str(item.get('label') or item.get('name') or item.get('id') or '').strip()
+        elif isinstance(item,str):
+            label=item.strip();gid=_slug_type_id(label)
+        else:
+            continue
+        if not label or not gid or gid in seen:continue
+        seen.add(gid);out.append([gid,label[:80]])
+    return out or [['general','General']]
+
+def _normalize_client_type(raw,scope='system'):
+    if not isinstance(raw,dict):return None
+    label=str(raw.get('label') or raw.get('name') or raw.get('id') or '').strip()[:80]
+    if not label:return None
+    tid=_slug_type_id(raw.get('id') or label)
+    if not tid or tid in RESERVED_SYSTEM_TYPES:return None
+    return {'id':tid,'label':label,'shortLabel':label,'category':'client','scope':scope,'builtin':False,'groups':_normalize_custom_groups(raw.get('groups'))}
+
+def _merge_client_types(existing,incoming):
+    nxt=list(existing)
+    for i,t in enumerate(nxt):
+        if t.get('id')==incoming['id']:
+            nxt[i]={**t,**incoming,'groups':_normalize_custom_groups(list(t.get('groups') or [])+list(incoming.get('groups') or []))}
+            return nxt
+    nxt.append(incoming)
+    return nxt
 def uid():return uuid.uuid4().hex[:12]
 def safe(value):
     if not re.fullmatch('[0-9a-f]{12}',str(value)):raise ValueError('Invalid scene identity.')
@@ -150,7 +193,7 @@ def validate_groups(groups,count):
     if not isinstance(groups,list) or not 1<=len(groups)<=1000:raise ValueError('Use 1 to 1000 reviewed groups.')
     seen=set();ids=set();out=[]
     for g in groups:
-        if not isinstance(g,dict) or g.get('role') not in ROLES:raise ValueError('Choose Buildings, Streets, Layout, Assets or Interior for every group.')
+        if not isinstance(g,dict) or not _is_valid_role(g.get('role')):raise ValueError('Choose a valid System or Client type for every group.')
         identity=str(g.get('id',''));parts=g.get('part_ids')
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',identity) or identity in ids:raise ValueError('Group IDs must be unique.')
         if not isinstance(parts,list) or not parts:raise ValueError('Every group needs at least one mesh piece.')
@@ -452,7 +495,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
     @app.post('/api/imported-scenes')
     def create(payload:dict):
         with lock:
-            sid=uid();folder=root/sid;folder.mkdir();doc={'id':sid,'name':str(payload.get('name') or 'Imported scene')[:160],'revision':1,'origin':None,'items':[]}
+            sid=uid();folder=root/sid;folder.mkdir();doc={'id':sid,'name':str(payload.get('name') or 'Imported scene')[:160],'revision':1,'origin':None,'items':[],'client_types':[]}
             # 'attach':'road': the objects drawn on top of the generated road scene (the 3D tab), not a scene of their own
             if payload.get('attach')=='road':doc['attach']='road'
             write(folder/'scene.json',doc)
@@ -460,7 +503,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
 
     def clean_layer_item(it,original):
         position=it.get('position',original['position']);scale=float(it.get('scale',original.get('scale',1)));rotation=float(it.get('rotation_deg',original.get('rotation_deg',0)));rot_x=float(it.get('rotation_x_deg',original.get('rotation_x_deg',0)));rot_z=float(it.get('rotation_z_deg',original.get('rotation_z_deg',0)));role=it.get('role',original['role'])
-        if role not in ROLES or not isinstance(position,list) or len(position)!=3 or not all(isinstance(n,(int,float)) and not isinstance(n,bool) and math.isfinite(n) and abs(n)<1e7 for n in position) or not math.isfinite(scale) or not .0001<=scale<=10000 or not math.isfinite(rotation) or not math.isfinite(rot_x) or not math.isfinite(rot_z):raise ValueError('Use valid roles, positions, rotation and a positive scale.')
+        if not _is_valid_role(role) or not isinstance(position,list) or len(position)!=3 or not all(isinstance(n,(int,float)) and not isinstance(n,bool) and math.isfinite(n) and abs(n)<1e7 for n in position) or not math.isfinite(scale) or not .0001<=scale<=10000 or not math.isfinite(rotation) or not math.isfinite(rot_x) or not math.isfinite(rot_z):raise ValueError('Use valid roles, positions, rotation and a positive scale.')
         override=it.get('material_override',original.get('material_override')) or {}
         if not isinstance(override,dict):raise ValueError('Material override settings must be an object.')
         enabled=override.get('enabled',False)
@@ -520,7 +563,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                             if 'visible' in patch:merged['visible']=bool(patch['visible'])
                             if 'role' in patch:
                                 new_role=str(patch['role'] or '').strip().lower()
-                                if new_role in ROLES:
+                                if _is_valid_role(new_role):
                                     merged['role']=new_role
                                     merged['object_group']=clean_object_group(new_role,patch.get('object_group',''))
                             if 'object_group' in patch and 'role' not in patch:
@@ -548,7 +591,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                             if 'visible' in patch:merged['visible']=bool(patch['visible'])
                             if 'role' in patch:
                                 new_role=str(patch['role'] or '').strip().lower()
-                                if new_role in ROLES:
+                                if _is_valid_role(new_role):
                                     merged['role']=new_role
                                     merged['object_group']=clean_object_group(new_role,patch.get('object_group',''))
                             if 'object_group' in patch and 'role' not in patch:
@@ -1010,6 +1053,67 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 return {'id':doc['id'],'revision':doc['revision'],'character':doc.get('character')}
         except (ValueError,TypeError,KeyError) as e:fail(e)
 
+    client_types_file=Path(work)/'client-object-types.json'
+    def _load_system_client_types():
+        try:
+            if not client_types_file.exists():return []
+            raw=json.loads(client_types_file.read_text(encoding='utf-8'))
+            lst=raw.get('client_types') if isinstance(raw,dict) else []
+            return [x for x in (_normalize_client_type(t,'system') for t in (lst if isinstance(lst,list) else [])) if x]
+        except (OSError,ValueError,TypeError):
+            return []
+    def _save_system_client_types(lst):
+        client_types_file.parent.mkdir(parents=True,exist_ok=True)
+        write(client_types_file,{'client_types':lst})
+
+    @app.get('/api/client-object-types')
+    def get_client_object_types():
+        return {'client_types':_load_system_client_types()}
+
+    @app.post('/api/client-object-types')
+    def save_client_object_type(payload:dict):
+        item=_normalize_client_type(payload,'system')
+        if not item:raise HTTPException(400,'Enter a valid client type name that does not conflict with a System type.')
+        with lock:
+            merged=_merge_client_types(_load_system_client_types(),item)
+            _save_system_client_types(merged)
+            return {'ok':True,'item':item,'client_types':merged}
+
+    @app.delete('/api/client-object-types/{type_id}')
+    def delete_client_object_type(type_id:str):
+        tid=_slug_type_id(type_id)
+        with lock:
+            filtered=[t for t in _load_system_client_types() if t.get('id')!=tid]
+            _save_system_client_types(filtered)
+            return {'ok':True,'client_types':filtered}
+
+    @app.post('/api/imported-scenes/{sid}/client-types')
+    def save_scene_client_type(sid:str,payload:dict):
+        item=_normalize_client_type(payload,'project')
+        if not item:raise HTTPException(400,'Enter a valid client type name that does not conflict with a System type.')
+        try:
+            with lock:
+                doc=load(sid)
+                existing=[x for x in (_normalize_client_type(t,'project') for t in (doc.get('client_types') or [])) if x]
+                merged=_merge_client_types(existing,item)
+                doc['client_types']=merged
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return {'ok':True,'item':item,'client_types':merged,'revision':doc['revision']}
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.delete('/api/imported-scenes/{sid}/client-types/{type_id}')
+    def delete_scene_client_type(sid:str,type_id:str):
+        tid=_slug_type_id(type_id)
+        try:
+            with lock:
+                doc=load(sid)
+                existing=[x for x in (_normalize_client_type(t,'project') for t in (doc.get('client_types') or [])) if x]
+                filtered=[t for t in existing if t.get('id')!=tid]
+                doc['client_types']=filtered
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return {'ok':True,'client_types':filtered,'revision':doc['revision']}
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
     @app.post('/api/imported-scenes/{sid}')
     def update(sid:str,payload:dict):
         try:
@@ -1201,7 +1305,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
         try:
             load(sid);meta=uploads.info(work,upload_id)
             if meta['offset']!=meta['size']:raise ValueError('Finish uploading the model before importing it.')
-            if (role not in ROLES and role!='foliage') or not math.isfinite(scale) or not .0001<=scale<=10000:raise ValueError('Choose an object type and valid scale.')
+            if (not _is_valid_role(role) and role!='foliage') or not math.isfinite(scale) or not .0001<=scale<=10000:raise ValueError('Choose an object type and valid scale.')
             # Keep this registry bounded. Completed imports themselves remain on disk.
             if len(import_jobs)>128:
                 for key,value in list(import_jobs.items()):
@@ -1228,7 +1332,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
     @app.post('/api/imported-scenes/{sid}/imports')
     async def stage(sid:str,file:UploadFile=File(None),upload_id:str=Form(''),role:str=Form('building'),scale:float=Form(1),front:str=Form('+y')):
         try:
-            if role not in ROLES or not math.isfinite(scale) or not .0001<=scale<=10000 or front not in OB.FRONT_TURN:raise ValueError('Choose an object type, valid scale and front axis.')
+            if not _is_valid_role(role) or not math.isfinite(scale) or not .0001<=scale<=10000 or front not in OB.FRONT_TURN:raise ValueError('Choose an object type, valid scale and front axis.')
             from app import model_uploads as uploads
             if bool(file) == bool(upload_id):raise ValueError('Choose one model file.')
             filename=uploads.info(work,upload_id)['name'] if upload_id else file.filename or ''

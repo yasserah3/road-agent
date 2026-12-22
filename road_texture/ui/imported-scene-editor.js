@@ -11,20 +11,29 @@ import {assetsFolderName,isDatasmith,filesOfDirectory,resolveAssetsDirectory,res
 import {transformSettings,createTransformModeWidget,rotateXZ,localToWorldXZ} from './transform-settings.js';
 import {openCharacterEditor} from './character-editor.js';
 import {defaultCharacterConfig,normalizeCharacterConfig} from './character-anim-engine.js';
+import {
+ SYSTEM_CATEGORY_LABEL,CLIENT_CATEGORY_LABEL,SYSTEM_TYPES,
+ getSystemTypes,getClientTypes,getRoleNamesMap,getObjectGroupsMap,
+ normObjectRole,getTypeLabel,getTypeGroups,getDefaultGroup,getGroupLabel,
+ setActiveProjectClientTypes,loadSystemClientTypes,buildCustomTypeDefinition,
+ saveClientTypeToSystem,saveClientTypeToProject,deleteCustomClientType,
+ buildGroupOptions,onObjectTypesChange
+} from './object-types.js';
 
-const roleNames={building:'Building',layout:'Layout',foliage:'Foliage',asset:'Assets',street:'Layout',interior:'Interior',character:'Character'};
-const OBJECT_GROUPS={
- building:[['main_building','Main Building'],['surrounding','Surrounding']],
- foliage:[['palm','Palm'],['trees','Trees'],['bushes','Bushes']],
- asset:[['street_lamps','Street Lamps'],['streets_assets','Streets Assets'],['traffic_signs','Traffic Signs'],['environment','Environment'],['cars','Cars']],
- layout:[['street','Street'],['paving','Paving']],
- street:[['street','Street'],['paving','Paving']],
- interior:[['interior','Interior']],
- character:[['character','Character']],
+const roleNames=getRoleNamesMap();
+const OBJECT_GROUPS=getObjectGroupsMap();
+const syncObjectTypeMaps=()=>{
+ const nr=getRoleNamesMap(),ng=getObjectGroupsMap();
+ for(const k of Object.keys(roleNames))delete roleNames[k];
+ Object.assign(roleNames,nr);
+ for(const k of Object.keys(OBJECT_GROUPS))delete OBJECT_GROUPS[k];
+ Object.assign(OBJECT_GROUPS,ng);
 };
-const groupOptions=role=>(OBJECT_GROUPS[role]||OBJECT_GROUPS.asset).map(([id,name])=>new Option(name,id));
-const groupLabel=(role,gid)=>(OBJECT_GROUPS[role]||[]).find(([id])=>id===gid)?.[1]||gid||'';
-const defaultGroup=role=>(OBJECT_GROUPS[role]||[])[0]?.[0]||'';
+onObjectTypesChange(syncObjectTypeMaps);
+const groupOptions=role=>buildGroupOptions(role);
+const groupLabel=(role,gid)=>getGroupLabel(role,gid);
+const defaultGroup=role=>getDefaultGroup(role);
+const CHARACTER_HINT='Walk-through character rig and animation clips. Kept in the scene and HTML export.';
 const BUILDING_HINT='Main Building is the clickable hero with building info; Surrounding buildings are non-clickable context with no info.';
 const OBJ_HINT='OBJ files have no object structure: the building and floors windows (Buildings or Floors, Auto or Manual floors, units) do not apply. The objects are imported through the review window, without floors. Use GLB, FBX or Datasmith to set floors and units.';
 const INTERIOR_HINT='Furniture, lamps, doors and things to pick up, for the walk inside units. After the import the Interior window opens: choose what switches on and off, opens, can be carried or sat on, and their keys.';
@@ -73,7 +82,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const panel=document.createElement('section');panel.className='panel';panel.id='importedScenePanel';panel.innerHTML=`<div class="panel-h">Independent imported scene</div><div class="panel-b"><p class="note">Open a layout directly. No road texture or coordinates are required.</p><label class="note">Scene name<input id="importedSceneName" class="scene-field" placeholder="My imported layout" maxlength="160"></label><div class="btn-row"><button class="btn secondary" id="newImportedScene">New scene</button><button class="btn" id="importSceneObjects">Import objects…</button><button class="btn secondary" id="renameImportedScene">Save name</button><button class="btn secondary" id="deleteImportedScene" disabled>Delete scene</button><button class="btn secondary" id="restoreImportedScene" hidden>Undo delete scene</button><button class="btn secondary" id="restoreImportedObject" hidden title="Restore the last deleted object from session trash (Ctrl+Z)">Undo delete object</button></div><label class="note">Saved imported scenes<select class="scene-field" id="importedSceneChoice" aria-label="Saved imported scenes"></select></label><button class="btn secondary" id="openImportedScene">Open selected scene</button><button class="btn secondary" id="openSceneLayers">Scene layers…</button><button class="btn secondary" id="openSceneInterior" title="Lights, doors, objects to carry and seats for the walk inside units">Interior…</button><p class="note" id="importedSceneLayerCount"></p><div id="sceneTransformBar" class="st-bar" role="toolbar" aria-label="Scene transform controls"><button type="button" class="st-btn" data-st-mode="select" aria-pressed="true" title="Select object"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/></svg></button><button type="button" class="st-btn" data-st-mode="translate" aria-pressed="false" title="Move object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg></button><button type="button" class="st-btn" data-st-mode="rotate" aria-pressed="false" title="Rotate object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button type="button" class="st-btn" data-st-mode="scale" aria-pressed="false" title="Scale object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button></div><div id="sceneTransformModeSlot" style="margin:0 0 8px"></div><div id="importedScenePlants" hidden><p class="note" style="margin:6px 0 4px"><b>Foliage (LOD)</b></p><div data-list></div></div><p class="note" id="importedSceneStatus" role="status"></p><button class="btn secondary" id="retryImportedSceneServer" hidden>Retry connection</button></div>`;document.querySelector('#pane-view3d .left').prepend(panel);
  panel.querySelector('#sceneTransformModeSlot')?.append(createTransformModeWidget({compact:true}));
  const style=document.createElement('style');style.textContent=`
-#importedScenePanel .scene-field,#sceneImportType input,#sceneImportType select{width:100%;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:8px;margin:5px 0;color-scheme:dark}
+#importedScenePanel .scene-field,#sceneImportType input:not([type=radio]):not([type=checkbox]),#sceneImportType select{width:100%;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:8px;margin:5px 0;color-scheme:dark}
 #sceneImportType .rta-import-warn{color:#fcd34d}
 #importedScenePanel option,#sceneImportType option{background:var(--field,#1a1e22);color:var(--ink,#e4e7ea)}
 #sceneTransformBar{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:8px 0;position:relative}
@@ -107,8 +116,31 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
 #importedScenePlants .fol-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #importedScenePlants .fol-title small{display:block;font-size:10px;color:var(--faint,#93a8bc)}
 #importedScenePlants .fol-mini{padding:3px 7px;font-size:11px;min-width:0;width:auto;flex:none;line-height:1.2}
-#sceneImportType{background:var(--panel,#262b30);color:var(--ink,#e4e7ea);color-scheme:dark;border:1px solid var(--line,#383f46);border-radius:12px;padding:22px;width:440px;max-width:90vw}
-#sceneImportType::backdrop{background:#0009}#sceneImportType h2{margin:0 0 12px;font-size:20px}#sceneImportType label{display:block;margin-top:14px;font-weight:500}#sceneImportType p{color:var(--ink,#e4e7ea);line-height:1.5;overflow-wrap:anywhere}#sceneImportType .btn-row{justify-content:flex-end;margin-top:18px}
+#sceneImportType{background:var(--panel,#262b30);color:var(--ink,#e4e7ea);color-scheme:dark;border:1px solid var(--line,#383f46);border-radius:12px;padding:22px;width:480px;max-width:92vw}
+#sceneImportType::backdrop{background:#0009}#sceneImportType h2{margin:0 0 12px;font-size:20px}#sceneImportType label:not(.rta-into-opt){display:block;margin-top:12px;font-weight:500}#sceneImportType label.rta-into-opt{display:flex;flex-direction:row;align-items:flex-start;gap:10px;margin:0}#sceneImportType p{color:var(--ink,#e4e7ea);line-height:1.5;overflow-wrap:anywhere}#sceneImportType .btn-row{justify-content:flex-end;margin-top:18px}
+#sceneImportType .rta-import-grid{display:grid;grid-template-columns:1fr 140px;gap:10px;align-items:end}
+#sceneImportType .rta-type-hierarchy{display:flex;flex-direction:column;gap:10px;margin-top:12px;padding:10px;border:1px solid var(--line,#383f46);border-radius:8px;background:rgba(255,255,255,.02)}
+#sceneImportType .rta-type-cat-hdr{display:flex;align-items:center;justify-content:space-between;font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--faint,#94a3b8);margin-bottom:5px}
+#sceneImportType .rta-type-chips{display:flex;flex-wrap:wrap;gap:6px}
+#sceneImportType .rta-type-chip-wrap{display:inline-flex;align-items:center;border:1px solid var(--line,#383f46);border-radius:6px;background:var(--field,#1a1e22);overflow:hidden}
+#sceneImportType .rta-type-chip-wrap.is-active{border-color:#60a5fa;background:rgba(37,99,235,.22)}
+#sceneImportType .rta-type-chip{border:0;background:transparent;color:var(--ink,#e4e7ea);padding:5px 9px;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+#sceneImportType .rta-type-chip:disabled{opacity:.4;cursor:not-allowed}
+#sceneImportType .rta-type-badge{font-size:9.5px;padding:1px 4px;border-radius:3px;background:rgba(148,163,184,.2);color:var(--faint,#cbd5e1)}
+#sceneImportType .rta-type-del{border:0;border-left:1px solid var(--line,#383f46);background:transparent;color:var(--faint,#94a3b8);padding:4px 7px;cursor:pointer;font-size:12px}
+#sceneImportType .rta-type-del:hover{color:#fca5a5}
+#sceneImportType .rta-customize-row{margin-top:6px}
+#sceneImportType .rta-customize-btn{border:1px dashed var(--line,#475569);background:transparent;color:var(--blue-ink,#93c5fd);border-radius:6px;padding:4px 10px;font-size:11.5px;cursor:pointer}
+#sceneImportType .rta-customize-panel{margin-top:8px;padding:10px;border:1px solid var(--line,#383f46);border-radius:7px;background:rgba(15,23,42,.55)}
+#sceneImportType .rta-customize-panel[hidden]{display:none}
+#sceneImportType .rta-group-rows{display:flex;flex-direction:column;gap:4px}
+#sceneImportType .rta-group-row{display:flex;gap:5px;align-items:center}
+#sceneImportType .rta-group-row input{flex:1;margin:0}
+#sceneImportType .rta-group-minus,#sceneImportType .rta-group-plus{width:28px;height:28px;padding:0;border:1px solid var(--line,#383f46);border-radius:5px;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);cursor:pointer}
+#sceneImportType .rta-customize-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+#sceneImportType .rta-customize-msg{font-size:11.5px;margin:6px 0 0;min-height:16px}
+#sceneImportType .rta-customize-msg[data-kind=ok]{color:#86efac}
+#sceneImportType .rta-customize-msg[data-kind=err]{color:#fca5a5}
 #importedSceneLayers details{border:1px solid var(--line);padding:8px;margin:8px 0;border-radius:6px}#importedSceneLayers summary{font-size:12px;cursor:pointer}#importedSceneLayers label{display:block;font-size:11px;margin:6px 0}#importedSceneLayers .scene-transform{display:grid;grid-template-columns:1fr 1fr;gap:5px}#importedSceneLayers .btn-row{flex-wrap:wrap}.scene-material-overrides{border-top:1px solid var(--line,#383f46);margin-top:8px;padding-top:7px}.scene-material-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 6px}.scene-material-header label{display:flex;align-items:center;gap:6px;font-size:12px;margin:0;cursor:pointer}.scene-override-arrow{background:transparent;border:1px solid var(--line,#383f46);color:var(--ink,#e4e7ea);border-radius:4px;width:22px;height:22px;padding:0;line-height:20px;text-align:center;cursor:pointer;font-size:11px;flex-shrink:0}.scene-material-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}.scene-material-grid[hidden]{display:none}.scene-material-row{display:flex;flex-direction:column;min-width:0;gap:4px;margin:0;padding:6px;border:1px solid var(--line,#383f46);border-radius:5px;background:rgba(255,255,255,.03)}.scene-material-row label{display:flex;align-items:center;gap:4px;margin:0;white-space:nowrap;font-size:11px}.scene-material-row .note{display:none}.scene-material-row input[type=number]{width:100%;min-width:0;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:4px 6px;font-size:11px}.scene-material-row input:disabled{opacity:.45}
 `;document.head.append(style);
  const deleteDialog=document.createElement('dialog');deleteDialog.id='deleteImportedSceneDialog';deleteDialog.className='rta-import rta-del';deleteDialog.setAttribute('aria-labelledby','rtaDelTitle');deleteDialog.setAttribute('aria-describedby','rtaDelWhat');
@@ -198,6 +230,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   btn.title=last?`Restore “${last.name}” from session trash (Ctrl+Z)`:'Restore the last deleted object from session trash (Ctrl+Z)';
  };
  const show=async(doc,keep=true,customStatus=null)=>{
+  setActiveProjectClientTypes(doc?.id||null,Array.isArray(doc?.client_types)?doc.client_types:[]);
   dirtyLayers.clear();clearTimeout(saveTimer);
   const prevId=current?.id||null;
   const sameScene=!!(prevId&&doc?.id===prevId);
@@ -830,7 +863,21 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    +'<label class="rta-into-opt" data-id="optNew"><input type="radio" name="rtaInto" value="new"><span><b>New scene</b><small>A scene of its own</small></span></label>'
    +(here?'<label class="rta-into-opt" data-id="optHere"><input type="radio" name="rtaInto" value="'+here.value+'"><span><b data-id="hereTitle"></b><small data-id="hereSub"></small></span></label>':'')
    +'</fieldset><p class="rta-into-why" data-id="why" hidden></p>'
-   +'<div class="rta-import-grid"><label>Object type<select data-id="type" aria-label="Object type"></select></label><label>Object group<select data-id="objGroup" aria-label="Object group"></select></label><label>Scale<input data-id="scale" type="number" value="1" min="0.0001" step="any" aria-label="Additional scale multiplier"></label></div>'
+   +'<div class="rta-type-hierarchy" data-id="typeHierarchy" role="group" aria-label="Object type categories">'
+   +'<div><div class="rta-type-cat-hdr"><span>'+SYSTEM_CATEGORY_LABEL+'</span></div><div class="rta-type-chips" data-id="systemTypes"></div></div>'
+   +'<div><div class="rta-type-cat-hdr"><span>'+CLIENT_CATEGORY_LABEL+'</span></div><div class="rta-type-chips" data-id="clientTypes"></div>'
+   +'<div class="rta-customize-row"><button type="button" class="rta-customize-btn" data-id="customizeToggle" aria-expanded="false">+ Customize</button></div>'
+   +'<section class="rta-customize-panel" data-id="customizePanel" hidden aria-label="Add custom client type">'
+   +'<label>Type name<input data-id="customTypeName" type="text" maxlength="80" placeholder="e.g. Schools, Museums, Hotels"></label>'
+   +'<label>Group name<div class="rta-group-rows" data-id="customGroupRows"></div></label>'
+   +'<div class="rta-customize-actions">'
+   +'<button type="button" class="btn secondary" data-id="saveTypeProject">Save in this project</button>'
+   +'<button type="button" class="btn" data-id="saveTypeSystem">Save to the system</button>'
+   +'</div>'
+   +'<p class="rta-customize-msg" data-id="customizeMsg" role="status"></p>'
+   +'</section></div></div>'
+   +'<input type="hidden" data-id="type" value="building">'
+   +'<div class="rta-import-grid"><label>Object group<select data-id="objGroup" aria-label="Object group"></select></label><label>Scale<input data-id="scale" type="number" value="1" min="0.0001" step="any" aria-label="Additional scale multiplier"></label></div>'
    +'<p class="note rta-import-hint" data-id="hint">'+BUILDING_HINT+'</p>'
    +'<details class="rta-import-more"><summary>Units, positions and file size</summary><p>GLB / FBX unit metadata is respected. Keep 1 unless the file needs a scale correction. OBJ files without unit metadata may need 0.01 for centimetres or 0.001 for millimetres. Original positions and orientation are preserved. Export related files from the same authoring origin. Uploads are chunked; the default server limit is 32 GB (RTA_MAX_IMPORT_MB), as long as the disk has room. FBX conversion time depends on geometry and materials. Datasmith files and ZIP packages (containing exactly one .udatasmith plus companion assets) are translated by Unreal Engine 5.7 or 5.8 before entering this scene pipeline. Configure RTA_UNREAL_57_PATH or RTA_UNREAL_58_PATH if Unreal is outside the default Epic Games install location.</p></details>'
    +'<div class="btn-row"><button class="btn secondary" data-id="cancel">Cancel</button><button class="btn" data-id="import">Review import</button></div>';
@@ -867,31 +914,165 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   at('optNew').title=here?'Starts a separate saved scene with only these objects. The 3D view shows it in place of the current one, which stays saved.':'Starts a saved scene with only these objects.';
   if(here){at('optHere').title=here.tip;at('hereTitle').textContent=here.title;at('hereSub').textContent=here.sub;}
   at('scale').title='Extra scale on top of the file’s own units: 0.01 for centimetres, 0.001 for millimetres.';
-  at('type').append(new Option('Building','building'),new Option('Layout','layout'),new Option('Foliage','foliage'),new Option('Assets','asset'),new Option('Interior','interior'));
-  if(/\.(udatasmith|zip)$/i.test(file.name))at('type').querySelector('option[value="foliage"]').disabled=true;
+  const isDatasmithFile=/\.(udatasmith|zip)$/i.test(file.name);
+  let selectedRole='building';
+  const pendingProjectTypes=[];
+  const setCustomizeMsg=(text='',kind='')=>{const el=at('customizeMsg');el.textContent=text;el.dataset.kind=kind;};
+  const renderGroupRows=()=>{
+   const hostRows=at('customGroupRows');
+   const rows=[...hostRows.querySelectorAll('.rta-group-row')];
+   rows.forEach((row,i)=>{
+    let minus=row.querySelector('.rta-group-minus');
+    if(rows.length>1&&!minus){
+     minus=document.createElement('button');minus.type='button';minus.className='rta-group-minus';minus.textContent='−';minus.title='Remove group';minus.setAttribute('aria-label','Remove group');
+     minus.onclick=()=>{row.remove();renderGroupRows();};
+     row.append(minus);
+    }else if(rows.length<=1&&minus){minus.remove();}
+    let plus=row.querySelector('.rta-group-plus');
+    if(i===rows.length-1&&!plus){
+     plus=document.createElement('button');plus.type='button';plus.className='rta-group-plus';plus.textContent='+';plus.title='Add another group';plus.setAttribute('aria-label','Add another group');
+     plus.onclick=()=>{addGroupRow('',true);};
+     row.append(plus);
+    }else if(i!==rows.length-1&&plus){plus.remove();}
+   });
+  };
+  const addGroupRow=(value='',focus=false)=>{
+   const row=document.createElement('div');row.className='rta-group-row';
+   const input=document.createElement('input');input.type='text';input.maxLength=80;input.placeholder='e.g. Main Wing, Entrance, Courtyard';input.value=value;input.setAttribute('aria-label','Group name');
+   row.append(input);
+   at('customGroupRows').append(row);
+   renderGroupRows();
+   if(focus)input.focus();
+  };
+  addGroupRow('');
+  at('customizeToggle').onclick=()=>{
+   const panelEl=at('customizePanel');
+   const open=panelEl.hidden;
+   panelEl.hidden=!open;
+   at('customizeToggle').setAttribute('aria-expanded',String(open));
+   at('customizeToggle').textContent=open?'− Hide customize':'+ Customize';
+   if(open)at('customTypeName').focus();
+  };
+  const makeTypeChip=(t,isClient=false)=>{
+   const wrap=document.createElement('span');
+   wrap.className='rta-type-chip-wrap'+(selectedRole===t.id?' is-active':'');
+   const btn=document.createElement('button');
+   btn.type='button';
+   btn.className='rta-type-chip';
+   btn.dataset.roleId=t.id;
+   btn.textContent=t.label;
+   if(isClient&&!t.builtin){
+    const badge=document.createElement('span');
+    badge.className='rta-type-badge';
+    badge.textContent=t.scope==='project'?'Project':'System';
+    btn.append(badge);
+   }
+   const disabled=isDatasmithFile&&t.id==='foliage';
+   btn.disabled=disabled;
+   if(disabled)btn.title='Datasmith files cannot be imported as Foliage.';
+   btn.onclick=()=>{if(disabled)return;selectedRole=t.id;at('type').value=selectedRole;renderTypeHierarchy();fit();};
+   wrap.append(btn);
+   if(isClient&&!t.builtin){
+    const del=document.createElement('button');
+    del.type='button';del.className='rta-type-del';del.textContent='×';del.title='Remove custom type “'+t.label+'”';del.setAttribute('aria-label','Remove '+t.label);
+    del.onclick=async e=>{
+     e.stopPropagation();
+     const intoVal=(dialog.querySelector('input[name="rtaInto"]:checked')||{}).value||'new';
+     await deleteCustomClientType(t.id,{scope:t.scope,sceneId:intoVal==='new'?null:current?.id||null});
+     if(selectedRole===t.id){selectedRole='building';at('type').value=selectedRole;}
+     renderTypeHierarchy();fit();
+     setCustomizeMsg('Removed “'+t.label+'”.','ok');
+    };
+    wrap.append(del);
+   }
+   return wrap;
+  };
+  const renderTypeHierarchy=()=>{
+   at('systemTypes').replaceChildren(...SYSTEM_TYPES.map(t=>makeTypeChip(t,false)));
+   const clients=getClientTypes();
+   const mergedClients=[...clients];
+   for(const p of pendingProjectTypes){
+    if(!mergedClients.some(c=>c.id===p.id))mergedClients.push(p);
+   }
+   at('clientTypes').replaceChildren(...mergedClients.map(t=>makeTypeChip(t,true)));
+  };
+  const saveCustomFromForm=async scope=>{
+   try{
+    setCustomizeMsg('');
+    const name=at('customTypeName').value.trim();
+    const groups=[...at('customGroupRows').querySelectorAll('input')].map(inp=>inp.value.trim()).filter(Boolean);
+    const def=buildCustomTypeDefinition({name,groups});
+    if(scope==='system'){
+     const saved=await saveClientTypeToSystem(def);
+     selectedRole=saved.id;
+     at('type').value=selectedRole;
+     setCustomizeMsg(`Saved “${saved.label}” to the system (${saved.groups.map(([,l])=>l).join(', ')}).`,'ok');
+    }else{
+     const intoVal=(dialog.querySelector('input[name="rtaInto"]:checked')||{}).value||'new';
+     if(intoVal==='new'||!current?.id){
+      pendingProjectTypes.push({...def,scope:'project'});
+      const saved=await saveClientTypeToProject(null,def);
+      selectedRole=saved.id;
+      at('type').value=selectedRole;
+      setCustomizeMsg(`Ready to save “${saved.label}” in this new project (${saved.groups.map(([,l])=>l).join(', ')}).`,'ok');
+     }else{
+      const saved=await saveClientTypeToProject(current.id,def);
+      if(current){
+       const list=Array.isArray(current.client_types)?current.client_types.slice():[];
+       const idx=list.findIndex(x=>x.id===saved.id);
+       if(idx>=0)list[idx]=saved;else list.push(saved);
+       current.client_types=list;
+      }
+      selectedRole=saved.id;
+      at('type').value=selectedRole;
+      setCustomizeMsg(`Saved “${saved.label}” in this project (${saved.groups.map(([,l])=>l).join(', ')}).`,'ok');
+     }
+    }
+    at('customTypeName').value='';
+    at('customGroupRows').replaceChildren();
+    addGroupRow('');
+    renderTypeHierarchy();
+    fit();
+   }catch(err){
+    setCustomizeMsg(err.message||'Could not save custom type.','err');
+   }
+  };
+  at('saveTypeProject').onclick=()=>saveCustomFromForm('project');
+  at('saveTypeSystem').onclick=()=>saveCustomFromForm('system');
   const pick=v=>{const r=dialog.querySelector('input[name="rtaInto"][value="'+v+'"]');if(r&&!r.disabled)r.checked=true;};
   pick(here?here.value:'new');
   // plants are drawn with levels of detail by the scene they belong to: on the road they come from the Generate tab
   const fit=()=>{
-   const role=at('type').value;
+   const role=selectedRole;
    const prevGroup=at('objGroup').value;
    at('objGroup').replaceChildren(...groupOptions(role));
    if([...at('objGroup').options].some(o=>o.value===prevGroup))at('objGroup').value=prevGroup;
    else at('objGroup').value=defaultGroup(role);
    const obj=/\.obj$/i.test(file.name)&&role==='building';
-   at('hint').textContent=obj?OBJ_HINT:role==='interior'?INTERIOR_HINT:role==='foliage'?FOLIAGE_HINT:role==='building'?BUILDING_HINT:role==='layout'?'Layout groups: Street and Paving. Kept in the scene and HTML export.':'Assets groups: Street Lamps, Streets Assets, Traffic Signs, Environment, and Cars. Kept in the scene and HTML export.';
+   const groupNames=[...at('objGroup').options].map(o=>o.text).join(', ');
+   at('hint').textContent=obj?OBJ_HINT:role==='interior'?INTERIOR_HINT:role==='foliage'?FOLIAGE_HINT:role==='character'?CHARACTER_HINT:role==='building'?BUILDING_HINT:role==='layout'?'Layout groups: Street and Paving. Kept in the scene and HTML export.':role==='asset'?'Assets groups: Street Lamps, Streets Assets, Traffic Signs, Environment, and Cars. Kept in the scene and HTML export.':`${getTypeLabel(role)} (Client type) · Groups: ${groupNames}. Kept in the scene and HTML export.`;
    at('hint').classList.toggle('rta-import-warn',obj);
    const roadOff=here?.value==='road'&&role==='foliage',r=dialog.querySelector('input[value="road"]');
    if(r){r.disabled=roadOff;r.closest('label').classList.toggle('off',roadOff);if(roadOff&&r.checked)pick('new');}
    at('why').hidden=!roadOff;at('why').textContent=roadOff?'Plants on the road come from the Generate tab (Foliage), with levels of detail. Here they go into a scene of their own.':'';
   };
-  at('type').onchange=fit;fit();
+  renderTypeHierarchy();fit();
+  loadSystemClientTypes().then(()=>{if(dialog.open){renderTypeHierarchy();fit();}});
   document.body.append(dialog);dialog.showModal();
   const close=()=>{dialog.close();dialog.remove();};at('cancel').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
-  at('import').onclick=()=>{const role=at('type').value,objectGroup=at('objGroup').value||defaultGroup(role),scale=at('scale').value,into=(dialog.querySelector('input[name="rtaInto"]:checked')||{}).value||'new';const assets=datasmithAssets,sceneName=file.name;close();run(async()=>{
+  at('import').onclick=()=>{const role=selectedRole,objectGroup=at('objGroup').value||defaultGroup(role),scale=at('scale').value,into=(dialog.querySelector('input[name="rtaInto"]:checked')||{}).value||'new';const assets=datasmithAssets,sceneName=file.name,pendingTypes=pendingProjectTypes.slice();close();run(async()=>{
    // a Datasmith scene and its assets folder go to the server as one package (the scene file name names the scene)
    if(isDatasmith(sceneName)){if(!assets)throw new Error('Choose the '+assetsFolderName(sceneName)+' folder first.');status('Packing '+sceneName+' with '+assetsFolderName(sceneName)+'…');file=await packDatasmith(file,assets,text=>status(text));}
    if(into==='new')await newScene(file.name.replace(/\.[^.]+$/,'')||'Imported scene');else if(into==='road')await roadScene();else if(!current)await newScene();
+   if(pendingTypes.length&&current?.id){
+    for(const pt of pendingTypes){
+     const saved=await saveClientTypeToProject(current.id,pt);
+     const list=Array.isArray(current.client_types)?current.client_types.slice():[];
+     const idx=list.findIndex(x=>x.id===saved.id);
+     if(idx>=0)list[idx]=saved;else list.push(saved);
+     current.client_types=list;
+    }
+   }
    if(role==='foliage'){await importPlants(file,scale,objectGroup);return;}
    const staged=await importSceneFile(current.id,file,{role,scale,object_group:objectGroup},status);
     // Main Building: the structure and floors windows (files read with their object tree); Surrounding skips floors/info
@@ -901,7 +1082,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  // after an import the camera goes to what was added (view3d.js focusLayers), not to a view of the whole scene
  const layerIdSet=()=>new Set((current?.layers||[]).map(l=>l.id));
  const focusNewLayers=had=>{const ids=(current?.layers||[]).map(l=>l.id).filter(id=>!had.has(id));if(ids.length)window.rta3DView?.focusLayers?.(ids);};
- const normType=r=>{const s=String(r||'').toLowerCase().trim();if(s==='street'||s==='streets'||s==='layout'||s==='layouts')return 'layout';if(s==='building'||s==='buildings')return 'building';if(s==='asset'||s==='assets')return 'asset';if(s==='foliage'||s==='plant'||s==='plants')return 'foliage';if(s==='interior'||s==='interiors'||s==='furniture')return 'interior';return s;};
+ const normType=r=>normObjectRole(r);
  const normGroupKey=g=>String(g||'').toLowerCase().trim().replace(/[\s-]+/g,'_');
  const select=(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();};
  const deselect=(id)=>{const removed=layerWindow.deselect(id);selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();return removed;};
@@ -1408,7 +1589,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   return true;
  }
 
- const connect=async()=>{lock(true);$('retryImportedSceneServer').hidden=true;status('Checking imported scene tools…');try{await refreshList();lock(false);onError('');status('Ready to create a scene or import objects.');}catch(e){status(e.message);onError(e.message);$('retryImportedSceneServer').hidden=false;$('retryImportedSceneServer').disabled=false;}};
+ const connect=async()=>{lock(true);$('retryImportedSceneServer').hidden=true;status('Checking imported scene tools…');try{await refreshList();loadSystemClientTypes().catch(()=>{});lock(false);onError('');status('Ready to create a scene or import objects.');}catch(e){status(e.message);onError(e.message);$('retryImportedSceneServer').hidden=false;$('retryImportedSceneServer').disabled=false;}};
  $('retryImportedSceneServer').onclick=connect;connect();
  const api={
   open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},
@@ -1420,6 +1601,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   selectAll,invertSelection,selectByType,selectByGroup,
   moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,duplicateSelectedItems,makeSelectedUnique,uniqueCandidates,batchDelete,mirrorSelected,setSelectedCastShadow,deleteByType,deleteByGroup,openEditorForSelected,
   OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
+  getSystemTypes,getClientTypes,loadSystemClientTypes,saveClientTypeToSystem,saveClientTypeToProject,deleteCustomClientType,
   get selected(){return selectedLayer;},
   get selectedIds(){return layerWindow.getSelectedIds();},
   get layers(){return current?.layers||[];},

@@ -28,6 +28,11 @@ import { createBatchDraw } from './batch-draw.js';
 import { createPerfHeat } from './perf-heat.js';
 import { createOcclusionCull } from './occlusion-cull.js';
 import { propagateColliderToArrays, normalizeCollider } from './collider-utils.js';
+import {
+  SEA_DEFAULT, SEA_PRESETS, createSeaTextures, createSeaMaterial,
+  createSeaMaskAlphaTexture, buildSeaIslandsGroup, detectSeaMask,
+  sampleSeaColorFromImageData, renderSeaPreview, getSeaBallDataUrl, rgbToHsv
+} from './sea-water.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -178,6 +183,14 @@ const GROUND_DEFAULT = { show: true, x: 0, y: -0.3, z: 0, turn: 0, width: 12000,
 const GROUND = { ...GROUND_DEFAULT };
 try{ Object.assign(GROUND, JSON.parse(localStorage.getItem('rta.view3d.ground') || '{}')); }catch(e){}
 const saveGround = () => { try{ localStorage.setItem('rta.view3d.ground', JSON.stringify(GROUND)); }catch(e){} };
+// Sea level & water panel state (persisted in browser)
+const SEA = { ...SEA_DEFAULT };
+try{ Object.assign(SEA, JSON.parse(localStorage.getItem('rta.view3d.sea') || '{}')); }catch(e){}
+const saveSea = () => { try{ localStorage.setItem('rta.view3d.sea', JSON.stringify(SEA)); }catch(e){} };
+let seaSharedTex = null, seaPlaneMat = null, seaMaskMat = null, seaIslandMats = new Map();
+let seaPlaneMesh = null, seaMaskMesh = null, seaMaskAlphaTex = null, seaIslandsContainer = null;
+let seaDetection = null, seaSourceImageData = null, seaSourceMeta = null, seaIslandsPayload = null, seaOverlayCanvas = null;
+let seaPickMode = false;
 // Render photo's noise cleared by Open Image Denoise (on unless turned off here before)
 let DENOISE = true;
 try{ DENOISE = localStorage.getItem('rta.view3d.denoise') !== 'off'; }catch(e){}
@@ -376,6 +389,8 @@ function init(){
   ground.receiveShadow = true;
   ground.name = 'ground';
   scene.add(ground);
+  // Sea level plane, detected-map sea mask plane, and sea-assigned island meshes
+  try{ initSeaObjects(); }catch(e){ console.error('Sea init:', e); }
   const grid = new THREE.GridHelper(500, 50, 0x6a7280, 0x353b45);    // until a scene is built: 10 m squares
   grid.name = 'grid';
   scene.add(grid);
@@ -442,6 +457,186 @@ function placeGround(){
   ground.rotation.y = THREE.MathUtils.degToRad(+GROUND.turn || 0);
   ground.scale.set(Math.max(1, +GROUND.width || 1) / 2, 1, Math.max(1, +GROUND.length || 1) / 2);
   ground.material.color.set(GROUND.colour || TIMES[time].ground);
+}
+
+function getSeaExportObjects(){
+  return [
+    seaPlaneMesh && seaPlaneMesh.visible ? seaPlaneMesh : null,
+    seaMaskMesh && seaMaskMesh.visible ? seaMaskMesh : null,
+    seaIslandsContainer && seaIslandsContainer.children.length ? seaIslandsContainer : null,
+  ].filter(Boolean);
+}
+
+function getSeaMaskPlacement(){
+  let w = Number(SEA.maskWidthM) || 0;
+  let l = Number(SEA.maskLengthM) || 0;
+  let cx = Number(SEA.maskOffsetX) || 0;
+  let cz = Number(SEA.maskOffsetZ) || 0;
+  if((w <= 0 || l <= 0) && world){
+    const box = new THREE.Box3().setFromObject(world);
+    if(!box.isEmpty()){
+      const sz = new THREE.Vector3(), mid = new THREE.Vector3();
+      box.getSize(sz); box.getCenter(mid);
+      if(w <= 0) w = Math.max(100, sz.x);
+      if(l <= 0) l = Math.max(100, sz.z);
+      if(!Number(SEA.maskOffsetX) && !Number(SEA.maskOffsetZ)){ cx = mid.x; cz = mid.z; }
+    }
+  }
+  if((w <= 0 || l <= 0) && seaSourceMeta && seaSourceMeta.width && seaSourceMeta.height){
+    const mpp = Number(seaSourceMeta.mpp) || 1.0;
+    if(w <= 0) w = seaSourceMeta.width * mpp;
+    if(l <= 0) l = seaSourceMeta.height * mpp;
+  }
+  if(w <= 0) w = 1000;
+  if(l <= 0) l = 1000;
+  return { w, l, cx, cz };
+}
+
+function initSeaObjects(){
+  if(!scene || !renderer) return;
+  const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 4;
+  if(!seaSharedTex) seaSharedTex = createSeaTextures(THREE, { maxAnisotropy: maxAniso });
+  if(!seaPlaneMat) seaPlaneMat = createSeaMaterial(THREE, SEA, seaSharedTex, { isIsland: false, worldSpanM: Math.max(100, +GROUND.width || 12000) });
+  if(!seaPlaneMesh){
+    const geo = new THREE.PlaneGeometry(1, 1, 1, 1).rotateX(-Math.PI / 2);
+    seaPlaneMesh = new THREE.Mesh(geo, seaPlaneMat.material);
+    seaPlaneMesh.receiveShadow = true;
+    seaPlaneMesh.name = 'sea_plane';
+    seaPlaneMesh.renderOrder = 1;
+    scene.add(seaPlaneMesh);
+  }
+  if(!seaIslandsContainer){
+    seaIslandsContainer = new THREE.Group();
+    seaIslandsContainer.name = 'sea_islands_root';
+    scene.add(seaIslandsContainer);
+  }
+  applySeaState();
+  rebuildSeaIslands();
+}
+
+function disposeGroupMeshes(grp){
+  if(!grp) return;
+  while(grp.children.length){
+    const child = grp.children.pop();
+    child.traverse?.(o => {
+      if(o.geometry) o.geometry.dispose();
+    });
+  }
+}
+
+function getSeaIslandMaterial(presetId){
+  const id = SEA_PRESETS[presetId] ? presetId : (SEA.preset || 'coastal');
+  if(!seaSharedTex && renderer) seaSharedTex = createSeaTextures(THREE, { maxAnisotropy: renderer.capabilities?.getMaxAnisotropy?.() || 4 });
+  if(!seaSharedTex) return null;
+  if(!seaIslandMats.has(id)){
+    const wrapper = createSeaMaterial(THREE, { ...SEA, preset: id }, seaSharedTex, { isIsland: true });
+    seaIslandMats.set(id, wrapper);
+  }
+  const w = seaIslandMats.get(id);
+  w.applySettings({ ...SEA, preset: id });
+  return w.material;
+}
+
+function rebuildSeaIslands(){
+  if(!seaIslandsContainer || !scene) return;
+  disposeGroupMeshes(seaIslandsContainer);
+  if(!seaIslandsPayload || !Array.isArray(seaIslandsPayload.groups) || !seaIslandsPayload.groups.length) return;
+  const levelY = Number.isFinite(+SEA.level) ? +SEA.level : -0.18;
+  for(const grp of seaIslandsPayload.groups){
+    if(!grp || !Array.isArray(grp.islands) || !grp.islands.length) continue;
+    const mat = getSeaIslandMaterial(grp.preset || SEA.preset);
+    if(!mat) continue;
+    const g = buildSeaIslandsGroup(THREE, {
+      width: seaIslandsPayload.width,
+      height: seaIslandsPayload.height,
+      mpp: seaIslandsPayload.mpp,
+      islands: grp.islands,
+    }, mat, levelY, SEA.waveScale);
+    seaIslandsContainer.add(g);
+  }
+  if(typeof accDirty !== 'undefined') accDirty = true;
+}
+
+function applySeaMaskTexture(){
+  if(!scene || !seaSharedTex) return;
+  if(seaMaskMesh){
+    scene.remove(seaMaskMesh);
+    seaMaskMesh.geometry?.dispose();
+    seaMaskMesh = null;
+  }
+  if(seaMaskMat){
+    seaMaskMat.dispose();
+    seaMaskMat = null;
+  }
+  if(seaMaskAlphaTex){
+    seaMaskAlphaTex.dispose();
+    seaMaskAlphaTex = null;
+  }
+  if(!seaDetection || !seaDetection.pixels) {
+    applySeaState();
+    return;
+  }
+  seaMaskAlphaTex = createSeaMaskAlphaTexture(THREE, seaDetection);
+  if(!seaMaskAlphaTex) return;
+  const { w, l } = getSeaMaskPlacement();
+  seaMaskMat = createSeaMaterial(THREE, SEA, seaSharedTex, { isIsland: false, alphaMap: seaMaskAlphaTex, worldSpanM: Math.max(w, l) });
+  const geo = new THREE.PlaneGeometry(w, l, 1, 1).rotateX(-Math.PI / 2);
+  seaMaskMesh = new THREE.Mesh(geo, seaMaskMat.material);
+  seaMaskMesh.receiveShadow = true;
+  seaMaskMesh.name = 'sea_mask_plane';
+  seaMaskMesh.renderOrder = 2;
+  scene.add(seaMaskMesh);
+  applySeaState();
+}
+
+function applySeaState(){
+  const levelY = Number.isFinite(+SEA.level) ? +SEA.level : -0.18;
+  const spanW = Math.max(50, +GROUND.width || 12000);
+  const spanL = Math.max(50, +GROUND.length || 12000);
+  const showBase = !!SEA.show && (SEA.mode === 'plane' || SEA.mode === 'both');
+  const showMask = !!SEA.show && !!seaMaskMesh && (SEA.mode === 'mask' || SEA.mode === 'both');
+
+  if(seaPlaneMat) seaPlaneMat.applySettings(SEA, Math.max(spanW, spanL));
+  if(seaPlaneMesh){
+    seaPlaneMesh.visible = showBase;
+    seaPlaneMesh.position.set(+GROUND.x || 0, levelY, +GROUND.z || 0);
+    seaPlaneMesh.scale.set(spanW, 1, spanL);
+  }
+  if(seaMaskMat && seaMaskMesh){
+    const { w, l, cx, cz } = getSeaMaskPlacement();
+    seaMaskMat.applySettings(SEA, Math.max(w, l));
+    seaMaskMesh.visible = showMask;
+    seaMaskMesh.position.set(cx, levelY + (showBase ? 0.012 : 0), cz);
+    const p = seaMaskMesh.geometry?.parameters;
+    if(p && p.width && p.height){
+      seaMaskMesh.scale.set(w / p.width, 1, l / p.height);
+    }
+  }
+  for(const [id, wrapper] of seaIslandMats){
+    wrapper.applySettings({ ...SEA, preset: id });
+  }
+  if(seaIslandsContainer){
+    seaIslandsContainer.traverse(o => {
+      if(o.isMesh && o.userData?.sea_island_id != null){
+        o.position.y = levelY + 0.02;
+      }
+    });
+  }
+  if(typeof accDirty !== 'undefined') accDirty = true;
+}
+
+function animateSea(nowMs){
+  if(!seaSharedTex || !SEA.animate) return;
+  const hasVisibleSea = (seaPlaneMesh && seaPlaneMesh.visible)
+    || (seaMaskMesh && seaMaskMesh.visible)
+    || (seaIslandsContainer && seaIslandsContainer.children.length > 0);
+  if(!hasVisibleSea) return;
+  const speed = Math.max(0.1, Math.min(4, Number(SEA.waveSpeed) || 1));
+  const t = nowMs * 0.000018 * speed;
+  seaSharedTex.normalMap.offset.set(t * 1.0, t * 0.42);
+  seaSharedTex.rippleNormalMap.offset.set(-t * 1.28, t * 0.91);
+  seaSharedTex.roughnessMap.offset.set(t * 0.48, -t * 0.34);
+  seaSharedTex.foamMap.offset.set(t * 0.22, t * 0.17);
 }
 
 // the Look panel's Lens: the camera's focal length on a 35 mm frame (0: the 45 degree view it
@@ -1646,8 +1841,10 @@ async function generatePatches(keep, gid){
   if(early) await Promise.race([early, new Promise(r => setTimeout(r, 10000))]);
   try{
     const t = controls.target;
+    const es = window.exportSettings();
+    const patchMesh = (es.mesh === 'curve' || es.mesh === 'vector') ? es.mesh : 'tiled';
     const r = await fetch('/api/patches/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...window.exportSettings(), generation: gid, mesh: 'tiled', progress: job ? job.id : undefined,
+      body: JSON.stringify({ ...es, generation: gid, mesh: patchMesh, progress: job ? job.id : undefined,
                              camera: update ? [t.x, t.z] : [0, 0] }) });
     const res = await r.json();
     if(!r.ok) throw new Error(res.detail || 'the 3D model could not be built');
@@ -4098,6 +4295,7 @@ function loop(){
   // progress continues to paint without redrawing millions of triangles per yield.
   if(webExporting||CAPTURE.busy||modelExporting){requestAnimationFrame(loop);return;}
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
+  animateSea(performance.now());
   walk();
   { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); if(!PROBE.skip.clouds) clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff)); }
   if(!(photo && photo.on) && !floorView?.walk && !walkSim?.on) controls.update();     // the photo's camera stays exactly put; a walk turns the camera itself
@@ -4605,7 +4803,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     }
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
-      extra: [exportGround, exportLamps, exportMaterialPackages, decals3D?.group?.children?.length ? decals3D.group : null, stars && stars.parent === scene ? stars : null]});
+      extra: [exportGround, ...getSeaExportObjects(), exportLamps, exportMaterialPackages, decals3D?.group?.children?.length ? decals3D.group : null, stars && stars.parent === scene ? stars : null]});
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
     state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)
@@ -5106,6 +5304,272 @@ $('#gndAuto').addEventListener('change', () => {
 });
 $('#gndColour').addEventListener('input', () => { GROUND.colour = $('#gndColour').value; groundChanged(); });
 $('#btnGndReset').addEventListener('click', () => { Object.assign(GROUND, GROUND_DEFAULT); showGround(); groundChanged(); });
+
+// the Sea level & water panel
+const SEA_FIELDS = {
+  seaLevel: 'level', seaWave: 'waveStrength', seaScale: 'waveScale', seaSpeed: 'waveSpeed',
+  seaSpec: 'specular', seaRough: 'roughness', seaFoam: 'foam', seaOpacity: 'opacity',
+  seaHueTol: 'hueTol', seaSatMin: 'satMin', seaValMin: 'valMin',
+  seaMaskW: 'maskWidthM', seaMaskL: 'maskLengthM', seaMaskX: 'maskOffsetX', seaMaskZ: 'maskOffsetZ',
+};
+const showSea = () => {
+  const el = id => $('#' + id);
+  if(!el('seaShow')) return;
+  el('seaShow').checked = !!SEA.show;
+  el('seaMode').value = SEA.mode || 'plane';
+  el('seaPreset').value = SEA_PRESETS[SEA.preset] ? SEA.preset : 'coastal';
+  el('seaAnim').checked = SEA.animate !== false;
+  el('seaHex').value = SEA.targetHex || SEA_DEFAULT.targetHex;
+  for(const [id, k] of Object.entries(SEA_FIELDS)){
+    if(el(id)) el(id).value = SEA[k];
+  }
+};
+const seaChanged = () => {
+  saveSea();
+  if(!renderer) return;
+  if(photo && photo.on) stopPhoto('The sea changed: back to the live view.');
+  applySeaState();
+};
+const updateSeaDetectButtons = () => {
+  const hasSrc = !!seaSourceImageData;
+  const hasMask = !!seaDetection && seaDetection.pixels > 0;
+  if($('#btnSeaDetect')) $('#btnSeaDetect').disabled = !hasSrc;
+  if($('#btnSeaClearMask')) $('#btnSeaClearMask').disabled = !hasMask && !hasSrc;
+};
+const setSeaNote = (text, bad = false) => {
+  const n = $('#seaDetectNote');
+  if(!n) return;
+  n.className = bad ? 'note bad' : 'note';
+  n.textContent = text;
+};
+function loadSeaImageElement(img, meta = {}){
+  const maxDim = 960;
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if(!iw || !ih){ setSeaNote('Could not read map dimensions.', true); return false; }
+  const scale = Math.min(1, maxDim / Math.max(iw, ih));
+  const w = Math.max(1, Math.round(iw * scale));
+  const h = Math.max(1, Math.round(ih * scale));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+  try{
+    seaSourceImageData = ctx.getImageData(0, 0, w, h);
+  }catch(e){
+    setSeaNote('Map image cannot be read due to cross-origin restrictions.', true);
+    return false;
+  }
+  seaSourceMeta = { width: iw, height: ih, mpp: meta.mpp || 1.0, label: meta.label || 'map' };
+  const prev = $('#seaPreview');
+  if(prev){
+    prev.hidden = false;
+    prev.width = w; prev.height = h;
+    prev.getContext('2d').putImageData(seaSourceImageData, 0, 0);
+  }
+  updateSeaDetectButtons();
+  setSeaNote(`Loaded ${meta.label || 'map'} (${iw}×${ih}). Click Detect sea to isolate hue ${SEA.targetHex}, or Pick hue to sample from it.`);
+  return true;
+}
+function runSeaDetection(){
+  if(!seaSourceImageData){ setSeaNote('Load a map image first (or click Current map).', true); return null; }
+  const det = detectSeaMask(seaSourceImageData, {
+    targetHex: SEA.targetHex,
+    hueTol: SEA.hueTol,
+    satMin: SEA.satMin,
+    satMax: SEA.satMax,
+    valMin: SEA.valMin,
+    valMax: SEA.valMax,
+    minAreaPx: SEA.minAreaPx,
+    cleanSpeckles: SEA.cleanSpeckles,
+  });
+  seaDetection = det;
+  // Pre-render translucent cyan overlay with crisp bright shoreline edge for the Generate tab map
+  if(det && det.pixels > 0){
+    const ow = det.width, oh = det.height, bin = det.binary;
+    const oc = seaOverlayCanvas || document.createElement('canvas');
+    oc.width = ow; oc.height = oh;
+    const octx = oc.getContext('2d');
+    const img = octx.createImageData(ow, oh);
+    const d = img.data;
+    for(let y = 0; y < oh; y++){
+      for(let x = 0; x < ow; x++){
+        const i = y * ow + x;
+        if(!bin[i]) continue;
+        const p = i * 4;
+        const edge = x === 0 || x + 1 === ow || y === 0 || y + 1 === oh
+          || !bin[i - 1] || !bin[i + 1] || !bin[i - ow] || !bin[i + ow];
+        if(edge){
+          d[p] = 108; d[p + 1] = 238; d[p + 2] = 255; d[p + 3] = 235;
+        } else {
+          d[p] = 14; d[p + 1] = 168; d[p + 2] = 216; d[p + 3] = 115;
+        }
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    seaOverlayCanvas = oc;
+  } else {
+    seaOverlayCanvas = null;
+  }
+  const prev = $('#seaPreview');
+  if(prev){
+    prev.hidden = false;
+    renderSeaPreview(seaSourceImageData, det, prev);
+  }
+  if(det.pixels > 0){
+    if(SEA.mode === 'plane') SEA.mode = 'mask';
+    SEA.show = true;
+    showSea();
+    saveSea();
+    applySeaMaskTexture();
+    const pct = (det.ratio * 100).toFixed(1);
+    setSeaNote(`Detected ${pct}% sea (${det.pixels.toLocaleString()} px, ${det.components} region${det.components === 1 ? '' : 's'}) matching ${det.targetHex} (H ${det.targetHsv.h.toFixed(0)}° ±${SEA.hueTol}°).`);
+  } else {
+    applySeaMaskTexture();
+    setSeaNote(`No pixels matched ${det.targetHex} (H ${det.targetHsv.h.toFixed(0)}° ±${SEA.hueTol}°). Use Pick hue on the water or widen tolerance slightly.`, true);
+  }
+  updateSeaDetectButtons();
+  window.dispatchEvent(new CustomEvent('rta:sea-mask-changed', {
+    detail: { hasMask: det.pixels > 0, pixels: det.pixels, ratio: det.ratio, components: det.components },
+  }));
+  return det;
+}
+function loadSeaMapFromFile(file){
+  if(!file) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    if(loadSeaImageElement(img, { label: file.name })) runSeaDetection();
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); setSeaNote('Failed to load image file.', true); };
+  img.src = url;
+}
+if($('#seaShow')){
+  showSea();
+  $('#seaShow').addEventListener('change', () => { SEA.show = $('#seaShow').checked; seaChanged(); });
+  $('#seaMode').addEventListener('change', () => { SEA.mode = $('#seaMode').value; seaChanged(); });
+  $('#seaAnim').addEventListener('change', () => { SEA.animate = $('#seaAnim').checked; seaChanged(); });
+  $('#seaPreset').addEventListener('change', () => {
+    const p = SEA_PRESETS[$('#seaPreset').value];
+    if(p){
+      SEA.preset = p.id;
+      SEA.waveStrength = p.waveStrength;
+      SEA.waveScale = p.waveScale;
+      SEA.waveSpeed = p.waveSpeed;
+      SEA.specular = p.specular;
+      SEA.roughness = p.roughness;
+      SEA.foam = p.foam;
+      SEA.opacity = p.opacity;
+      showSea();
+      seaChanged();
+    }
+  });
+  for(const [id, k] of Object.entries(SEA_FIELDS)){
+    const el = $('#' + id);
+    if(!el) continue;
+    el.addEventListener('input', () => {
+      const v = parseFloat(el.value);
+      if(!Number.isFinite(v)) return;
+      SEA[k] = v;
+      if(k === 'waveScale') rebuildSeaIslands();
+      seaChanged();
+    });
+  }
+  $('#seaHex').addEventListener('input', () => {
+    SEA.targetHex = $('#seaHex').value;
+    saveSea();
+    if(seaSourceImageData) runSeaDetection();
+  });
+  $('#btnSeaPick').addEventListener('click', () => {
+    seaPickMode = !seaPickMode;
+    $('#btnSeaPick').setAttribute('aria-pressed', seaPickMode);
+    if(seaPickMode && !seaSourceImageData) setSeaNote('Load a map or click Current map first, then click the blue sea pixel.');
+    else if(seaPickMode) setSeaNote('Click directly on the blue sea area in the preview below to sample its exact hue.');
+  });
+  $('#seaPreview').addEventListener('click', e => {
+    if(!seaSourceImageData) return;
+    const prev = $('#seaPreview');
+    const r = prev.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * seaSourceImageData.width;
+    const y = (e.clientY - r.top) / r.height * seaSourceImageData.height;
+    const sample = sampleSeaColorFromImageData(seaSourceImageData, x, y, 2);
+    SEA.targetHex = sample.hex;
+    SEA.satMin = Math.max(0.08, +(sample.hsv.s - 0.14).toFixed(2));
+    SEA.valMin = Math.max(0.15, +(sample.hsv.v - 0.22).toFixed(2));
+    seaPickMode = false;
+    $('#btnSeaPick').setAttribute('aria-pressed', 'false');
+    showSea();
+    saveSea();
+    runSeaDetection();
+  });
+  $('#btnSeaMapFile').addEventListener('click', () => $('#seaMapFile').click());
+  $('#seaMapFile').addEventListener('change', e => {
+    const f = e.target.files?.[0];
+    if(f) loadSeaMapFromFile(f);
+    e.target.value = '';
+  });
+  $('#btnSeaUseMap').addEventListener('click', async () => {
+    const cur = window.rtaSeaGetCurrentMap?.();
+    if(!cur || !cur.url){
+      setSeaNote('No street map found in the Generate tab yet. Load a coastal map image with Load map.', true);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if(loadSeaImageElement(img, { mpp: cur.mpp || 1.0, label: cur.label || 'current map' })) runSeaDetection();
+    };
+    img.onerror = () => setSeaNote('Could not load the current street map image.', true);
+    img.src = cur.url;
+  });
+  $('#btnSeaDetect').addEventListener('click', () => runSeaDetection());
+  $('#btnSeaClearMask').addEventListener('click', () => {
+    seaDetection = null; seaSourceImageData = null; seaSourceMeta = null; seaOverlayCanvas = null;
+    const prev = $('#seaPreview'); if(prev) prev.hidden = true;
+    applySeaMaskTexture();
+    updateSeaDetectButtons();
+    window.dispatchEvent(new CustomEvent('rta:sea-mask-changed', { detail: { hasMask: false, pixels: 0, ratio: 0, components: 0 } }));
+    setSeaNote('Sea mask cleared.');
+  });
+  $('#btnSeaReset').addEventListener('click', () => {
+    Object.assign(SEA, SEA_DEFAULT);
+    showSea();
+    seaChanged();
+    if(seaSourceImageData) runSeaDetection();
+  });
+}
+window.rtaSeaAPI = {
+  presets: SEA_PRESETS,
+  getBallUrl: getSeaBallDataUrl,
+  getSettings: () => ({ ...SEA }),
+  setSettings(patch){
+    Object.assign(SEA, patch || {});
+    showSea();
+    seaChanged();
+  },
+  setSeaIslands(payload){
+    seaIslandsPayload = payload || null;
+    rebuildSeaIslands();
+    if(payload && payload.groups && payload.groups.some(g => g.islands?.length)){
+      if(!SEA.show){ SEA.show = true; showSea(); seaChanged(); }
+    }
+  },
+  detectFromImage(img, meta = {}){
+    if(loadSeaImageElement(img, meta)) return runSeaDetection();
+    return null;
+  },
+  clearSeaMask(){
+    seaDetection = null; seaSourceImageData = null; seaSourceMeta = null; seaOverlayCanvas = null;
+    const prev = $('#seaPreview'); if(prev) prev.hidden = true;
+    applySeaMaskTexture();
+    updateSeaDetectButtons();
+    window.dispatchEvent(new CustomEvent('rta:sea-mask-changed', { detail: { hasMask: false, pixels: 0, ratio: 0, components: 0 } }));
+  },
+  getOverlayCanvas: () => seaOverlayCanvas,
+  getDetection: () => seaDetection,
+  refresh(){ applySeaState(); rebuildSeaIslands(); },
+};
 // the Look panel: a change shows at once, in the live view and the photo alike (no new render)
 const currentSkyContext = () => SKY.id === 'physical' ? ('physical:' + (time === 'hdri' ? 'day' : (time || 'day'))) : ('hdri:' + SKY.id);
 // the sky, time of day, sky rotation and strength and the clouds: kept with a saved look, put back with it
@@ -5359,8 +5823,55 @@ const layoutSurfaceImports=new Map(),htmlImports=new Map(),htmlPoseBase=new Weak
 function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.traverse(n=>{if(n.userData.road_object?.floor_pose&&!htmlPoseBase.has(n))htmlPoseBase.set(n,n.matrixWorld.clone());});}}
 function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();roadObjects.root?.removeFromParent();}
 function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);attachRoadObjects();publishHTMLMap();}
-function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));
-  window.dispatchEvent(new CustomEvent('imported-scene-open',{detail:importedScene?.id?{id:importedScene.id,name:importedScene.name,objects:importedScene.objects||0}:null}));}
+function collect3DMapRoots(){
+  const raw = new Set();
+  for(const root of htmlImports.values()) if(root) raw.add(root);
+  for(const root of layoutSurfaceImports.values()) if(root) raw.add(root);
+  if(roadObjects.root) raw.add(roadObjects.root);
+  if(world){
+    if(typeof collectEditableObjects === 'function'){
+      for(const node of collectEditableObjects(world)){
+        if(node && node.visible !== false) raw.add(node);
+      }
+    }
+    if(importedScene){
+      for(const child of world.children){
+        if(!child || child.visible === false || child.userData?.rta_system_road || child.userData?.rta_foliage || child.userData?.rta_runtime) continue;
+        if(child.name === 'sea_plane' || child.name === 'sea_mask_plane' || child.name === 'sea_islands_root') continue;
+        raw.add(child);
+      }
+    }
+  }
+  if(decals3D?.group?.children?.length) raw.add(decals3D.group);
+  // Filter out descendants already covered by another selected root so objects are never duplicated.
+  const roots = [];
+  for(const r of raw){
+    let covered = false;
+    for(let p = r.parent; p; p = p.parent){
+      if(raw.has(p)){ covered = true; break; }
+    }
+    if(!covered) roots.push(r);
+  }
+  return roots;
+}
+function publishHTMLMap(){
+  const roots = collect3DMapRoots();
+  const objects = sceneMapObjects(THREE, roots).map(o => {
+    if(decals3D?.group && !o.role) return { ...o, role: 'object' };
+    return o;
+  });
+  if(decals3D?.group?.children?.length){
+    const decalNames = new Set();
+    decals3D.group.traverse(n => { if(n.isMesh && n.name) decalNames.add(n.name); });
+    for(const o of objects){
+      if(decalNames.has(o.name) || /^decal/i.test(o.name)) o.role = 'decal';
+    }
+  }
+  window.linkedSceneMap = { objects, projectPoint: mapHTMLPoint };
+  window.dispatchEvent(new CustomEvent('html-scene-map', { detail: window.linkedSceneMap }));
+  window.dispatchEvent(new CustomEvent('imported-scene-open', { detail: importedScene?.id ? { id: importedScene.id, name: importedScene.name, objects: importedScene.objects || 0 } : null }));
+  return objects;
+}
 
 // ----------------------------------------------------------------- objects on top of the road scene
 // Objects imported "into this road scene" (the import window's Import into) live in an imported
@@ -5581,7 +6092,7 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group,decals3D?.group?.children?.length?decals3D.group:null]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,...getSeaExportObjects(),lamps?.group,decals3D?.group?.children?.length?decals3D.group:null]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
     state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)
@@ -6645,6 +7156,17 @@ function renderAccumulatedFrame(samples=4,overrideCam=null){
 // for the interior editor (ui/interior-editor.js): the 3D view's scene, camera and canvas
 window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get composer(){return composer;},get controls(){return controls;},get renderStudio(){return renderStudio;},get shotsPanel(){return shotsPanel;},cameraPath,recordVideo,flyCamera,
  invalidate(){accDirty=true;occlusion?.sunReset();sunCascades?.redrawAll();},setInterior(cfg){interiorRT?.setConfig(cfg);},
+ syncToMap(){
+   if(world) world.updateWorldMatrix(true, true);
+   applySeaState();
+   const objects = publishHTMLMap();
+   const seaMask = !!(seaOverlayCanvas && seaOverlayCanvas.width > 0);
+   const seaPlane = !!(seaPlaneMesh && seaPlaneMesh.visible);
+   const seaIslands = seaIslandsContainer ? seaIslandsContainer.children.length : 0;
+   const decals = decals3D?.group?.children?.length || 0;
+   const assets = (window.roadSceneAssets || []).length;
+   return { objects: objects.length, seaMask, seaPlane, seaIslands, decals, assets };
+ },
  setDofOverride,clearDofOverride,renderAccumulatedFrame,
  setPose(pos,target,fov,rollDeg=0){
    if(!camera||!controls)return false;
@@ -7581,7 +8103,7 @@ window.rta3DWalkSim=walkSim;
 window.__rtaWalkSim=walkSim;
 // Export scene / Export selected (right-click): the view rests while its window is open, meshlets give back the whole meshes
 const modelExport=createModelExport(THREE,{
- roots:()=>[...new Set([world,roadShown()?roadObjects?.root:null].filter(Boolean))],
+ roots:()=>[...new Set([world,...getSeaExportObjects(),roadShown()?roadObjects?.root:null].filter(Boolean))],
  api:()=>importedSceneUI,
  plants:()=>plants,
  selectedPlant:()=>selectedFoliageEntry,

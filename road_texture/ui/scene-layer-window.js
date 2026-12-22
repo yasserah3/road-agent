@@ -1,33 +1,40 @@
-const TYPE_ORDER = ['building', 'layout', 'foliage', 'asset', 'interior', 'character'];
-const roleNames = {building: 'Building', layout: 'Layout', foliage: 'Foliage', asset: 'Assets', interior: 'Interior', street: 'Layout', character: 'Character'};
-const OBJECT_GROUPS = {
- building: [['main_building', 'Main Building'], ['surrounding', 'Surrounding']],
- layout: [['street', 'Street'], ['paving', 'Paving']],
- foliage: [['palm', 'Palm'], ['trees', 'Trees'], ['bushes', 'Bushes']],
- asset: [['street_lamps', 'Street Lamps'], ['streets_assets', 'Streets Assets'], ['traffic_signs', 'Traffic Signs'], ['environment', 'Environment'], ['cars', 'Cars']],
- interior: [['interior', 'Interior']],
- character: [['character', 'Character']],
-};
+import {
+ SYSTEM_CATEGORY_LABEL,
+ CLIENT_CATEGORY_LABEL,
+ getObjectTypeOrder,
+ getObjectTypeCategory,
+ getRoleNamesMap,
+ getObjectGroupsMap,
+ normObjectRole,
+ getTypeLabel,
+ getGroupLabel,
+ normalizeGroupForRole,
+ buildTypeSelectOptions,
+ onObjectTypesChange,
+} from './object-types.js';
 
-const normRole = role => role === 'street' ? 'layout' : (OBJECT_GROUPS[role] ? role : 'asset');
-const defaultGroup = role => (OBJECT_GROUPS[normRole(role)] || [])[0]?.[0] || '';
-const groupLabel = (role, gid) => (OBJECT_GROUPS[normRole(role)] || []).find(([id]) => id === gid)?.[1] || gid || '';
-const normGroup = (role, gid) => {
- const r = normRole(role);
- return (OBJECT_GROUPS[r] || []).some(([id]) => id === gid) ? gid : defaultGroup(r);
-};
+const normRole = role => normObjectRole(role);
+const groupLabel = (role, gid) => getGroupLabel(role, gid);
+const normGroup = (role, gid) => normalizeGroupForRole(role, gid);
 
 export function filterSceneLayers(layers, query = '', role = '') {
  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+ const roleNames = getRoleNamesMap();
+ const typeOrder = getObjectTypeOrder();
  return layers.filter(layer => {
-  const roleOk = !role || (role === 'layout' ? (layer.role === 'layout' || layer.role === 'street') : layer.role === role);
+  const normLayerRole = normRole(layer.role);
+  const roleOk = !role || (role === 'layout' ? (normLayerRole === 'layout' || layer.role === 'street') : normLayerRole === normRole(role));
   if (!roleOk) return false;
-  const hay = (layer.name + ' ' + (roleNames[layer.role] || layer.role) + ' ' + (layer.role || '') + ' ' + groupLabel(layer.role, layer.object_group) + ' ' + (layer.object_group || '')).toLocaleLowerCase();
+  const hay = (layer.name + ' ' + (roleNames[normLayerRole] || roleNames[layer.role] || layer.role) + ' ' + (layer.role || '') + ' ' + groupLabel(normLayerRole, layer.object_group) + ' ' + (layer.object_group || '')).toLocaleLowerCase();
   return terms.every(term => hay.includes(term));
  })
- // by type, in the list's order (buildings, layout, foliage, assets), each type in its own order, so a
+ // by type, in registry order (System types then Client types), each type in its own order, so a
  // page is never only assets while the buildings and streets wait on a later page
- .map((layer, i) => [layer, i]).sort((a, b) => (TYPE_ORDER.indexOf(normRole(a[0].role)) - TYPE_ORDER.indexOf(normRole(b[0].role))) || a[1] - b[1]).map(([layer]) => layer);
+ .map((layer, i) => [layer, i]).sort((a, b) => {
+  const ia = typeOrder.indexOf(normRole(a[0].role));
+  const ib = typeOrder.indexOf(normRole(b[0].role));
+  return ((ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib)) || (a[1] - b[1]);
+ }).map(([layer]) => layer);
 }
 
 export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibility, onFoliageVisibility, onFoliageOptimize, renderInspector, renderFoliageInspector, renderMultiInspector, onSelectionChange}) {
@@ -38,11 +45,16 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
  #sceneLayerWindow .sl-inspector .btn{width:auto;flex:1 1 140px;font-size:12px}
  #sceneLayerWindow{position:fixed;z-index:150;top:90px;left:320px;width:680px;max-width:94vw;height:75vh;max-height:85vh;min-width:320px;min-height:300px;resize:both;overflow:auto;box-sizing:border-box;background:var(--panel,#262b30);color:var(--ink,#e4e7ea);border:1px solid #607c91;border-radius:9px;box-shadow:0 12px 50px #0009;padding:12px;display:flex;flex-direction:column;gap:8px}
  #sceneLayerWindow.sl-max{top:12px!important;left:12px!important;width:calc(100vw - 24px)!important;height:calc(100vh - 24px)!important;max-width:none!important;max-height:none!important;resize:none}
- #sceneLayerWindow[hidden]{display:none}#sceneLayerWindow header{display:flex;justify-content:space-between;align-items:center;cursor:move;touch-action:none;user-select:none}#sceneLayerWindow .sl-hbtns{display:flex;gap:5px}#sceneLayerWindow button{cursor:pointer;background:#314959;color:inherit;border:1px solid #607c91;border-radius:4px;padding:5px 8px}#sceneLayerWindow button:disabled{opacity:.5;cursor:default}#sceneLayerWindow .sl-tools{display:flex;gap:6px;flex-wrap:wrap}#sceneLayerWindow input:not([type=checkbox]),#sceneLayerWindow select{background:#18242d;color:inherit;border:1px solid #607c91;border-radius:4px;padding:6px;box-sizing:border-box;min-width:0}#sceneLayerWindow [data-search]{flex:1;min-width:140px}#sceneLayerWindow [data-rows]{min-height:120px;flex:1;overflow:auto;border:1px solid #455561;border-radius:4px}#sceneLayerWindow .sl-row,#sceneLayerWindow .sl-columns,#sceneLayerWindow .sl-type-hdr,#sceneLayerWindow .sl-sub-hdr{display:grid;grid-template-columns:48px minmax(100px,1fr) 115px 60px;gap:5px;align-items:center;font-size:12px;padding:5px}#sceneLayerWindow .sl-type-hdr{background:#1d3140;border-bottom:1px solid #455561;font-weight:700;cursor:pointer;user-select:none}#sceneLayerWindow .sl-type-hdr:hover{background:#233b4d}#sceneLayerWindow .sl-sub-hdr{background:#192833;border-bottom:1px solid #384955;font-weight:600;cursor:pointer;user-select:none}#sceneLayerWindow .sl-sub-hdr:hover{background:#203342}#sceneLayerWindow .sl-sub-hdr .sl-grp-title{padding-left:14px}#sceneLayerWindow .sl-row .sl-name{padding-left:28px}#sceneLayerWindow .sl-row.sl-hidden{opacity:.56}#sceneLayerWindow .sl-grp-title{display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:transparent;border:0;padding:0;font:inherit;color:inherit}#sceneLayerWindow .sl-grp-cnt{font-size:11px;font-weight:400;opacity:.7}#sceneLayerWindow .sl-row:nth-child(even){background:#ffffff08}#sceneLayerWindow .sl-row[aria-selected=true]{background:#17618b}#sceneLayerWindow .sl-row input,#sceneLayerWindow .sl-type-hdr input,#sceneLayerWindow .sl-sub-hdr input{justify-self:center}#sceneLayerWindow .sl-name{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;border:0}#sceneLayerWindow [data-vis-toggle].active{background:#1d4ed8;border-color:#60a5fa;color:#fff}#sceneLayerWindow [data-exit-isolate],#sceneLayerWindow .sl-reveal-btn.sl-exit-iso{background:#9a3412;border-color:#fb923c;color:#fff}#sceneLayerWindow [data-exit-isolate]:hover,#sceneLayerWindow .sl-reveal-btn.sl-exit-iso:hover{background:#c2410c}#sceneLayerWindow .sl-reveal-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;margin:6px;border:1px dashed #607c91;border-radius:6px;background:rgba(29,49,64,.65);font-size:11.5px;color:#cbd5e1}#sceneLayerWindow .sl-reveal-actions{display:flex;gap:6px;flex-shrink:0}#sceneLayerWindow .sl-reveal-btn{padding:3px 8px;font-size:11px;font-weight:600}#sceneLayerWindow footer{display:flex;align-items:center;justify-content:space-between;font-size:12px}#sceneLayerWindow .sl-inspector{max-height:42%;overflow:auto}#sceneLayerWindow .sl-inspector label{display:block;font-size:12px;margin:6px 0}#sceneLayerWindow .scene-field{width:100%}#sceneLayerWindow .scene-transform{display:grid;grid-template-columns:1fr 1fr;gap:6px}#sceneLayerWindow .btn-row{display:flex;flex-wrap:wrap;gap:6px}#sceneLayerWindow [data-error]{margin:0;color:#ffbca3;font-size:12px}@media(max-width:800px){#sceneLayerWindow{left:3vw;width:94vw}}
+ #sceneLayerWindow[hidden]{display:none}#sceneLayerWindow header{display:flex;justify-content:space-between;align-items:center;cursor:move;touch-action:none;user-select:none}#sceneLayerWindow .sl-hbtns{display:flex;gap:5px}#sceneLayerWindow button{cursor:pointer;background:#314959;color:inherit;border:1px solid #607c91;border-radius:4px;padding:5px 8px}#sceneLayerWindow button:disabled{opacity:.5;cursor:default}#sceneLayerWindow .sl-tools{display:flex;gap:6px;flex-wrap:wrap}#sceneLayerWindow input:not([type=checkbox]),#sceneLayerWindow select{background:#18242d;color:inherit;border:1px solid #607c91;border-radius:4px;padding:6px;box-sizing:border-box;min-width:0}#sceneLayerWindow [data-search]{flex:1;min-width:140px}#sceneLayerWindow [data-rows]{min-height:120px;flex:1;overflow:auto;border:1px solid #455561;border-radius:4px}#sceneLayerWindow .sl-row,#sceneLayerWindow .sl-columns,#sceneLayerWindow .sl-type-hdr,#sceneLayerWindow .sl-sub-hdr{display:grid;grid-template-columns:48px minmax(100px,1fr) 115px 60px;gap:5px;align-items:center;font-size:12px;padding:5px}#sceneLayerWindow .sl-cat-hdr{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;background:#12202b;border-bottom:1px solid #455561;font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#8ab6d6}#sceneLayerWindow .sl-type-hdr{background:#1d3140;border-bottom:1px solid #455561;font-weight:700;cursor:pointer;user-select:none}#sceneLayerWindow .sl-type-hdr:hover{background:#233b4d}#sceneLayerWindow .sl-sub-hdr{background:#192833;border-bottom:1px solid #384955;font-weight:600;cursor:pointer;user-select:none}#sceneLayerWindow .sl-sub-hdr:hover{background:#203342}#sceneLayerWindow .sl-sub-hdr .sl-grp-title{padding-left:14px}#sceneLayerWindow .sl-row .sl-name{padding-left:28px}#sceneLayerWindow .sl-row.sl-hidden{opacity:.56}#sceneLayerWindow .sl-grp-title{display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:transparent;border:0;padding:0;font:inherit;color:inherit}#sceneLayerWindow .sl-grp-cnt{font-size:11px;font-weight:400;opacity:.7}#sceneLayerWindow .sl-row:nth-child(even){background:#ffffff08}#sceneLayerWindow .sl-row[aria-selected=true]{background:#17618b}#sceneLayerWindow .sl-row input,#sceneLayerWindow .sl-type-hdr input,#sceneLayerWindow .sl-sub-hdr input{justify-self:center}#sceneLayerWindow .sl-name{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;border:0}#sceneLayerWindow [data-vis-toggle].active{background:#1d4ed8;border-color:#60a5fa;color:#fff}#sceneLayerWindow [data-exit-isolate],#sceneLayerWindow .sl-reveal-btn.sl-exit-iso{background:#9a3412;border-color:#fb923c;color:#fff}#sceneLayerWindow [data-exit-isolate]:hover,#sceneLayerWindow .sl-reveal-btn.sl-exit-iso:hover{background:#c2410c}#sceneLayerWindow .sl-reveal-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;margin:6px;border:1px dashed #607c91;border-radius:6px;background:rgba(29,49,64,.65);font-size:11.5px;color:#cbd5e1}#sceneLayerWindow .sl-reveal-actions{display:flex;gap:6px;flex-shrink:0}#sceneLayerWindow .sl-reveal-btn{padding:3px 8px;font-size:11px;font-weight:600}#sceneLayerWindow footer{display:flex;align-items:center;justify-content:space-between;font-size:12px}#sceneLayerWindow .sl-inspector{max-height:42%;overflow:auto}#sceneLayerWindow .sl-inspector label{display:block;font-size:12px;margin:6px 0}#sceneLayerWindow .scene-field{width:100%}#sceneLayerWindow .scene-transform{display:grid;grid-template-columns:1fr 1fr;gap:6px}#sceneLayerWindow .btn-row{display:flex;flex-wrap:wrap;gap:6px}#sceneLayerWindow [data-error]{margin:0;color:#ffbca3;font-size:12px}@media(max-width:800px){#sceneLayerWindow{left:3vw;width:94vw}}
  `;
  document.head.append(style);document.body.append(host);
  const $ = selector => host.querySelector(selector);
- $('[data-role]').append(...TYPE_ORDER.map(id => new Option(roleNames[id], id)));
+ const roleSelect = $('[data-role]');
+ const refreshRoleFilter = () => {
+  const prev = roleSelect.value;
+  buildTypeSelectOptions(roleSelect, { includeAll: true, allLabel: 'All types', selected: prev });
+ };
+ refreshRoleFilter();
  let layers = [], foliage = [], selectedIds = new Set(), selected = null, page = 0, busy = false, maximized = false;
  let showHiddenInList = false;
  const collapsedTypes = new Set(), collapsedGroups = new Set();
@@ -113,9 +125,12 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
   const rowsHost = $('[data-rows]');
   rowsHost.replaceChildren();
 
-  // Group into Main Type -> Object Group
+  // Group into Category (System types / Client types) -> Type -> Object Group
+  const typeOrder = getObjectTypeOrder();
+  const objectGroups = getObjectGroupsMap();
+  const roleNames = getRoleNamesMap();
   const byType = new Map();
-  for (const t of TYPE_ORDER) byType.set(t, new Map(OBJECT_GROUPS[t].map(([gid]) => [gid, []])));
+  for (const t of typeOrder) byType.set(t, new Map((objectGroups[t] || []).map(([gid]) => [gid, []])));
   for (const item of slice) {
    const r = normRole(item.role);
    const g = normGroup(r, item.object_group);
@@ -124,22 +139,38 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
    if (!gMap.has(g)) gMap.set(g, []);
    gMap.get(g).push(item);
   }
+  const orderedTypes = [...byType.keys()];
+  let lastCategory = null;
 
-  for (const typeId of TYPE_ORDER) {
+  for (const typeId of orderedTypes) {
    const gMap = byType.get(typeId);
    const typeItems = [...gMap.values()].flat();
    if (!typeItems.length) continue;
 
+   const cat = getObjectTypeCategory(typeId);
+   if (cat !== lastCategory) {
+    lastCategory = cat;
+    const catHdr = document.createElement('div');
+    catHdr.className = 'sl-cat-hdr';
+    catHdr.setAttribute('role', 'presentation');
+    catHdr.textContent = cat === 'system' ? SYSTEM_CATEGORY_LABEL : CLIENT_CATEGORY_LABEL;
+    rowsHost.append(catHdr);
+   }
+
+   const tLabel = roleNames[typeId] || getTypeLabel(typeId);
    const typeCollapsed = collapsedTypes.has(typeId);
    const typeHdr = document.createElement('div');
    typeHdr.className = 'sl-type-hdr';
    typeHdr.setAttribute('role', 'treeitem');
    typeHdr.setAttribute('aria-expanded', String(!typeCollapsed));
-   const typeCb = makeGroupCheckbox(typeItems, roleNames[typeId]);
+   const typeCb = makeGroupCheckbox(typeItems, tLabel);
    const typeBtn = document.createElement('button');
    typeBtn.type = 'button';
    typeBtn.className = 'sl-grp-title';
-   typeBtn.innerHTML = `<span>${typeCollapsed ? '▸' : '▾'}</span><span>${roleNames[typeId]}</span><span class="sl-grp-cnt">(${typeItems.length})</span>`;
+   const typeArrow = document.createElement('span');typeArrow.textContent = typeCollapsed ? '▸' : '▾';
+   const typeNameEl = document.createElement('span');typeNameEl.textContent = tLabel;
+   const typeCntEl = document.createElement('span');typeCntEl.className = 'sl-grp-cnt';typeCntEl.textContent = `(${typeItems.length})`;
+   typeBtn.append(typeArrow, typeNameEl, typeCntEl);
    const toggleType = () => {
     if (collapsedTypes.has(typeId)) collapsedTypes.delete(typeId);
     else collapsedTypes.add(typeId);
@@ -147,7 +178,7 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
    };
    typeBtn.onclick = toggleType;
    typeHdr.onclick = e => { if (e.target === typeHdr) toggleType(); };
-   const typeTag = document.createElement('span');typeTag.textContent = roleNames[typeId];typeTag.style.opacity = '.65';
+   const typeTag = document.createElement('span');typeTag.textContent = tLabel;typeTag.style.opacity = '.65';
    const typeSpacer = document.createElement('span');
    typeHdr.append(typeCb, typeBtn, typeTag, typeSpacer);
    rowsHost.append(typeHdr);
@@ -168,7 +199,10 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
     const subBtn = document.createElement('button');
     subBtn.type = 'button';
     subBtn.className = 'sl-grp-title';
-    subBtn.innerHTML = `<span>${gCollapsed ? '▸' : '▾'}</span><span>${gName}</span><span class="sl-grp-cnt">(${items.length})</span>`;
+    const subArrow = document.createElement('span');subArrow.textContent = gCollapsed ? '▸' : '▾';
+    const subNameEl = document.createElement('span');subNameEl.textContent = gName;
+    const subCntEl = document.createElement('span');subCntEl.className = 'sl-grp-cnt';subCntEl.textContent = `(${items.length})`;
+    subBtn.append(subArrow, subNameEl, subCntEl);
     const toggleSub = () => {
      if (collapsedGroups.has(gKey)) collapsedGroups.delete(gKey);
      else collapsedGroups.add(gKey);
@@ -299,13 +333,24 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
  $('[data-search]').oninput = $('[data-role]').onchange = () => {page = 0;paint();};
  $('[data-prev]').onclick = () => {page--;paint();};$('[data-next]').onclick = () => {page++;paint();};
  $('[data-collapse-all]').onclick = () => {
-  for (const t of TYPE_ORDER) {
+  const objectGroups = getObjectGroupsMap();
+  for (const t of getObjectTypeOrder()) {
    collapsedTypes.add(t);
-   for (const [gid] of OBJECT_GROUPS[t]) collapsedGroups.add(t + ':' + gid);
+   for (const [gid] of (objectGroups[t] || [])) collapsedGroups.add(t + ':' + gid);
+  }
+  for (const item of allEntries()) {
+   const r = normRole(item.role);
+   const g = normGroup(r, item.object_group);
+   collapsedTypes.add(r);
+   collapsedGroups.add(r + ':' + g);
   }
   paint();
  };
  $('[data-expand-all]').onclick = () => {collapsedTypes.clear();collapsedGroups.clear();paint();};
+ onObjectTypesChange(() => {
+  refreshRoleFilter();
+  if (!host.hidden) paint();
+ });
  $('[data-maximize]').onclick = () => {
   maximized = !maximized;
   host.classList.toggle('sl-max', maximized);

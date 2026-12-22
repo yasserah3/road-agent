@@ -8,10 +8,15 @@
   const $ = (s, r = document) => r.querySelector(s);
 
   const TYPES = [
-    { id: 'building', label: 'Buildings', desc: 'Main buildings & surrounding buildings' },
-    { id: 'layout', label: 'Layout', desc: 'Streets & paving layout' },
-    { id: 'asset', label: 'Assets', desc: 'Street lamps, cars, traffic signs, street assets, environment' },
-    { id: 'foliage', label: 'Foliage', desc: 'Palm trees, trees & bushes' },
+    { id: 'building', label: 'Buildings', desc: 'Main buildings & surrounding buildings (System)' },
+    { id: 'layout', label: 'Layout', desc: 'Streets & paving layout (System)' },
+    { id: 'foliage', label: 'Foliage', desc: 'Palm trees, trees & bushes (System)' },
+    { id: 'asset', label: 'Assets', desc: 'Street lamps, cars, traffic signs, street assets, environment (System)' },
+    { id: 'interior', label: 'Interior', desc: 'Interior furniture, doors, lights (System)' },
+    { id: 'character', label: 'Character', desc: 'Walk-through character rig (System)' },
+    { id: 'landmarks', label: 'Landmarks', desc: 'Monuments, towers, plazas, cultural (Client)' },
+    { id: 'restaurants', label: 'Restaurants', desc: 'Dining, cafes, fast food, outdoor seating (Client)' },
+    { id: 'hospital', label: 'Hospital', desc: 'Main building, emergency, clinic, parking (Client)' },
     { id: 'decal', label: 'Decals', desc: '3D decals & decal groups placed in the scene' },
   ];
 
@@ -28,6 +33,8 @@
     { id: 'palm', type: 'foliage', desc: 'Palm (Foliage)' },
     { id: 'trees', type: 'foliage', desc: 'Trees (Foliage)' },
     { id: 'bushes', type: 'foliage', desc: 'Bushes (Foliage)' },
+    { id: 'interior', type: 'interior', desc: 'Interior (Interior)' },
+    { id: 'character', type: 'character', desc: 'Character (Character)' },
   ];
 
   const COMMANDS = [
@@ -499,10 +506,44 @@
             ? ''
             : tokens.slice(matchedTokenLen).join(' ');
           let pool = [];
+          const getDynamicTypes = () => {
+            const map = new Map(TYPES.map(t => [t.id, t]));
+            const api = window.rtaSceneAPI;
+            for (const ct of (api?.getClientTypes?.() || [])) {
+              if (!ct?.id || map.has(ct.id)) continue;
+              const gNames = (ct.groups || []).map(g => g[1] || g[0]).join(', ');
+              map.set(ct.id, {
+                id: ct.id,
+                label: ct.label || ct.id,
+                desc: gNames ? `${gNames} (Client${ct.scope === 'project' ? ' · project' : ''})` : 'Client type',
+              });
+            }
+            return [...map.values()];
+          };
+          const getDynamicGroups = () => {
+            const map = new Map(GROUPS.map(g => [g.id, g]));
+            const api = window.rtaSceneAPI;
+            for (const ct of (api?.getClientTypes?.() || [])) {
+              for (const [gid, glabel] of (ct.groups || [])) {
+                if (gid && !map.has(gid)) {
+                  map.set(gid, { id: gid, type: ct.id, desc: `${glabel || gid} (${ct.label || ct.id})` });
+                }
+              }
+            }
+            for (const l of (api?.layers || [])) {
+              const g = String(l.object_group || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+              if (g && !map.has(g)) {
+                map.set(g, { id: g, type: api?.normType?.(l.role) || l.role || 'asset', desc: `${g} (Scene group)` });
+              }
+            }
+            return [...map.values()];
+          };
           if (c.argType === 'type') {
-            pool = TYPES.map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
+            pool = getDynamicTypes().map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
           } else if (c.argType === 'object_type') {
-            pool = TYPES.filter(t => t.id !== 'decal').map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
+            pool = getDynamicTypes().filter(t => t.id !== 'decal').map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
+          } else if (c.argType === 'group') {
+            pool = getDynamicGroups().map(g => ({ value: g.id, desc: g.desc, category: 'Group' }));
           } else if (c.argType === 'decal_group') {
             const dGroups = window.rtaDecalsAPI?.getGroups?.() || [];
             pool = dGroups.map(g => ({
