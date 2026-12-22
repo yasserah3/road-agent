@@ -173,8 +173,13 @@ export function openBuildingSurvey({title = 'Building info', info = {}, units = 
       if (u.pano_image) {
         const f = document.createElement('figure'); f.style.width = '112px'; f.style.height = '56px';
         f.innerHTML = `<img alt="${esc(u.name)} · 360° panorama" src="/api/property-images/${esc(u.pano_image)}"><button type="button" aria-label="Remove 360° image">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button>`;
-        f.querySelector('button').onclick = () => { u.pano_image = ''; pano(); };
+        f.querySelector('button').onclick = () => { u.pano_image = ''; u.pano_depth = ''; u.pano_seg = ''; u.pano_elements = []; pano(); };
         box.append(f);
+        if (u.pano_depth) {
+          const df = document.createElement('figure'); df.style.width = '112px'; df.style.height = '56px';
+          df.innerHTML = `<img alt="${esc(u.name)} · 360° depth map" src="/api/property-images/${esc(u.pano_depth)}">`;
+          box.append(df);
+        }
       }
       const add = document.createElement('button'); add.type = 'button'; add.className = 'bs-add';
       add.innerHTML = icon('<path d="M12 5v14M5 12h14"/>') + (u.pano_image ? 'Replace 360°' : 'Upload 360°');
@@ -183,11 +188,32 @@ export function openBuildingSurvey({title = 'Building info', info = {}, units = 
       file.onchange = async () => {
         if (!file.files[0]) return;
         busy++; note(`Uploading 360° image for ${u.name}…`);
-        try { u.pano_image = await upload(file.files[0]); u.pano_enabled = true; note(`${u.name}: 360° panorama ready.`); }
+        try { u.pano_image = await upload(file.files[0]); u.pano_depth = ''; u.pano_seg = ''; u.pano_elements = []; u.pano_enabled = true; note(`${u.name}: 360° panorama ready.`); }
         catch (e) { note(e.message, true); } finally { busy--; pano(); }
       };
       box.append(add, file);
+      if (u.pano_image) {
+        const gen = document.createElement('button'); gen.type = 'button'; gen.className = 'bs-add';
+        gen.textContent = u.pano_depth ? 'Regen depth' : 'Generate depth map';
+        gen.onclick = async () => {
+          busy++; note(`Generating 360° depth map for ${u.name}…`);
+          try {
+            const r = await fetch(`/api/property-images/${encodeURIComponent(u.pano_image)}/depth360`, {method: 'POST'});
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.detail || 'Depth map generation failed.');
+            u.pano_depth = d.depth_image || ''; u.pano_seg = d.seg_image || ''; u.pano_elements = Array.isArray(d.elements) ? d.elements : [];
+            note(`${u.name}: depth map ready (${u.pano_elements.length} selectable elements).`);
+          } catch (e) { note(e.message, true); } finally { busy--; pano(); }
+        };
+        box.append(gen);
+      }
       host.append(box);
+      if (u.pano_depth) {
+        const badge = document.createElement('div');
+        badge.style.cssText = 'margin-top:5px;font-size:11.5px;color:#7dd3fc';
+        badge.textContent = `Depth map ready · ${(u.pano_elements || []).length} selectable elements (Tab → Materials in HTML)`;
+        host.append(badge);
+      }
     };
     pano();
     return el;

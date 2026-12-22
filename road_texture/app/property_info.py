@@ -175,7 +175,10 @@ def clean_units(raw):
            'height_m':height,'elevation_m':elevation,'gallery':list(dict.fromkeys(v for v in gallery[:20] if isinstance(v,str) and re.fullmatch(r'[0-9a-f]{64}',v))),
            'plan_image':u.get('plan_image') if isinstance(u.get('plan_image'),str) and re.fullmatch(r'[0-9a-f]{64}',u['plan_image']) else '',
            'pano_enabled':bool(u.get('pano_enabled')),
-           'pano_image':u.get('pano_image') if isinstance(u.get('pano_image'),str) and re.fullmatch(r'[0-9a-f]{64}',u['pano_image']) else ''}
+           'pano_image':u.get('pano_image') if isinstance(u.get('pano_image'),str) and re.fullmatch(r'[0-9a-f]{64}',u['pano_image']) else '',
+           'pano_depth':u.get('pano_depth') if isinstance(u.get('pano_depth'),str) and re.fullmatch(r'[0-9a-f]{64}',u['pano_depth']) else '',
+           'pano_seg':u.get('pano_seg') if isinstance(u.get('pano_seg'),str) and re.fullmatch(r'[0-9a-f]{64}',u['pano_seg']) else '',
+           'pano_elements':[{'id':int(e['id']),'name':str(e.get('name') or f"Element {e['id']}")[:60],'category':str(e.get('category') or 'furniture')[:24],'color':e['color'].lower() if isinstance(e.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',e['color']) else '#8899aa','area_pct':round(float(e.get('area_pct') or 0),2),'depth_avg':round(float(e.get('depth_avg') or 0),3)} for e in (u.get('pano_elements') if isinstance(u.get('pano_elements'),list) else [])[:32] if isinstance(e,dict) and isinstance(e.get('id'),(int,float)) and 1<=int(e['id'])<=255]}
         bounds=u.get('bounds')
         if isinstance(bounds,list) and len(bounds)==4 and all(isinstance(v,(int,float)) and math.isfinite(v) and abs(v)<=50000 for v in bounds) and bounds[2]>bounds[0] and bounds[3]>bounds[1]:q['bounds']=bounds
         polygon=u.get('polygon')

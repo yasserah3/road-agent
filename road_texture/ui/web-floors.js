@@ -564,7 +564,19 @@ body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
   },true);
   listen(canvas,'pointerup',e=>{if(walking){look=null;e.stopImmediatePropagation();return;}if(!chosen||moving||!press||Math.hypot(e.clientX-press.x,e.clientY-press.y)>5){press=null;return;}press=null;const pinned=pinAt(e);if(pinned){walkFrom(pinned);return;}const hit=pick(e).intersectObject(chosen.root,true)[0],p=hit&&local(hit.point),u=p&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>unitContains(u,[p.x,p.z],.25));if(u)selectUnit(u);},true);
   listen(canvas,'pointerleave',()=>{for(const d of pins)d.userData.hot=false;if(unit&&!walking)highlightUnit(unit);else removeOverlay();$('floorHover').hidden=true;canvas.style.cursor='';});listen(canvas,'pointercancel',()=>{look=null;press=null;});
-  // ---------------------------------------------------------------- 360° equirectangular panorama viewer
+  // ---------------------------------------------------------------- 360° equirectangular panorama viewer (with depth map & element material editor)
+  const PANO_MAT_PRESETS=[
+    {id:'original',name:'Original',swatch:'#94a3b8',tint:null,strength:0,grain:0},
+    {id:'plaster',name:'Matte Plaster',swatch:'#dfd9ce',tint:'#dfd9ce',strength:0.65,grain:0.04},
+    {id:'oak',name:'Warm Oak',swatch:'#a67546',tint:'#a67546',strength:0.75,grain:0.12},
+    {id:'walnut',name:'Dark Walnut',swatch:'#4f3524',tint:'#4f3524',strength:0.80,grain:0.10},
+    {id:'marble',name:'Marble',swatch:'#e6e4df',tint:'#e6e4df',strength:0.72,grain:0.08},
+    {id:'concrete',name:'Concrete',swatch:'#7d848b',tint:'#7d848b',strength:0.72,grain:0.11},
+    {id:'velvet',name:'Velvet',swatch:'#355c7d',tint:'#355c7d',strength:0.78,grain:0.05},
+    {id:'metal',name:'Brushed Metal',swatch:'#94a0ab',tint:'#94a0ab',strength:0.70,grain:0.14},
+  ];
+  const PANO_SWATCHES=['#e8e4dc','#c9bfb0','#8fa6b8','#355c7d','#2d6a4f','#9c6644','#5e412f','#7c858e','#1f2937','#c48b5c'];
+  const hexToRgb=hex=>{const h=String(hex||'#888888').replace(/^#/,'');const n=parseInt(h.length===3?h.split('').map(c=>c+c).join(''):h,16)||0;return [(n>>16)&255,(n>>8)&255,n&255];};
   let panoState=null;
   const closePano=()=>{
     if(!panoState)return;
@@ -580,7 +592,23 @@ body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
     const viewer=$('unitPanoViewer'),pCanvas=$('unitPanoCanvas');
     if(!viewer||!pCanvas)return false;
     const titleEl=$('unitPanoTitle');if(titleEl)titleEl.textContent=`${unitLabel(u)} · 360° experience`;
+    const tabBtn=$('unitPanoTabBtn'),depthBtn=$('unitPanoDepthBtn'),matPanel=$('unitPanoMatPanel'),matClose=$('unitPanoMatClose');
+    const selNameEl=$('unitPanoSelName'),statusEl=$('unitPanoPickStatus'),colorEl=$('unitPanoColor');
+    const strengthEl=$('unitPanoStrength'),strengthVal=$('unitPanoStrengthVal');
+    const swatchesEl=$('unitPanoSwatches'),presetsEl=$('unitPanoPresets'),elListEl=$('unitPanoElementList');
+    const resetElBtn=$('unitPanoResetEl'),resetAllBtn=$('unitPanoResetAll');
+    const tabMatBtn=matPanel?.querySelector('[data-upm-tab="materials"]'),tabElsBtn=matPanel?.querySelector('[data-upm-tab="elements"]');
+    const tabMatBody=$('unitPanoTabMaterials'),tabElsBody=$('unitPanoTabElements');
     viewer.hidden=false;
+
+    const elements=Array.isArray(u.pano_elements)?u.pano_elements:[];
+    const hasSeg=!!(u.pano_seg&&images[u.pano_seg]&&elements.length);
+    const hasDepth=!!(u.pano_depth&&images[u.pano_depth]);
+    if(depthBtn){depthBtn.hidden=!hasDepth;depthBtn.setAttribute('aria-pressed','false');}
+    if(tabBtn)tabBtn.setAttribute('aria-pressed','false');
+    if(matPanel)matPanel.hidden=true;
+    viewer.classList.remove('upm-pick');
+
     const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
     const pRenderer=new THREE.WebGLRenderer({canvas:pCanvas,antialias:true});
     pRenderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
@@ -589,13 +617,187 @@ body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
     const pCamera=new THREE.PerspectiveCamera(72,w/h,0.1,1100);
     const geo=new THREE.SphereGeometry(500,60,40);
     geo.scale(-1,1,1);
-    const tex=new THREE.TextureLoader().load(images[u.pano_image],()=>{pRenderer.render(pScene,pCamera);});
+    const workCanvas=document.createElement('canvas');workCanvas.width=1024;workCanvas.height=512;
+    const workCtx=workCanvas.getContext('2d',{willReadFrequently:true});
+    const tex=new THREE.CanvasTexture(workCanvas);
     if('colorSpace' in tex&&THREE.SRGBColorSpace)tex.colorSpace=THREE.SRGBColorSpace;
     const mat=new THREE.MeshBasicMaterial({map:tex});
     const sphere=new THREE.Mesh(geo,mat);
     pScene.add(sphere);
-    let lon=0,lat=0,drag=null,fov=72,raf=0;
+
+    const overrides=new Map(); // elementId -> {color, preset, strength}
+    let srcPixels=null,segIds=null,depthPixels=null,imgW=1024,imgH=512;
+    let selectedElId=null,depthMode=false,panelOpen=false;
+
+    const setActiveTab=name=>{
+      const isMat=name==='materials';
+      tabMatBtn?.setAttribute('aria-selected',String(isMat));
+      tabElsBtn?.setAttribute('aria-selected',String(!isMat));
+      if(tabMatBody)tabMatBody.hidden=!isMat;
+      if(tabElsBody)tabElsBody.hidden=isMat;
+    };
+    const updateSelUI=()=>{
+      const el=elements.find(e=>e.id===selectedElId);
+      if(selNameEl)selNameEl.textContent=el?`${el.name} (${el.category})`:'None';
+      if(statusEl)statusEl.textContent=hasSeg?(el?`Editing ${el.name}. Pick a color or material preset below.`:'Click any element inside the 360° view or choose one in Elements.'):'Generate a depth map in the unit editor to enable element selection.';
+      const ov=el?overrides.get(el.id):null;
+      const curColor=ov?.color||el?.color||'#8ab4d8';
+      const curPreset=ov?.preset||'original';
+      const curStrength=Math.round((ov?.strength??0.7)*100);
+      if(colorEl)colorEl.value=/^#[0-9a-f]{6}$/i.test(curColor)?curColor:'#8ab4d8';
+      if(strengthEl)strengthEl.value=String(curStrength);
+      if(strengthVal)strengthVal.textContent=`${curStrength}%`;
+      presetsEl?.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.preset===curPreset)));
+      elListEl?.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.elId)===selectedElId)));
+    };
+    const recomposite=()=>{
+      if(!srcPixels||!workCtx)return;
+      if(depthMode&&depthPixels){
+        workCtx.putImageData(new ImageData(depthPixels,imgW,imgH),0,0);
+        tex.needsUpdate=true;return;
+      }
+      const out=new Uint8ClampedArray(srcPixels);
+      const len=imgW*imgH;
+      if(segIds&&overrides.size){
+        const rgbMap=new Map();
+        for(const [eid,ov] of overrides.entries()){
+          if(!ov||!ov.color||ov.strength<=0)continue;
+          const preset=PANO_MAT_PRESETS.find(p=>p.id===ov.preset)||PANO_MAT_PRESETS[0];
+          rgbMap.set(eid,{rgb:hexToRgb(ov.color),s:Math.max(0,Math.min(1,ov.strength)),grain:preset.grain||0});
+        }
+        for(let i=0;i<len;i++){
+          const eid=segIds[i];const cfg=rgbMap.get(eid);if(!cfg)continue;
+          const o=i*4;
+          const r=out[o],g=out[o+1],b=out[o+2];
+          // Preserve original lighting & shadows while applying target color/material
+          const lum=(0.2126*r+0.7152*g+0.0722*b)/255;
+          const shade=0.38+0.92*lum;
+          const x=i%imgW,y=(i-x)/imgW;
+          const gNoise=cfg.grain?(((Math.sin(x*12.9898+y*78.233)*43758.5453)%1)-0.5)*cfg.grain*255:0;
+          const tr=Math.max(0,Math.min(255,cfg.rgb[0]*shade+gNoise));
+          const tg=Math.max(0,Math.min(255,cfg.rgb[1]*shade+gNoise));
+          const tb=Math.max(0,Math.min(255,cfg.rgb[2]*shade+gNoise));
+          const s=cfg.s;
+          out[o]=r+(tr-r)*s;out[o+1]=g+(tg-g)*s;out[o+2]=b+(tb-b)*s;
+        }
+      }
+      // Subtle highlight tint on active selected element when Materials panel is open
+      if(panelOpen&&selectedElId&&segIds){
+        for(let i=0;i<len;i++){
+          if(segIds[i]!==selectedElId)continue;
+          const o=i*4;
+          const edge=(i%imgW>0&&segIds[i-1]!==selectedElId)||(i%imgW<imgW-1&&segIds[i+1]!==selectedElId)||(i>=imgW&&segIds[i-imgW]!==selectedElId)||(i+imgW<len&&segIds[i+imgW]!==selectedElId);
+          if(edge){out[o]=56;out[o+1]=189;out[o+2]=248;}
+        }
+      }
+      workCtx.putImageData(new ImageData(out,imgW,imgH),0,0);
+      tex.needsUpdate=true;
+    };
+    const setPanelOpen=open=>{
+      panelOpen=!!open;
+      if(matPanel)matPanel.hidden=!panelOpen;
+      if(tabBtn)tabBtn.setAttribute('aria-pressed',String(panelOpen));
+      viewer.classList.toggle('upm-pick',panelOpen&&hasSeg);
+      updateSelUI();recomposite();
+    };
+    const applyOverride=(patch={})=>{
+      if(!selectedElId)return;
+      const el=elements.find(e=>e.id===selectedElId);
+      const prev=overrides.get(selectedElId)||{color:el?.color||'#8ab4d8',preset:'original',strength:0.7};
+      const next={...prev,...patch};
+      if(next.preset==='original'&&!patch.color&&!patch.strength)overrides.delete(selectedElId);
+      else overrides.set(selectedElId,next);
+      updateSelUI();recomposite();
+    };
+    // Populate swatches, presets, and elements list
+    if(swatchesEl){
+      swatchesEl.replaceChildren();
+      for(const hex of PANO_SWATCHES){
+        const sw=document.createElement('button');sw.type='button';sw.style.background=hex;sw.title=hex;
+        sw.onclick=()=>applyOverride({color:hex,strength:Math.max(0.55,Number(strengthEl?.value||70)/100)});
+        swatchesEl.append(sw);
+      }
+    }
+    if(presetsEl){
+      presetsEl.replaceChildren();
+      for(const p of PANO_MAT_PRESETS){
+        const btn=document.createElement('button');btn.type='button';btn.dataset.preset=p.id;
+        btn.innerHTML=`<i style="background:${p.swatch}"></i><span>${p.name}</span>`;
+        btn.onclick=()=>{if(!selectedElId)return;if(p.id==='original'){overrides.delete(selectedElId);updateSelUI();recomposite();return;}applyOverride({preset:p.id,color:p.tint||colorEl?.value||'#8ab4d8',strength:p.strength});};
+        presetsEl.append(btn);
+      }
+    }
+    if(elListEl){
+      elListEl.replaceChildren();
+      if(!elements.length){const empty=document.createElement('p');empty.className='upm-status';empty.textContent='No segmented elements yet. Generate a depth map in the unit editor.';elListEl.append(empty);}
+      else for(const el of elements){
+        const btn=document.createElement('button');btn.type='button';btn.className='upm-el';btn.dataset.elId=String(el.id);
+        const dot=document.createElement('i');dot.style.background=el.color||'#8899aa';
+        const nm=document.createElement('span');nm.textContent=el.name;
+        const pct=document.createElement('small');pct.textContent=`${el.category} · ${el.area_pct}%`;
+        btn.append(dot,nm,pct);
+        btn.onclick=()=>{selectedElId=el.id;setActiveTab('materials');updateSelUI();recomposite();};
+        elListEl.append(btn);
+      }
+    }
+    const loadImg=src=>new Promise(res=>{const im=new Image();im.onload=()=>res(im);im.onerror=()=>res(null);im.src=src;});
+    Promise.all([loadImg(images[u.pano_image]),hasSeg?loadImg(images[u.pano_seg]):null,hasDepth?loadImg(images[u.pano_depth]):null]).then(([srcIm,segIm,depIm])=>{
+      if(!panoState||!srcIm)return;
+      imgW=Math.min(1024,srcIm.naturalWidth||1024);imgH=Math.max(16,Math.round(imgW*((srcIm.naturalHeight||512)/(srcIm.naturalWidth||1024))));
+      workCanvas.width=imgW;workCanvas.height=imgH;
+      workCtx.drawImage(srcIm,0,0,imgW,imgH);
+      srcPixels=new Uint8ClampedArray(workCtx.getImageData(0,0,imgW,imgH).data);
+      if(segIm){
+        const sc=document.createElement('canvas');sc.width=imgW;sc.height=imgH;
+        const sctx=sc.getContext('2d',{willReadFrequently:true});sctx.imageSmoothingEnabled=false;
+        sctx.drawImage(segIm,0,0,imgW,imgH);
+        const sdata=sctx.getImageData(0,0,imgW,imgH).data;
+        segIds=new Uint8Array(imgW*imgH);
+        for(let i=0;i<imgW*imgH;i++)segIds[i]=sdata[i*4];
+      }
+      if(depIm){
+        const dc=document.createElement('canvas');dc.width=imgW;dc.height=imgH;
+        const dctx=dc.getContext('2d',{willReadFrequently:true});dctx.drawImage(depIm,0,0,imgW,imgH);
+        depthPixels=new Uint8ClampedArray(dctx.getImageData(0,0,imgW,imgH).data);
+      }
+      recomposite();pRenderer.render(pScene,pCamera);
+    });
+    updateSelUI();
+
+    const onTabBtn=()=>setPanelOpen(!panelOpen);
+    const onDepthBtn=()=>{depthMode=!depthMode;depthBtn?.setAttribute('aria-pressed',String(depthMode));recomposite();};
+    const onMatClose=()=>setPanelOpen(false);
+    const onColor=()=>applyOverride({color:colorEl.value});
+    const onStrength=()=>{const v=Number(strengthEl.value)/100;if(strengthVal)strengthVal.textContent=`${strengthEl.value}%`;applyOverride({strength:v});};
+    const onResetEl=()=>{if(!selectedElId)return;overrides.delete(selectedElId);updateSelUI();recomposite();};
+    const onResetAll=()=>{overrides.clear();updateSelUI();recomposite();};
+    const onTabMat=()=>setActiveTab('materials');
+    const onTabEls=()=>setActiveTab('elements');
+    tabBtn?.addEventListener('click',onTabBtn);
+    depthBtn?.addEventListener('click',onDepthBtn);
+    matClose?.addEventListener('click',onMatClose);
+    colorEl?.addEventListener('input',onColor);
+    strengthEl?.addEventListener('input',onStrength);
+    resetElBtn?.addEventListener('click',onResetEl);
+    resetAllBtn?.addEventListener('click',onResetAll);
+    tabMatBtn?.addEventListener('click',onTabMat);
+    tabElsBtn?.addEventListener('click',onTabEls);
+
+    let lon=0,lat=0,drag=null,moved=0,fov=72,raf=0;
     const pointers=new Map();let pinchDist=0;
+    const raycaster=new THREE.Raycaster();
+    const pickElementAt=e=>{
+      if(!panelOpen||!segIds)return;
+      const rect=pCanvas.getBoundingClientRect();
+      const ndc=new THREE.Vector2(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);
+      raycaster.setFromCamera(ndc,pCamera);
+      const hit=raycaster.intersectObject(sphere,false)[0];
+      if(!hit?.uv)return;
+      const px=Math.max(0,Math.min(imgW-1,Math.floor(hit.uv.x*imgW)));
+      const py=Math.max(0,Math.min(imgH-1,Math.floor((1-hit.uv.y)*imgH)));
+      const eid=segIds[py*imgW+px];
+      if(eid>0&&elements.some(el=>el.id===eid)){selectedElId=eid;setActiveTab('materials');updateSelUI();recomposite();}
+    };
     const renderPano=()=>{
       if(!panoState)return;
       lat=THREE.MathUtils.clamp(lat,-85,85);
@@ -606,9 +808,9 @@ body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
       raf=requestAnimationFrame(renderPano);
     };
     const onResize=()=>{const nw=Math.max(1,innerWidth),nh=Math.max(1,innerHeight);pCamera.aspect=nw/nh;pCamera.updateProjectionMatrix();pRenderer.setSize(nw,nh,false);};
-    const onDown=e=>{pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});pCanvas.setPointerCapture?.(e.pointerId);if(pointers.size===1)drag={x:e.clientX,y:e.clientY,lon,lat};else if(pointers.size===2){const [a,b]=[...pointers.values()];pinchDist=Math.hypot(a.x-b.x,a.y-b.y);drag=null;}};
-    const onMove=e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2){const [a,b]=[...pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinchDist>0){fov=THREE.MathUtils.clamp(fov-(d-pinchDist)*0.12,35,100);pCamera.fov=fov;pCamera.updateProjectionMatrix();}pinchDist=d;return;}if(!drag)return;lon=(drag.x-e.clientX)*0.14+drag.lon;lat=(e.clientY-drag.y)*0.14+drag.lat;};
-    const onUp=e=>{pointers.delete(e.pointerId);if(pointers.size<2)pinchDist=0;if(pointers.size===0)drag=null;};
+    const onDown=e=>{moved=0;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});pCanvas.setPointerCapture?.(e.pointerId);if(pointers.size===1)drag={x:e.clientX,y:e.clientY,lon,lat};else if(pointers.size===2){const [a,b]=[...pointers.values()];pinchDist=Math.hypot(a.x-b.x,a.y-b.y);drag=null;}};
+    const onMove=e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2){const [a,b]=[...pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinchDist>0){fov=THREE.MathUtils.clamp(fov-(d-pinchDist)*0.12,35,100);pCamera.fov=fov;pCamera.updateProjectionMatrix();}pinchDist=d;return;}if(!drag)return;moved=Math.max(moved,Math.hypot(e.clientX-drag.x,e.clientY-drag.y));lon=(drag.x-e.clientX)*0.14+drag.lon;lat=(e.clientY-drag.y)*0.14+drag.lat;};
+    const onUp=e=>{const wasClick=moved<6&&pointers.size===1;pointers.delete(e.pointerId);if(pointers.size<2)pinchDist=0;if(pointers.size===0)drag=null;if(wasClick)pickElementAt(e);};
     const onWheel=e=>{e.preventDefault();fov=THREE.MathUtils.clamp(fov+e.deltaY*0.04,35,100);pCamera.fov=fov;pCamera.updateProjectionMatrix();};
     window.addEventListener('resize',onResize);
     pCanvas.addEventListener('pointerdown',onDown);
@@ -624,13 +826,22 @@ body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
       pCanvas.removeEventListener('pointerup',onUp);
       pCanvas.removeEventListener('pointercancel',onUp);
       pCanvas.removeEventListener('wheel',onWheel);
+      tabBtn?.removeEventListener('click',onTabBtn);
+      depthBtn?.removeEventListener('click',onDepthBtn);
+      matClose?.removeEventListener('click',onMatClose);
+      colorEl?.removeEventListener('input',onColor);
+      strengthEl?.removeEventListener('input',onStrength);
+      resetElBtn?.removeEventListener('click',onResetEl);
+      resetAllBtn?.removeEventListener('click',onResetAll);
+      tabMatBtn?.removeEventListener('click',onTabMat);
+      tabElsBtn?.removeEventListener('click',onTabEls);
       geo.dispose();mat.dispose();tex.dispose();pRenderer.dispose();
     };
-    panoState={unit:u,cleanup};
+    panoState={unit:u,cleanup,togglePanel:()=>setPanelOpen(!panelOpen),toggleDepth:onDepthBtn,selectElement:id=>{selectedElId=id;updateSelUI();recomposite();}};
     raf=requestAnimationFrame(renderPano);
     return true;
   };
-  listen(window,'keydown',e=>{if(e.target.closest?.('dialog'))return;if(panoState){if(e.key==='Escape'){e.stopImmediatePropagation();e.preventDefault();closePano();}return;}if(walking&&e.key!=='Escape'&&!e.ctrlKey&&!e.metaKey&&interior?.key(e)){e.stopImmediatePropagation();return;}if(e.key==='Escape'&&chosen){e.stopImmediatePropagation();e.preventDefault();if(walking)exitUnit();else if(unit){unit=null;removeOverlay();renderPanel();}else close();return;}if(walking&&!e.target.closest?.('input,textarea,select,button')&&['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift'].includes(e.key.toLowerCase())){e.preventDefault();e.stopImmediatePropagation();keys.add(e.key.toLowerCase());}},true);
+  listen(window,'keydown',e=>{if(e.target.closest?.('dialog'))return;if(panoState){if(e.key==='Tab'){e.stopImmediatePropagation();e.preventDefault();panoState.togglePanel();return;}if(e.key==='Escape'){e.stopImmediatePropagation();e.preventDefault();closePano();}return;}if(walking&&e.key!=='Escape'&&!e.ctrlKey&&!e.metaKey&&interior?.key(e)){e.stopImmediatePropagation();return;}if(e.key==='Escape'&&chosen){e.stopImmediatePropagation();e.preventDefault();if(walking)exitUnit();else if(unit){unit=null;removeOverlay();renderPanel();}else close();return;}if(walking&&!e.target.closest?.('input,textarea,select,button')&&['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift'].includes(e.key.toLowerCase())){e.preventDefault();e.stopImmediatePropagation();keys.add(e.key.toLowerCase());}},true);
   listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(window,'blur',clearKeys);listen(document,'visibilitychange',clearKeys);
   listen(city.controls,'change',()=>{if(chosen&&!walking&&!moving){const y=world(0,chosen.elevation_m,0).y;city.camera.position.y=Math.max(y+.25,city.camera.position.y);}});
   $('buildingFloorsOpen').onclick=()=>prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});$('buildingFloorChoice').onchange=()=>prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});$('floorExplorerSelect').onchange=()=>choose($('floorExplorerSelect').value);
