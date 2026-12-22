@@ -28,6 +28,21 @@ const CSS = `
 .wu-btn.danger{background:#4c1d24;border-color:#b91c1c;color:#fecaca}
 .wu-btn:disabled{opacity:.45;cursor:default}
 .wu-spacer{flex:1}
+.wu-tabstrip{display:flex;align-items:center;gap:4px;padding:5px 10px 0;background:#0a131c;border-bottom:1px solid #284056;overflow-x:auto;flex-shrink:0}
+.wu-ptab{display:inline-flex;align-items:center;gap:7px;padding:6px 10px 7px;border-radius:8px 8px 0 0;border:1px solid #243b50;border-bottom:0;background:#0e1b27;color:#94a3b8;font-size:12px;cursor:pointer;white-space:nowrap;user-select:none;max-width:210px}
+.wu-ptab:hover{background:#142535;color:#e2e8f0}
+.wu-ptab.active{background:#0e1924;border-color:#38bdf8;color:#f0f9ff;font-weight:600;box-shadow:inset 0 2px 0 #34f5c5}
+.wu-ptab-name{overflow:hidden;text-overflow:ellipsis;max-width:140px}
+.wu-dirty-dot{width:7px;height:7px;border-radius:50%;background:#f59e0b;flex-shrink:0}
+.wu-ptab-close{border:0;background:transparent;color:inherit;opacity:.65;cursor:pointer;padding:0 3px;border-radius:4px;font-size:14px;line-height:1}
+.wu-ptab-close:hover{opacity:1;background:rgba(248,113,113,.22);color:#fecaca}
+.wu-ptab-add{padding:5px 10px;margin-bottom:4px;border-radius:6px;border:1px dashed #355875;background:transparent;color:#7dd3fc;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.wu-ptab-add:hover{background:#132638;border-color:#38bdf8;color:#fff}
+#wuCloseDialog{background:#0e1924;color:#e6eef6;border:1px solid #38bdf8;border-radius:12px;padding:18px 20px;max-width:420px;width:92vw;box-shadow:0 24px 64px rgba(0,0,0,.65)}
+#wuCloseDialog::backdrop{background:rgba(2,6,14,.72);backdrop-filter:blur(4px)}
+#wuCloseDialog h3{margin:0 0 8px;font-size:15px;color:#7dd3fc}
+#wuCloseDialog p{margin:0 0 16px;font-size:13px;line-height:1.5;color:#cbd5e1}
+#wuCloseDialog .wu-dlg-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .wu-main-grid{flex:1;display:grid;grid-template-columns:238px minmax(360px,1.2fr) minmax(360px,1fr);min-height:0;overflow:hidden}
 .wu-palette{background:#0c1620;border-right:1px solid #253b50;display:flex;flex-direction:column;min-height:0}
 .wu-pane-h{padding:8px 10px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8ab6d6;border-bottom:1px solid #1f3346;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
@@ -100,27 +115,65 @@ function initWebUI() {
   style.textContent = CSS;
   document.head.append(style);
 
-  // Load saved project or default showcase template
-  let project = null;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.nodes) && parsed.nodes.length) project = parsed;
-    }
-  } catch {}
-  if (!project) project = createWebUITemplate('showcase');
+  const SAVED_KEY = 'rta_webui_saved_projects_v1';
+  const loadSavedLocal = () => {
+    try {
+      const raw = localStorage.getItem(SAVED_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter(p => p && p.id && Array.isArray(p.nodes)) : [];
+    } catch { return []; }
+  };
+  const writeSavedLocal = (list) => {
+    try { localStorage.setItem(SAVED_KEY, JSON.stringify(list)); } catch {}
+  };
 
-  let history = [structuredClone(project)], hIdx = 0;
-  let selectedId = project.nodes.find(n => n.type === 'hero_banner')?.id || project.nodes[0]?.id || null;
-  let zoom = 1;
+  let savedProjects = loadSavedLocal();
+  const mkTab = (proj, { saved = false, dirty = false } = {}) => ({
+    tabId: 'tab_' + Math.random().toString(36).slice(2, 9),
+    project: structuredClone(proj),
+    history: [structuredClone(proj)],
+    hIdx: 0,
+    selectedId: proj.nodes.find(n => n.type === 'hero_banner')?.id || proj.nodes[0]?.id || null,
+    zoom: 1,
+    runs: [{ ts: new Date().toLocaleTimeString(), msg: `Opened "${proj.name}" (${proj.nodes.length} nodes).` }],
+    saved: !!saved,
+    dirty: !!dirty,
+  });
+
+  // Start with previously saved projects if any, else a single unsaved starter tab
+  const initialTabs = savedProjects.length
+    ? savedProjects.map(p => mkTab(p, { saved: true, dirty: false }))
+    : [mkTab({ ...createWebUITemplate('showcase'), id: 'webui_' + Math.random().toString(36).slice(2, 7), name: 'Untitled Web UI 1' }, { saved: false, dirty: false })];
+  let tabs = initialTabs;
+  let activeTabId = tabs[0].tabId;
+  const activeTab = () => tabs.find(t => t.tabId === activeTabId) || tabs[0];
+
+  // Live proxy variables synced with the active tab
+  let project = activeTab().project;
+  let history = activeTab().history;
+  let hIdx = activeTab().hIdx;
+  let selectedId = activeTab().selectedId;
+  let zoom = activeTab().zoom;
+  let runs = activeTab().runs;
   let activeCode = 'html';
   let activeCon = 'smart';
   let device = 'desktop';
-  const runs = [{ ts: new Date().toLocaleTimeString(), msg: `Loaded template "${project.name}" (${project.nodes.length} nodes).` }];
   const collapsedCats = new Set();
 
+  const syncToTab = () => {
+    const t = activeTab();
+    if (!t) return;
+    t.project = project; t.history = history; t.hIdx = hIdx;
+    t.selectedId = selectedId; t.zoom = zoom; t.runs = runs;
+  };
+  const syncFromTab = (t) => {
+    activeTabId = t.tabId;
+    project = t.project; history = t.history; hIdx = t.hIdx;
+    selectedId = t.selectedId; zoom = t.zoom; runs = t.runs;
+  };
+
   pane.innerHTML = `
+    <div class="wu-tabstrip" id="wuTabStrip" role="tablist" aria-label="Open Web UI tabs"></div>
     <div class="wu-bar">
       <strong>Web UI Builder</strong>
       <input type="text" id="wuProjName" value="" aria-label="Web UI project name" title="Website project name" style="width:165px">
@@ -133,10 +186,19 @@ function initWebUI() {
       <button type="button" class="wu-btn" id="wuUndo" title="Undo">↶ Undo</button>
       <button type="button" class="wu-btn" id="wuRedo" title="Redo">↷ Redo</button>
       <button type="button" class="wu-btn" id="wuAutoAlign" title="Snap and rearrange all nodes vertically">⇅ Auto-Align</button>
-      <button type="button" class="wu-btn accent" id="wuSave">Save</button>
+      <button type="button" class="wu-btn accent" id="wuSave" title="Save this tab to the system so it appears in the Export window">Save</button>
       <span class="wu-spacer"></span>
       <button type="button" class="wu-btn primary" id="wuExportZip" title="Export separate index.html, styles.css, and app.js files as a ZIP">Export HTML / CSS / JS</button>
     </div>
+    <dialog id="wuCloseDialog" aria-labelledby="wuCloseTitle">
+      <h3 id="wuCloseTitle">Unsaved changes</h3>
+      <p id="wuCloseMsg">You did not save this Web UI tab. Would you like to save before closing?</p>
+      <div class="wu-dlg-actions">
+        <button type="button" class="wu-btn primary" id="wuCloseSave">Save and close</button>
+        <button type="button" class="wu-btn" id="wuCloseCancel">Cancel</button>
+        <button type="button" class="wu-btn danger" id="wuCloseDiscard">Close</button>
+      </div>
+    </dialog>
     <div class="wu-main-grid">
       <aside class="wu-palette">
         <div class="wu-pane-h"><span>Node Library</span><small>${WEBUI_NODE_TYPES.length} nodes</small></div>
@@ -203,14 +265,166 @@ function initWebUI() {
     runs.unshift({ ts: new Date().toLocaleTimeString(), msg });
     if (runs.length > 80) runs.length = 80;
   };
+  const syncExportDropdown = () => {
+    const sel = document.getElementById('webExportWebUIProject');
+    const note = document.getElementById('webExportWebUINote');
+    const btn = document.getElementById('btnExportWebUIBundle');
+    if (sel) {
+      const prev = sel.value;
+      sel.replaceChildren();
+      if (!savedProjects.length) {
+        sel.append(new Option('No saved Web UI projects yet', ''));
+        sel.disabled = true;
+      } else {
+        sel.disabled = false;
+        for (const p of savedProjects) {
+          sel.append(new Option(`${p.name || p.id} (${(p.nodes || []).length} nodes)`, p.id));
+        }
+        if (prev && savedProjects.some(p => p.id === prev)) sel.value = prev;
+      }
+    }
+    if (note) {
+      note.textContent = savedProjects.length
+        ? `${savedProjects.length} saved Web UI project${savedProjects.length === 1 ? '' : 's'} ready to export.`
+        : 'Save a tab in the Web UI builder to make it available here.';
+    }
+    if (btn) btn.disabled = !savedProjects.length;
+    try { window.dispatchEvent(new CustomEvent('rta:webui-saved-changed', { detail: { projects: savedProjects.map(p => ({ id: p.id, name: p.name })) } })); } catch {}
+  };
+
   const commit = (next, msg = null) => {
     project = next;
     history = history.slice(0, hIdx + 1);
     history.push(structuredClone(project));
     if (history.length > 50) { history.shift(); } else { hIdx++; }
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(project)); } catch {}
+    const t = activeTab();
+    if (t) { t.dirty = true; }
+    syncToTab();
     if (msg) logRun(msg);
     renderAll();
+  };
+
+  const switchTab = (tabId) => {
+    const target = tabs.find(t => t.tabId === tabId);
+    if (!target) return;
+    syncToTab();
+    syncFromTab(target);
+    renderAll();
+  };
+
+  const addTab = (templateId = 'showcase', customName = null) => {
+    syncToTab();
+    const num = tabs.length + 1;
+    const base = createWebUITemplate(templateId);
+    const proj = {
+      ...base,
+      id: 'webui_' + Math.random().toString(36).slice(2, 8),
+      name: customName || `Untitled Web UI ${num}`,
+    };
+    const t = mkTab(proj, { saved: false, dirty: true });
+    tabs.push(t);
+    syncFromTab(t);
+    renderAll();
+    return t;
+  };
+
+  const saveTab = async (tabObj = activeTab()) => {
+    if (!tabObj) return false;
+    syncToTab();
+    const proj = structuredClone(tabObj.project);
+    proj.id = String(proj.id || ('webui_' + Math.random().toString(36).slice(2, 8))).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'webui_default';
+    tabObj.project.id = proj.id;
+    try {
+      const r = await fetch('/api/webui/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(proj),
+      });
+      if (!r.ok) throw new Error('Server save failed');
+    } catch {
+      // Offline / static mode still records in savedProjects localStorage list
+    }
+    const idx = savedProjects.findIndex(p => p.id === proj.id);
+    if (idx >= 0) savedProjects[idx] = proj;
+    else savedProjects.push(proj);
+    writeSavedLocal(savedProjects);
+    tabObj.saved = true;
+    tabObj.dirty = false;
+    if (tabObj.tabId === activeTabId) {
+      project = tabObj.project;
+      logRun(`Saved "${proj.name}" to system — now visible in Export window.`);
+    }
+    syncExportDropdown();
+    renderAll();
+    return true;
+  };
+
+  const removeTabNow = (tabId) => {
+    const idx = tabs.findIndex(t => t.tabId === tabId);
+    if (idx < 0) return;
+    tabs.splice(idx, 1);
+    if (!tabs.length) {
+      const fresh = mkTab({ ...createWebUITemplate('showcase'), id: 'webui_' + Math.random().toString(36).slice(2, 8), name: 'Untitled Web UI 1' }, { saved: false, dirty: false });
+      tabs.push(fresh);
+      syncFromTab(fresh);
+    } else if (activeTabId === tabId) {
+      const next = tabs[Math.max(0, idx - 1)];
+      syncFromTab(next);
+    }
+    renderAll();
+  };
+
+  const requestCloseTab = (tabId) => {
+    const target = tabs.find(t => t.tabId === tabId);
+    if (!target) return;
+    if (!target.dirty) { removeTabNow(tabId); return; }
+    const dlg = $('#wuCloseDialog');
+    $('#wuCloseMsg').textContent = `"${target.project.name || 'Untitled'}" has unsaved changes. Would you like to save before closing?`;
+    const btnSave = $('#wuCloseSave'), btnCancel = $('#wuCloseCancel'), btnClose = $('#wuCloseDiscard');
+    btnSave.onclick = async () => { dlg.close(); await saveTab(target); removeTabNow(tabId); };
+    btnCancel.onclick = () => { dlg.close(); };
+    btnClose.onclick = () => { dlg.close(); removeTabNow(tabId); };
+    dlg.oncancel = (e) => { e.preventDefault(); dlg.close(); };
+    dlg.showModal();
+  };
+
+  const renderTabs = () => {
+    const strip = $('#wuTabStrip');
+    if (!strip) return;
+    strip.replaceChildren();
+    for (const t of tabs) {
+      const el = document.createElement('div');
+      el.className = 'wu-ptab' + (t.tabId === activeTabId ? ' active' : '');
+      el.setAttribute('role', 'tab');
+      el.setAttribute('aria-selected', String(t.tabId === activeTabId));
+      el.dataset.tabId = t.tabId;
+      if (t.dirty) {
+        const dot = document.createElement('span');
+        dot.className = 'wu-dirty-dot';
+        dot.title = 'Unsaved changes';
+        el.append(dot);
+      }
+      const nm = document.createElement('span');
+      nm.className = 'wu-ptab-name';
+      nm.textContent = t.project.name || 'Untitled';
+      nm.title = t.saved ? `${t.project.name} (saved in system)` : `${t.project.name} (not saved yet — won't show in Export)`;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'wu-ptab-close';
+      closeBtn.textContent = '×';
+      closeBtn.setAttribute('aria-label', `Close ${t.project.name || 'tab'}`);
+      closeBtn.onclick = (e) => { e.stopPropagation(); requestCloseTab(t.tabId); };
+      el.onclick = () => switchTab(t.tabId);
+      el.append(nm, closeBtn);
+      strip.append(el);
+    }
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'wu-ptab-add';
+    addBtn.id = 'wuAddTab';
+    addBtn.textContent = '+ New tab';
+    addBtn.onclick = () => addTab($('#wuTemplate')?.value || 'showcase');
+    strip.append(addBtn);
   };
 
   function renderPalette() {
@@ -432,6 +646,7 @@ function initWebUI() {
   }
 
   function renderAll() {
+    renderTabs();
     $('#wuProjName').value = project.name || 'Web UI Project';
     $('#wuUndo').disabled = hIdx <= 0;
     $('#wuRedo').disabled = hIdx >= history.length - 1;
@@ -442,10 +657,12 @@ function initWebUI() {
     renderConsole();
   }
 
-  async function exportSeparateFilesZip() {
-    const out = compileWebUI(project);
+  async function exportSeparateFilesZip(targetProjectId = null) {
+    const chosen = targetProjectId ? savedProjects.find(p => p.id === targetProjectId) : project;
+    if (!chosen) return false;
+    const out = compileWebUI(chosen);
     const payload = {
-      name: project.name || 'webui-project',
+      name: chosen.name || 'webui-project',
       html: out.html,
       css: out.css,
       js: out.js,
@@ -460,11 +677,12 @@ function initWebUI() {
       const blob = await r.blob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `${(project.name || 'webui-project').toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}-webui.zip`;
+      a.download = `${(chosen.name || 'webui-project').toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}-webui.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      logRun('Exported separate index.html, styles.css, and app.js ZIP bundle.');
+      logRun(`Exported "${chosen.name}" as separate index.html, styles.css, and app.js ZIP.`);
       renderConsole();
+      return true;
     } catch {
       // Fallback: download separate files directly
       for (const [fname, content, mime] of [['index.html', out.html, 'text/html'], ['styles.css', out.css, 'text/css'], ['app.js', out.js, 'application/javascript']]) {
@@ -473,8 +691,9 @@ function initWebUI() {
         a.download = fname;
         a.click();
       }
-      logRun('Downloaded separate index.html, styles.css, and app.js files.');
+      logRun(`Downloaded separate index.html, styles.css, and app.js for "${chosen.name}".`);
       renderConsole();
+      return true;
     }
   }
 
@@ -483,25 +702,18 @@ function initWebUI() {
   $('#wuPalSearch').oninput = renderPalette;
   $('#wuLoadTpl').onclick = () => {
     const tpl = createWebUITemplate($('#wuTemplate').value);
+    tpl.id = project.id;
+    tpl.name = project.name || tpl.name;
     selectedId = tpl.nodes.find(n => n.type === 'hero_banner')?.id || tpl.nodes[0]?.id || null;
-    commit(tpl, `Loaded starter template "${tpl.name}".`);
+    commit(tpl, `Loaded starter template "${$('#wuTemplate').value}".`);
   };
-  $('#wuUndo').onclick = () => { if (hIdx > 0) { hIdx--; project = structuredClone(history[hIdx]); logRun('Undo.'); renderAll(); } };
-  $('#wuRedo').onclick = () => { if (hIdx < history.length - 1) { hIdx++; project = structuredClone(history[hIdx]); logRun('Redo.'); renderAll(); } };
+  $('#wuUndo').onclick = () => { if (hIdx > 0) { hIdx--; project = structuredClone(history[hIdx]); const t = activeTab(); if (t) t.dirty = true; syncToTab(); logRun('Undo.'); renderAll(); } };
+  $('#wuRedo').onclick = () => { if (hIdx < history.length - 1) { hIdx++; project = structuredClone(history[hIdx]); const t = activeTab(); if (t) t.dirty = true; syncToTab(); logRun('Redo.'); renderAll(); } };
   $('#wuAutoAlign').onclick = () => commit(autoLayoutGraph(project), 'Auto-aligned all nodes vertically.');
-  $('#wuZoomOut').onclick = () => { zoom = Math.max(0.6, +(zoom - 0.1).toFixed(2)); renderGraph(); };
-  $('#wuZoomIn').onclick = () => { zoom = Math.min(1.4, +(zoom + 0.1).toFixed(2)); renderGraph(); };
-  $('#wuSave').onclick = async () => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(project)); } catch {}
-    try {
-      await fetch('/api/webui/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(project) });
-      logRun(`Saved "${project.name}" to workspace & localStorage.`);
-    } catch {
-      logRun(`Saved "${project.name}" to localStorage.`);
-    }
-    renderConsole();
-  };
-  $('#wuExportZip').onclick = exportSeparateFilesZip;
+  $('#wuZoomOut').onclick = () => { zoom = Math.max(0.6, +(zoom - 0.1).toFixed(2)); syncToTab(); renderGraph(); };
+  $('#wuZoomIn').onclick = () => { zoom = Math.min(1.4, +(zoom + 0.1).toFixed(2)); syncToTab(); renderGraph(); };
+  $('#wuSave').onclick = () => saveTab(activeTab());
+  $('#wuExportZip').onclick = () => exportSeparateFilesZip(null);
   $('#wuFixAll').onclick = () => {
     let cur = structuredClone(project);
     let count = 0;
@@ -527,24 +739,56 @@ function initWebUI() {
   pane.querySelectorAll('[data-wu-con]').forEach(b => b.onclick = () => { activeCon = b.dataset.wuCon; renderConsole(); });
   pane.querySelectorAll('[data-wu-dev]').forEach(b => b.onclick = () => { device = b.dataset.wuDev; renderPreviewAndCode(); });
 
-  // Export panel integration
+  // Export panel integration — strictly exports the chosen SAVED project
   const exportBtn = document.getElementById('btnExportWebUIBundle');
-  if (exportBtn) exportBtn.onclick = exportSeparateFilesZip;
+  if (exportBtn) {
+    exportBtn.onclick = () => {
+      const pid = document.getElementById('webExportWebUIProject')?.value || '';
+      if (!pid) return;
+      exportSeparateFilesZip(pid);
+    };
+  }
+
+  // Sync saved projects from backend server on startup
+  fetch('/api/webui/projects').then(r => r.ok ? r.json() : null).then(d => {
+    if (!Array.isArray(d?.projects)) return;
+    if (d.projects.length) {
+      const byId = new Map(savedProjects.map(p => [p.id, p]));
+      for (const sp of d.projects) if (sp?.id && Array.isArray(sp.nodes)) byId.set(sp.id, sp);
+      savedProjects = [...byId.values()];
+      writeSavedLocal(savedProjects);
+      syncExportDropdown();
+    }
+  }).catch(() => {});
 
   // Expose global API for Export panel & automation
   window.rtaWebUI = {
     getProject: () => structuredClone(project),
+    getTabs: () => tabs.map(t => ({ tabId: t.tabId, id: t.project.id, name: t.project.name, saved: t.saved, dirty: t.dirty })),
+    getActiveTabId: () => activeTabId,
+    addTab,
+    switchTab,
+    closeTab: requestCloseTab,
+    saveActiveTab: () => saveTab(activeTab()),
+    getSavedProjects: () => savedProjects.map(p => ({ id: p.id, name: p.name, nodeCount: (p.nodes || []).length })),
+    syncExportDropdown,
     compile: () => compileWebUI(project),
-    getFiles: () => { const o = compileWebUI(project); return { 'index.html': o.html, 'styles.css': o.css, 'app.js': o.js }; },
+    getFiles: (targetProjectId = null) => {
+      const chosen = targetProjectId ? savedProjects.find(p => p.id === targetProjectId) : project;
+      if (!chosen) return null;
+      const o = compileWebUI(chosen);
+      return { 'index.html': o.html, 'styles.css': o.css, 'app.js': o.js };
+    },
     exportZip: exportSeparateFilesZip,
     runDiagnostics: () => analyzeWebUI(project),
-    loadTemplate: (id) => { const t = createWebUITemplate(id); commit(t, `Loaded template "${t.name}".`); return t; },
+    loadTemplate: (id) => { const t = createWebUITemplate(id); t.id = project.id; t.name = project.name || t.name; commit(t, `Loaded template "${id}".`); return t; },
     fixAll: () => { $('#wuFixAll').click(); },
-    selectNode: (id) => { selectedId = id; renderGraph(); renderInspector(); },
+    selectNode: (id) => { selectedId = id; syncToTab(); renderGraph(); renderInspector(); },
     setConsoleTab: (t) => { activeCon = t; renderConsole(); },
     setCodeTab: (t) => { activeCode = t; renderPreviewAndCode(); },
   };
 
+  syncExportDropdown();
   renderAll();
 }
 
