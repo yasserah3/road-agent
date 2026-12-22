@@ -1384,6 +1384,75 @@ def generate_property_image_depth360(image_id: str):
         raise HTTPException(500, f"Could not generate 360° depth map: {exc}")
 
 
+@app.get("/api/webui/projects")
+def list_webui_projects():
+    folder = WORK / "webui-projects"
+    if not folder.is_dir():
+        return {"projects": []}
+    out = []
+    for p in sorted(folder.glob("*.json")):
+        try:
+            out.append(json.loads(p.read_text(encoding="utf-8")))
+        except Exception:
+            continue
+    return {"projects": out}
+
+
+@app.post("/api/webui/projects")
+async def save_webui_project(req: Request):
+    body = await req.json()
+    if not isinstance(body, dict) or not isinstance(body.get("nodes"), list):
+        raise HTTPException(400, "Invalid Web UI project payload")
+    pid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(body.get("id") or "default"))[:64] or "default"
+    body["id"] = pid
+    folder = WORK / "webui-projects"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{pid}.json").write_text(json.dumps(body, indent=2), encoding="utf-8")
+    return {"ok": True, "id": pid}
+
+
+@app.delete("/api/webui/projects/{pid}")
+def delete_webui_project(pid: str):
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(pid))[:64]
+    path = WORK / "webui-projects" / f"{safe}.json"
+    if path.is_file():
+        path.unlink()
+    return {"ok": True, "id": safe}
+
+
+@app.post("/api/webui/export-zip")
+async def export_webui_zip(req: Request):
+    import io, zipfile
+    from fastapi.responses import Response
+    body = await req.json()
+    html = str(body.get("html") or "")
+    css = str(body.get("css") or "")
+    js = str(body.get("js") or "")
+    name = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(body.get("name") or "webui-project")).strip("-").lower() or "webui-project"
+    readme = (
+        f"Road Texture Agent — Web UI Export ({name})\n"
+        "===========================================\n\n"
+        "Separate editable files:\n"
+        "  - index.html   Website structure, pages, header, footer & Client HTML 3D frame\n"
+        "  - styles.css   Theme variables, glassmorphism, layout & animations\n"
+        "  - app.js       Page routing, scroll transitions, login gate & interactive events\n\n"
+        "To connect your exported 3D scene:\n"
+        "  Place your exported 3D HTML file next to index.html and name it client-3d.html\n"
+        "  (or update the iframe src inside index.html / the Client HTML node).\n"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("index.html", html)
+        zf.writestr("styles.css", css)
+        zf.writestr("app.js", js)
+        zf.writestr("README.txt", readme)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{name}-webui.zip"'},
+    )
+
+
 @app.delete("/api/objects/{oid}")
 def delete_object(oid: str):
     import uuid
