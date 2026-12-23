@@ -135,6 +135,14 @@ const CSS = `
 .wu-move-menu{position:fixed;z-index:999;background:#0e1c2a;border:1px solid #38bdf8;border-radius:8px;padding:4px;display:flex;flex-direction:column;gap:2px;box-shadow:0 12px 32px rgba(0,0,0,.6)}
 .wu-move-menu button{background:transparent;border:0;color:#e2e8f0;font-size:11.5px;padding:6px 10px;border-radius:5px;text-align:left;cursor:pointer;white-space:nowrap}
 .wu-move-menu button:hover{background:#19364f;color:#fff}
+.wu-panel-slot.wu-slot-minimized{flex:0 0 auto!important;min-height:0}
+.wu-panel-slot.wu-slot-minimized>.wu-code-box{flex:0 0 auto!important;height:auto!important}
+.wu-panel-slot.wu-slot-minimized .wu-code-pre{display:none!important}
+.wu-panel-slot.wu-slot-minimized .wu-pane-h{border-top:1px solid #22384c;background:#0c1722}
+.wu-ztab.minimized{opacity:.65;border-style:dashed;border-color:#35526d}
+.wu-ztab .wu-min-chip{font-size:9.5px;padding:1px 4px;border-radius:4px;background:#1e3447;color:#7dd3fc;margin-left:2px}
+.wu-inner-split{flex-shrink:0;z-index:6}
+.wu-dock-shell.wu-is-resizing iframe{pointer-events:none!important}
 @media(max-width:1180px){.wu-graph-wrap{grid-template-columns:1fr}}
 `;
 
@@ -284,6 +292,7 @@ function initWebUI() {
           <span style="display:flex;gap:4px">
             <button type="button" class="wu-btn" id="wuCopyCode" style="padding:2px 8px">Copy</button>
             <button type="button" class="wu-btn" id="wuDlCode" style="padding:2px 8px">Download</button>
+            <button type="button" class="wu-btn" id="wuCodeMinBtn" title="Minimize coding window" aria-label="Minimize coding window" style="padding:2px 7px">−</button>
           </span>
         </div>
         <pre class="wu-code-pre" id="wuCodePre"></pre>
@@ -338,6 +347,11 @@ function initWebUI() {
       rightPx: 430,
       bottomPx: 186,
     },
+    minimized: {},
+    panelWeights: {
+      preview: 1.25,
+      code: 0.9,
+    },
   });
   const sanitizeLayout = (raw) => {
     const def = defaultLayout();
@@ -371,7 +385,20 @@ function initWebUI() {
       rightPx: clamp(raw.sizes?.rightPx, 240, 820, def.sizes.rightPx),
       bottomPx: clamp(raw.sizes?.bottomPx, 96, 520, def.sizes.bottomPx),
     };
-    return { zones, active, mode, sizes };
+    const minimized = {};
+    if (raw.minimized && typeof raw.minimized === 'object') {
+      for (const pid of Object.keys(PANEL_META)) {
+        if (raw.minimized[pid]) minimized[pid] = true;
+      }
+    }
+    const panelWeights = { ...def.panelWeights };
+    if (raw.panelWeights && typeof raw.panelWeights === 'object') {
+      for (const pid of Object.keys(PANEL_META)) {
+        const w = Number(raw.panelWeights[pid]);
+        if (Number.isFinite(w) && w >= 0.15 && w <= 8) panelWeights[pid] = +w.toFixed(3);
+      }
+    }
+    return { zones, active, mode, sizes, minimized, panelWeights };
   };
   const loadLayout = () => {
     try {
@@ -480,6 +507,63 @@ function initWebUI() {
     if (upper) upper.style.display = (hasL || hasC || hasR) ? 'flex' : 'none';
   };
 
+  const syncCodeMinBtn = () => {
+    const btn = $('#wuCodeMinBtn');
+    if (!btn) return;
+    const isMin = !!layout.minimized?.code;
+    btn.textContent = isMin ? '□' : '−';
+    btn.title = isMin ? 'Restore coding window' : 'Minimize coding window';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-pressed', String(isMin));
+  };
+
+  const setPanelMinimized = (panelId, minimized) => {
+    if (!PANEL_META[panelId]) return;
+    if (!layout.minimized) layout.minimized = {};
+    if (minimized) layout.minimized[panelId] = true;
+    else delete layout.minimized[panelId];
+    saveLayout();
+    renderDockLayout();
+    syncCodeMinBtn();
+  };
+
+  const toggleCodeMinimized = () => setPanelMinimized('code', !layout.minimized?.code);
+
+  const bindInnerSplitter = (el, slotA, slotB, pidA, pidB, isRow) => {
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      el.classList.add('dragging');
+      $('#wuDockShell')?.classList.add('wu-is-resizing');
+      const startPos = isRow ? e.clientX : e.clientY;
+      const rectA = slotA.getBoundingClientRect();
+      const rectB = slotB.getBoundingClientRect();
+      const sizeA = isRow ? rectA.width : rectA.height;
+      const sizeB = isRow ? rectB.width : rectB.height;
+      const total = Math.max(1, sizeA + sizeB);
+      const minPx = isRow ? 140 : 72;
+      const wSum = (layout.panelWeights?.[pidA] || 1) + (layout.panelWeights?.[pidB] || 1);
+      const move = (ev) => {
+        const delta = (isRow ? ev.clientX : ev.clientY) - startPos;
+        const nextA = Math.max(minPx, Math.min(total - minPx, sizeA + delta));
+        const nextB = Math.max(minPx, total - nextA);
+        if (!layout.panelWeights) layout.panelWeights = {};
+        layout.panelWeights[pidA] = +((nextA / total) * wSum).toFixed(3);
+        layout.panelWeights[pidB] = +((nextB / total) * wSum).toFixed(3);
+        slotA.style.flex = `${layout.panelWeights[pidA]} 1 0%`;
+        slotB.style.flex = `${layout.panelWeights[pidB]} 1 0%`;
+      };
+      const up = () => {
+        el.classList.remove('dragging');
+        $('#wuDockShell')?.classList.remove('wu-is-resizing');
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        saveLayout();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+  };
+
   function renderDockLayout() {
     for (const z of ZONE_IDS) {
       const zEl = zoneEls[z];
@@ -490,19 +574,22 @@ function initWebUI() {
 
       if (!panels.includes(layout.active[z])) layout.active[z] = panels[0];
       const mode = panels.length >= 2 ? layout.mode[z] : 'tabs';
+      const isRow = z === 'bottom';
 
       const bar = document.createElement('div');
       bar.className = 'wu-zone-bar';
       for (const pid of panels) {
         const meta = PANEL_META[pid];
+        const isMin = !!layout.minimized?.[pid];
         const tab = document.createElement('div');
-        tab.className = 'wu-ztab' + ((mode === 'split' || layout.active[z] === pid) ? ' active' : '');
+        tab.className = 'wu-ztab' + ((mode === 'split' || layout.active[z] === pid) ? ' active' : '') + (isMin ? ' minimized' : '');
         tab.draggable = true;
         tab.dataset.panelTab = pid;
-        tab.title = `Drag "${meta.label}" to another dock zone to move or merge`;
-        tab.innerHTML = `<span class="wu-grip">⋮⋮</span><span>${meta.icon} ${meta.label}</span>`;
+        tab.title = isMin ? `Click to restore "${meta.label}"` : `Drag "${meta.label}" to another dock zone to move or merge`;
+        tab.innerHTML = `<span class="wu-grip">⋮⋮</span><span>${meta.icon} ${meta.label}</span>${isMin ? '<span class="wu-min-chip">min</span>' : ''}`;
         tab.onclick = () => {
           layout.active[z] = pid;
+          if (layout.minimized?.[pid]) delete layout.minimized[pid];
           saveLayout();
           renderDockLayout();
         };
@@ -527,7 +614,7 @@ function initWebUI() {
         modeBtn.type = 'button';
         modeBtn.className = 'wu-zbtn' + (mode === 'split' ? ' active' : '');
         modeBtn.textContent = mode === 'split' ? 'Tabs' : 'Split';
-        modeBtn.title = mode === 'split' ? 'Merge panels into tabs' : (z === 'bottom' ? 'Display panels side-by-side' : 'Stack panels split');
+        modeBtn.title = mode === 'split' ? 'Merge panels into tabs' : (isRow ? 'Display panels side-by-side' : 'Stack panels split');
         modeBtn.onclick = () => setZoneMode(z, mode === 'split' ? 'tabs' : 'split');
         ctl.append(modeBtn);
       }
@@ -542,18 +629,39 @@ function initWebUI() {
       bar.append(ctl);
 
       const body = document.createElement('div');
-      body.className = 'wu-zone-body ' + (z === 'bottom' ? 'row' : 'stack');
+      body.className = 'wu-zone-body ' + (isRow ? 'row' : 'stack');
+      const visibleSplitEntries = [];
       for (const pid of panels) {
         const slot = document.createElement('div');
         slot.className = 'wu-panel-slot';
         slot.dataset.slotPanel = pid;
+        const isMin = !!layout.minimized?.[pid];
         if (mode === 'tabs' && layout.active[z] !== pid) slot.classList.add('wu-slot-hidden');
+        if (isMin) {
+          slot.classList.add('wu-slot-minimized');
+        } else if (mode === 'split') {
+          const w = layout.panelWeights?.[pid] || 1;
+          slot.style.flex = `${w} 1 0%`;
+          visibleSplitEntries.push({ pid, slot });
+        }
         const pEl = panelEls[pid];
         if (pEl) slot.append(pEl);
         body.append(slot);
       }
+      if (mode === 'split' && visibleSplitEntries.length >= 2) {
+        for (let i = 0; i < visibleSplitEntries.length - 1; i++) {
+          const a = visibleSplitEntries[i];
+          const b = visibleSplitEntries[i + 1];
+          const innerSplit = document.createElement('div');
+          innerSplit.className = (isRow ? 'wu-split-v' : 'wu-split-h') + ' wu-inner-split';
+          innerSplit.title = `Drag to resize ${PANEL_META[a.pid].label} / ${PANEL_META[b.pid].label}`;
+          bindInnerSplitter(innerSplit, a.slot, b.slot, a.pid, b.pid, isRow);
+          body.insertBefore(innerSplit, b.slot);
+        }
+      }
       zEl.append(bar, body);
     }
+    syncCodeMinBtn();
     applyZoneSizes();
   }
 
@@ -1151,6 +1259,7 @@ function initWebUI() {
     const [fname, mime] = map[activeCode];
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out[activeCode]], { type: mime })); a.download = fname; a.click();
   };
+  $('#wuCodeMinBtn').onclick = () => toggleCodeMinimized();
   pane.querySelectorAll('[data-wu-code]').forEach(b => b.onclick = () => { activeCode = b.dataset.wuCode; renderPreviewAndCode(); });
   pane.querySelectorAll('[data-wu-con]').forEach(b => b.onclick = () => { activeCon = b.dataset.wuCon; renderConsole(); });
   pane.querySelectorAll('[data-wu-dev]').forEach(b => b.onclick = () => { device = b.dataset.wuDev; renderPreviewAndCode(); });
@@ -1202,6 +1311,8 @@ function initWebUI() {
     selectNode: (id) => { selectedId = id; syncToTab(); renderGraph(); renderInspector(); sendPreviewHighlight(true); },
     movePanel,
     setZoneMode,
+    setPanelMinimized,
+    toggleCodeMinimized,
     resetLayout,
     getLayout: () => structuredClone(layout),
     setOutline,
