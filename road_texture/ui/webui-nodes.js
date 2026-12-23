@@ -93,6 +93,66 @@ export function createNode(type, propsOverride = {}, parentId = null, idOverride
   };
 }
 
+export const WEBUI_PRESETS = [
+  {
+    id: 'empty',
+    name: 'Empty Canvas',
+    styleTag: 'Blank',
+    desc: 'Start completely blank with 0 nodes and build your layout from scratch.',
+    colors: ['#0f172a', '#1e293b', '#64748b'],
+    isEmpty: true,
+  },
+  {
+    id: 'showcase',
+    name: 'Real Estate Showcase',
+    styleTag: 'Dark Glass',
+    desc: 'Teal & cyan dark glassmorphism with Hero, 3D Scene, 360° Units, Login, and Contact.',
+    colors: ['#070e17', '#0f253a', '#34f5c5'],
+  },
+  {
+    id: 'luxury_gold',
+    name: 'Luxury Gold Residences',
+    styleTag: 'Obsidian & Gold',
+    desc: 'Warm obsidian backdrop with champagne gold accents for flagship luxury towers.',
+    colors: ['#0b0907', '#261d0e', '#eab308'],
+  },
+  {
+    id: 'light_editorial',
+    name: 'Minimal Light Editorial',
+    styleTag: 'Daylight Clean',
+    desc: 'Bright gallery-white surface with crisp navy typography and ocean-blue CTAs.',
+    colors: ['#f8fafc', '#e2e8f0', '#0284c7'],
+  },
+  {
+    id: 'cyber_neon',
+    name: 'Neon Cyber Studio',
+    styleTag: 'Neon Violet',
+    desc: 'High-contrast midnight purple & neon magenta/cyan for bold futuristic 3D tours.',
+    colors: ['#070510', '#2a1046', '#c084fc'],
+  },
+  {
+    id: 'architect_warm',
+    name: 'Warm Architect Studio',
+    styleTag: 'Sandstone',
+    desc: 'Warm architectural paper tones with terracotta accents for masterplan portfolios.',
+    colors: ['#fbf6ee', '#efe4d2', '#c2410c'],
+  },
+  {
+    id: 'portal',
+    name: 'Client Portal (Login)',
+    styleTag: 'Auth First',
+    desc: 'Sign-in gateway leading straight into your interactive 3D masterplan & booking form.',
+    colors: ['#08131f', '#102a43', '#38bdf8'],
+  },
+  {
+    id: 'minimal',
+    name: 'Minimal 3D Landing',
+    styleTag: 'Fast Launch',
+    desc: 'Streamlined two-page starter with a focused Hero banner and full-width 3D scene.',
+    colors: ['#09121c', '#142b40', '#2dd4bf'],
+  },
+];
+
 export function createWebUITemplate(templateId = 'showcase') {
   const nodes = [];
   const add = (type, props = {}, parent = null, id = null) => {
@@ -101,6 +161,119 @@ export function createWebUITemplate(templateId = 'showcase') {
     nodes.push(n);
     return n;
   };
+
+  if (templateId === 'empty') {
+    return { id: 'empty', name: 'Empty Web UI', nodes: [] };
+  }
+
+  if (templateId === 'luxury_gold') {
+    add('theme_preset', { preset: 'dark-glass', accent: '#eab308', secondary: '#f59e0b', radius: '10px' }, null, 'theme_1');
+    add('gradient_bg', { colorA: '#2a1f0d', colorB: '#090806' }, null, 'grad_1');
+    add('glassmorphism', { blur: '16px', opacity: 0.82 }, null, 'glass_1');
+    add('scroll_transition', { mode: 'smooth', durationMs: 600, indicator: true }, null, 'scroll_1');
+    add('reveal_animation', { style: 'fade-up', durationMs: 550 }, null, 'reveal_1');
+    add('hover_glow', { intensity: 0.4 }, null, 'glow_1');
+
+    const hdr = add('header_group', { title: 'Luxury Header', sticky: true }, null, 'grp_header');
+    add('navbar', { brand: 'Aurelia Crown', links: 'Collection:home, 3D Masterplan:scene3d, Penthouses:units, Private Desk:contact', ctaText: 'Reserve', ctaTarget: 'contact' }, hdr.id, 'nav_1');
+
+    const home = add('page_group', { title: 'Collection', slug: 'home', isHome: true }, null, 'grp_home');
+    add('hero_banner', { title: 'Aurelia Crown Residences', subtitle: 'Bespoke waterfront penthouses with private sky terraces and live 3D walkthroughs.', buttonText: 'Explore 3D Masterplan', buttonTarget: 'scene3d' }, home.id, 'hero_1');
+    add('stats_counter', { items: '42:Floors, 18:Penthouses, 360°:Marble Finishes, 24/7:Concierge' }, home.id, 'stats_1');
+    add('card', { title: 'Bespoke Interior Materials', body: 'Switch between Calacatta marble, smoked oak, and brushed brass live inside the 360° unit viewer.', badge: 'Signature', buttonText: 'Inspect Units', target: 'units' }, home.id, 'card_1');
+
+    const p3d = add('page_group', { title: '3D Masterplan', slug: 'scene3d', isHome: false }, null, 'grp_scene3d');
+    add('heading', { text: 'Interactive 3D Tower Experience', level: 'h2', align: 'left' }, p3d.id, 'hd_3d');
+    add('client_html', { src: './client-3d.html', title: 'Aurelia 3D Scene', height: '620px', allowFullscreen: true }, p3d.id, 'client_html_1');
+
+    const pUnits = add('page_group', { title: 'Penthouses', slug: 'units', isHome: false }, null, 'grp_units');
+    add('tour_360_card', { title: 'Sky Penthouse · 360° Tour', subtitle: '410 m² · Panoramic Sea View · Live Finishes', target: 'scene3d' }, pUnits.id, 'tour_1');
+
+    const pContact = add('page_group', { title: 'Private Desk', slug: 'contact', isHome: false }, null, 'grp_contact');
+    add('contact_form', { title: 'Book a Private Presentation', buttonText: 'Request Invitation', successMsg: 'Your private advisor will reach out shortly.' }, pContact.id, 'cf_1');
+
+    const ftr = add('footer_group', { title: 'Luxury Footer', copyright: '© 2026 Aurelia Crown Residences' }, null, 'grp_footer');
+    add('back_to_top', { label: '↑ Back to Top' }, ftr.id, 'btt_1');
+    return autoLayoutGraph({ id: 'luxury_gold', name: 'Luxury Gold Residences', nodes });
+  }
+
+  if (templateId === 'light_editorial') {
+    add('theme_preset', { preset: 'light-editorial', accent: '#0284c7', secondary: '#0f172a', radius: '12px' }, null, 'theme_1');
+    add('gradient_bg', { colorA: '#f8fafc', colorB: '#e2e8f0' }, null, 'grad_1');
+    add('scroll_transition', { mode: 'smooth', durationMs: 480, indicator: true }, null, 'scroll_1');
+    add('reveal_animation', { style: 'fade-up', durationMs: 420 }, null, 'reveal_1');
+
+    const hdr = add('header_group', { title: 'Editorial Header', sticky: true }, null, 'grp_header');
+    add('navbar', { brand: 'Nordic Living', links: 'Overview:home, 3D Model:scene3d, Specifications:specs, Contact:contact', ctaText: 'View 3D', ctaTarget: 'scene3d' }, hdr.id, 'nav_1');
+
+    const home = add('page_group', { title: 'Overview', slug: 'home', isHome: true }, null, 'grp_home');
+    add('hero_banner', { title: 'Daylight-First Urban Architecture', subtitle: 'Clean Scandinavian residences designed around natural light, courtyards, and open sightlines.', buttonText: 'Open Interactive Model', buttonTarget: 'scene3d' }, home.id, 'hero_1');
+    add('stats_counter', { items: '94%:Daylight Score, 12:Courtyard Blocks, A+:Energy Class' }, home.id, 'stats_1');
+
+    const p3d = add('page_group', { title: '3D Model', slug: 'scene3d', isHome: false }, null, 'grp_scene3d');
+    add('heading', { text: 'Interactive Masterplan', level: 'h2', align: 'left' }, p3d.id, 'hd_3d');
+    add('client_html', { src: './client-3d.html', title: 'Nordic 3D Masterplan', height: '600px', allowFullscreen: true }, p3d.id, 'client_html_1');
+
+    const pSpecs = add('page_group', { title: 'Specifications', slug: 'specs', isHome: false }, null, 'grp_specs');
+    add('heading', { text: 'Architectural Highlights', level: 'h2', align: 'left' }, pSpecs.id, 'hd_specs');
+    add('icon_list', { items: 'Triple-glazed acoustic facades, Timber-hybrid structural frame, Interactive floor & unit selector, 360° room finish preview' }, pSpecs.id, 'list_1');
+
+    const pContact = add('page_group', { title: 'Contact', slug: 'contact', isHome: false }, null, 'grp_contact');
+    add('contact_form', { title: 'Speak with the Studio', buttonText: 'Send Message', successMsg: 'Message sent to Nordic Living.' }, pContact.id, 'cf_1');
+
+    const ftr = add('footer_group', { title: 'Editorial Footer', copyright: '© 2026 Nordic Living Architecture' }, null, 'grp_footer');
+    add('label_text', { text: 'Minimal light editorial preset.', variant: 'muted' }, ftr.id, 'ft_lbl');
+    return autoLayoutGraph({ id: 'light_editorial', name: 'Minimal Light Editorial', nodes });
+  }
+
+  if (templateId === 'cyber_neon') {
+    add('theme_preset', { preset: 'dark-glass', accent: '#c084fc', secondary: '#22d3ee', radius: '16px' }, null, 'theme_1');
+    add('gradient_bg', { colorA: '#2a1046', colorB: '#070510' }, null, 'grad_1');
+    add('glassmorphism', { blur: '18px', opacity: 0.72 }, null, 'glass_1');
+    add('hover_glow', { intensity: 0.55 }, null, 'glow_1');
+    add('reveal_animation', { style: 'fade-up', durationMs: 450 }, null, 'reveal_1');
+
+    const hdr = add('header_group', { title: 'Cyber Header', sticky: true }, null, 'grp_header');
+    add('navbar', { brand: 'HYPERGRID 3D', links: 'Launchpad:home, Live Scene:scene3d, Access:login', ctaText: 'Enter Grid', ctaTarget: 'scene3d' }, hdr.id, 'nav_1');
+
+    const home = add('page_group', { title: 'Launchpad', slug: 'home', isHome: true }, null, 'grp_home');
+    add('hero_banner', { title: 'Real-Time Spatial Twin', subtitle: 'High-contrast WebGL environment with instant 360° material swaps and live camera paths.', buttonText: 'Boot 3D Viewport', buttonTarget: 'scene3d' }, home.id, 'hero_1');
+    add('stats_counter', { items: '120Hz:Ready, 4K:PBR Maps, 360°:Depth AI' }, home.id, 'stats_1');
+    add('tour_360_card', { title: 'Cyber Loft · 360° Material Lab', subtitle: 'Interactive depth-segmented surfaces', target: 'scene3d' }, home.id, 'tour_1');
+
+    const p3d = add('page_group', { title: 'Live Scene', slug: 'scene3d', isHome: false }, null, 'grp_scene3d');
+    add('client_html', { src: './client-3d.html', title: 'Hypergrid 3D Viewport', height: '640px', allowFullscreen: true }, p3d.id, 'client_html_1');
+
+    const pLogin = add('page_group', { title: 'Access', slug: 'login', isHome: false }, null, 'grp_login');
+    add('login_auth', { title: 'Operator Login', subtitle: 'Authenticate to unlock private builds.', demoUser: 'ops@hypergrid.io', targetPage: 'scene3d', apiUrl: '' }, pLogin.id, 'login_1');
+
+    const ftr = add('footer_group', { title: 'Cyber Footer', copyright: '© 2026 HYPERGRID 3D Studio' }, null, 'grp_footer');
+    add('back_to_top', { label: '↑ Top' }, ftr.id, 'btt_1');
+    return autoLayoutGraph({ id: 'cyber_neon', name: 'Neon Cyber Studio', nodes });
+  }
+
+  if (templateId === 'architect_warm') {
+    add('theme_preset', { preset: 'light-editorial', accent: '#c2410c', secondary: '#b45309', radius: '10px' }, null, 'theme_1');
+    add('gradient_bg', { colorA: '#fbf6ee', colorB: '#efe4d2' }, null, 'grad_1');
+    add('scroll_transition', { mode: 'smooth', durationMs: 520, indicator: true }, null, 'scroll_1');
+
+    const hdr = add('header_group', { title: 'Studio Header', sticky: true }, null, 'grp_header');
+    add('navbar', { brand: 'Atelier Terracotta', links: 'Portfolio:home, 3D Walk:scene3d, Inquiry:contact', ctaText: 'Walk 3D', ctaTarget: 'scene3d' }, hdr.id, 'nav_1');
+
+    const home = add('page_group', { title: 'Portfolio', slug: 'home', isHome: true }, null, 'grp_home');
+    add('hero_banner', { title: 'Desert Courtyards & Crafted Stone', subtitle: 'Warm contemporary villas designed for Mediterranean and desert climates.', buttonText: 'Explore 3D Masterplan', buttonTarget: 'scene3d' }, home.id, 'hero_1');
+    add('card', { title: 'Villa Mirage · Phase I', body: 'Shaded pergolas, travertine decks, and seamless indoor-outdoor transitions.', badge: 'Featured', buttonText: 'Open 3D Walk', target: 'scene3d' }, home.id, 'card_1');
+
+    const p3d = add('page_group', { title: '3D Walk', slug: 'scene3d', isHome: false }, null, 'grp_scene3d');
+    add('client_html', { src: './client-3d.html', title: 'Atelier 3D Walkthrough', height: '620px', allowFullscreen: true }, p3d.id, 'client_html_1');
+
+    const pContact = add('page_group', { title: 'Inquiry', slug: 'contact', isHome: false }, null, 'grp_contact');
+    add('contact_form', { title: 'Commission & Sales Desk', buttonText: 'Submit Inquiry', successMsg: 'Thank you — Atelier Terracotta received your note.' }, pContact.id, 'cf_1');
+
+    const ftr = add('footer_group', { title: 'Studio Footer', copyright: '© 2026 Atelier Terracotta' }, null, 'grp_footer');
+    add('label_text', { text: 'Warm Sandstone Architectural Preset.', variant: 'muted' }, ftr.id, 'ft_lbl');
+    return autoLayoutGraph({ id: 'architect_warm', name: 'Warm Architect Studio', nodes });
+  }
 
   if (templateId === 'portal') {
     add('theme_preset', { preset: 'dark-glass', accent: '#38bdf8', secondary: '#34f5c5' }, null, 'theme_1');
@@ -406,7 +579,7 @@ body {
 .wu-accent-card { border-color: var(--wu-secondary); }
 .wu-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; background: rgba(56,189,248,.18); color: var(--wu-secondary); border: 1px solid rgba(56,189,248,.4); }
 .btn { padding: 10px 18px; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--wu-line); background: var(--wu-surface); color: var(--wu-ink); }
-.btn.primary { background: var(--wu-accent); color: #06211c; border-color: transparent; }
+.btn.primary { background: var(--wu-accent); color: ${isLight ? '#ffffff' : '#06211c'}; border-color: transparent; }
 .btn.secondary { border-color: var(--wu-secondary); color: var(--wu-secondary); }
 .wu-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .wu-stat { padding: 18px; border-radius: var(--wu-radius); background: var(--wu-surface); border: 1px solid var(--wu-line); text-align: center; }
@@ -641,6 +814,7 @@ body.wu-pick-active, body.wu-pick-active * { cursor: crosshair !important; }
 export function analyzeWebUI(project) {
   const issues = [];
   const nodes = project.nodes || [];
+  if (!nodes.length) return issues;
   const groups = nodes.filter(n => n.isGroup);
   const pages = groups.filter(n => n.type === 'page_group');
   const slugs = new Set(pages.map(p => slugify(p.props?.slug || p.props?.title)));

@@ -5,6 +5,7 @@
 import {
   WEBUI_CATEGORIES,
   WEBUI_NODE_TYPES,
+  WEBUI_PRESETS,
   NODE_TYPE_MAP,
   createNode,
   createWebUITemplate,
@@ -38,11 +39,36 @@ const CSS = `
 .wu-ptab-close:hover{opacity:1;background:rgba(248,113,113,.22);color:#fecaca}
 .wu-ptab-add{padding:5px 10px;margin-bottom:4px;border-radius:6px;border:1px dashed #355875;background:transparent;color:#7dd3fc;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
 .wu-ptab-add:hover{background:#132638;border-color:#38bdf8;color:#fff}
-#wuCloseDialog{background:#0e1924;color:#e6eef6;border:1px solid #38bdf8;border-radius:12px;padding:18px 20px;max-width:420px;width:92vw;box-shadow:0 24px 64px rgba(0,0,0,.65)}
-#wuCloseDialog::backdrop{background:rgba(2,6,14,.72);backdrop-filter:blur(4px)}
-#wuCloseDialog h3{margin:0 0 8px;font-size:15px;color:#7dd3fc}
-#wuCloseDialog p{margin:0 0 16px;font-size:13px;line-height:1.5;color:#cbd5e1}
-#wuCloseDialog .wu-dlg-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#wuCloseDialog,#wuNewTabDialog{background:#0e1924;color:#e6eef6;border:1px solid #38bdf8;border-radius:12px;padding:18px 20px;box-shadow:0 24px 64px rgba(0,0,0,.68)}
+#wuCloseDialog{max-width:420px;width:92vw}
+#wuNewTabDialog{max-width:740px;width:94vw;max-height:88vh;overflow:auto}
+#wuCloseDialog::backdrop,#wuNewTabDialog::backdrop{background:rgba(2,6,14,.72);backdrop-filter:blur(4px)}
+#wuCloseDialog h3,#wuNewTabDialog h3{margin:0 0 6px;font-size:16px;color:#7dd3fc}
+#wuCloseDialog p,#wuNewTabDialog .wu-nt-sub{margin:0 0 14px;font-size:12.5px;line-height:1.45;color:#9cb4c9}
+.wu-dlg-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:14px}
+.wu-nt-name-row{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+.wu-nt-name-row label{font-size:12px;color:#9cb4c9;white-space:nowrap}
+.wu-nt-name-row input{flex:1;background:#071018;color:#e6eef6;border:1px solid #35526d;border-radius:7px;padding:7px 10px;font-size:12.5px}
+.wu-nt-choices{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.wu-nt-choice{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border-radius:10px;border:1.5px solid #2b455e;background:#101f2d;color:#e6eef6;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.wu-nt-choice:hover{border-color:#38bdf8;background:#152a3d}
+.wu-nt-choice.active{border-color:#34f5c5;background:#132e3c;box-shadow:0 0 0 2px rgba(52,245,197,.22)}
+.wu-nt-choice strong{font-size:13.5px;color:#f0f9ff}
+.wu-nt-choice small{font-size:11.5px;color:#94a3b8;line-height:1.35}
+.wu-preset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px;margin-top:4px}
+.wu-preset-card{display:flex;flex-direction:column;border-radius:10px;border:1.5px solid #263f56;background:#0b1520;overflow:hidden;cursor:pointer;text-align:left;padding:0;color:#e6eef6;transition:border-color .15s,transform .15s}
+.wu-preset-card:hover{border-color:#38bdf8;transform:translateY(-1px)}
+.wu-preset-card.selected{border-color:#34f5c5;box-shadow:0 0 0 2px rgba(52,245,197,.28)}
+.wu-preset-swatch{height:44px;width:100%;display:flex;align-items:flex-end;justify-content:space-between;padding:6px 8px;border-bottom:1px solid rgba(255,255,255,.08)}
+.wu-preset-tag{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:2px 6px;border-radius:999px;background:rgba(7,14,23,.72);color:#f8fafc;border:1px solid rgba(255,255,255,.18)}
+.wu-preset-dot{width:12px;height:12px;border-radius:50%;border:2px solid rgba(255,255,255,.65)}
+.wu-preset-body{padding:8px 10px 10px;display:flex;flex-direction:column;gap:3px}
+.wu-preset-body strong{font-size:12.5px;color:#f1f5f9}
+.wu-preset-body small{font-size:11px;color:#8aa4bc;line-height:1.3}
+.wu-empty-canvas{padding:26px 20px;border:1.5px dashed #2e4b66;border-radius:12px;background:#0d1a26;text-align:center;color:#94a3b8;display:flex;flex-direction:column;align-items:center;gap:10px}
+.wu-empty-canvas strong{font-size:14px;color:#e2e8f0}
+.wu-empty-canvas p{margin:0;font-size:12px;max-width:320px;line-height:1.45}
+.wu-empty-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 .wu-main-grid{flex:1;display:grid;grid-template-columns:238px minmax(360px,1.2fr) minmax(360px,1fr);min-height:0;overflow:hidden}
 .wu-palette{background:#0c1620;border-right:1px solid #253b50;display:flex;flex-direction:column;min-height:0}
 .wu-pane-h{padding:8px 10px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8ab6d6;border-bottom:1px solid #1f3346;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
@@ -216,9 +242,7 @@ function initWebUI() {
       <strong>Web UI Builder</strong>
       <input type="text" id="wuProjName" value="" aria-label="Web UI project name" title="Website project name" style="width:165px">
       <select id="wuTemplate" aria-label="Starter template" title="Load a starter template">
-        <option value="showcase">Template: Real Estate Showcase</option>
-        <option value="portal">Template: Client Portal (Login)</option>
-        <option value="minimal">Template: Minimal 3D Landing</option>
+        ${WEBUI_PRESETS.map(p => `<option value="${p.id}">${p.isEmpty ? 'Empty: ' : 'Preset: '}${p.name} (${p.styleTag})</option>`).join('')}
       </select>
       <button type="button" class="wu-btn" id="wuLoadTpl">Load</button>
       <button type="button" class="wu-btn" id="wuUndo" title="Undo">↶ Undo</button>
@@ -236,6 +260,31 @@ function initWebUI() {
         <button type="button" class="wu-btn primary" id="wuCloseSave">Save and close</button>
         <button type="button" class="wu-btn" id="wuCloseCancel">Cancel</button>
         <button type="button" class="wu-btn danger" id="wuCloseDiscard">Close</button>
+      </div>
+    </dialog>
+    <dialog id="wuNewTabDialog" aria-labelledby="wuNewTabTitle">
+      <h3 id="wuNewTabTitle">Create New Web UI Tab</h3>
+      <p class="wu-nt-sub">Choose whether to start with a completely empty canvas or pick a styled starter preset.</p>
+      <div class="wu-nt-name-row">
+        <label for="wuNewTabName">Tab Name</label>
+        <input type="text" id="wuNewTabName" placeholder="e.g. Skyline Landing">
+      </div>
+      <div class="wu-nt-choices" role="radiogroup" aria-label="New tab mode">
+        <button type="button" class="wu-nt-choice" id="wuChoiceEmpty" data-nt-mode="empty">
+          <strong>◻ Create Empty Tab</strong>
+          <small>Blank vertical node flow with 0 nodes — build every section and style from scratch.</small>
+        </button>
+        <button type="button" class="wu-nt-choice active" id="wuChoicePreset" data-nt-mode="preset">
+          <strong>✦ Create from Preset</strong>
+          <small>Start from a pre-styled theme (Dark Glass, Luxury Gold, Daylight Editorial, Neon Cyber, Warm Architect, Portal, Minimal).</small>
+        </button>
+      </div>
+      <div id="wuPresetPickerWrap">
+        <div class="wu-preset-grid" id="wuPresetGrid"></div>
+      </div>
+      <div class="wu-dlg-actions">
+        <button type="button" class="wu-btn" id="wuNewTabCancel">Cancel</button>
+        <button type="button" class="wu-btn primary" id="wuNewTabConfirm">Create Tab</button>
       </div>
     </dialog>
     <div class="wu-dock-shell" id="wuDockShell">
@@ -933,8 +982,88 @@ function initWebUI() {
     addBtn.className = 'wu-ptab-add';
     addBtn.id = 'wuAddTab';
     addBtn.textContent = '+ New tab';
-    addBtn.onclick = () => addTab($('#wuTemplate')?.value || 'showcase');
+    addBtn.onclick = () => openNewTabModal();
     strip.append(addBtn);
+  };
+
+  const openNewTabModal = () => {
+    const dlg = $('#wuNewTabDialog');
+    if (!dlg) return;
+    const nameInput = $('#wuNewTabName');
+    const choiceEmpty = $('#wuChoiceEmpty');
+    const choicePreset = $('#wuChoicePreset');
+    const pickerWrap = $('#wuPresetPickerWrap');
+    const grid = $('#wuPresetGrid');
+    const confirmBtn = $('#wuNewTabConfirm');
+    const cancelBtn = $('#wuNewTabCancel');
+
+    const presets = WEBUI_PRESETS.filter(p => !p.isEmpty);
+    let mode = 'preset';
+    let selectedPresetId = presets[0]?.id || 'showcase';
+    nameInput.value = `Untitled Web UI ${tabs.length + 1}`;
+
+    const syncModalUI = () => {
+      choiceEmpty.classList.toggle('active', mode === 'empty');
+      choicePreset.classList.toggle('active', mode === 'preset');
+      pickerWrap.hidden = mode !== 'preset';
+      const chosenPreset = presets.find(p => p.id === selectedPresetId);
+      confirmBtn.textContent = mode === 'empty'
+        ? 'Create Empty Tab'
+        : `Create from "${chosenPreset?.name || 'Preset'}"`;
+      grid.querySelectorAll('.wu-preset-card').forEach(c => {
+        c.classList.toggle('selected', c.dataset.presetId === selectedPresetId);
+      });
+    };
+
+    const doCreate = () => {
+      const customName = nameInput.value.trim() || null;
+      dlg.close();
+      if (mode === 'empty') {
+        addTab('empty', customName || `Empty Web UI ${tabs.length + 1}`);
+      } else {
+        const chosen = presets.find(p => p.id === selectedPresetId);
+        addTab(selectedPresetId, customName || chosen?.name || `Untitled Web UI ${tabs.length + 1}`);
+      }
+    };
+
+    grid.replaceChildren();
+    for (const pr of presets) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'wu-preset-card' + (pr.id === selectedPresetId ? ' selected' : '');
+      card.dataset.presetId = pr.id;
+      const [c0, c1, c2] = pr.colors || ['#070e17', '#102336', '#34f5c5'];
+      card.innerHTML = `
+        <div class="wu-preset-swatch" style="background:linear-gradient(135deg,${c0} 0%,${c1} 68%,${c2} 100%)">
+          <span class="wu-preset-tag">${pr.styleTag}</span>
+          <span class="wu-preset-dot" style="background:${c2}"></span>
+        </div>
+        <div class="wu-preset-body">
+          <strong>${pr.name}</strong>
+          <small>${pr.desc}</small>
+        </div>
+      `;
+      card.onclick = () => {
+        mode = 'preset';
+        selectedPresetId = pr.id;
+        syncModalUI();
+      };
+      card.ondblclick = () => {
+        mode = 'preset';
+        selectedPresetId = pr.id;
+        doCreate();
+      };
+      grid.append(card);
+    }
+
+    choiceEmpty.onclick = () => { mode = 'empty'; syncModalUI(); };
+    choicePreset.onclick = () => { mode = 'preset'; syncModalUI(); };
+    confirmBtn.onclick = doCreate;
+    cancelBtn.onclick = () => dlg.close();
+    dlg.oncancel = (e) => { e.preventDefault(); dlg.close(); };
+
+    syncModalUI();
+    dlg.showModal();
   };
 
   function renderPalette() {
@@ -1020,6 +1149,29 @@ function initWebUI() {
     $('#wuZoomVal').textContent = `${Math.round(zoom * 100)}%`;
     stack.replaceChildren();
     const top = project.nodes.filter(n => !n.parentId).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    if (!top.length) {
+      const box = document.createElement('div');
+      box.className = 'wu-empty-canvas';
+      box.innerHTML = `
+        <strong>Empty Web UI Canvas</strong>
+        <p>Start building from scratch by clicking any node in the Node Library, or add a Home Page Group below.</p>
+      `;
+      const acts = document.createElement('div');
+      acts.className = 'wu-empty-actions';
+      const addHome = document.createElement('button');
+      addHome.type = 'button';
+      addHome.className = 'wu-btn primary';
+      addHome.textContent = '+ Add Home Page Group';
+      addHome.onclick = () => {
+        const pg = createNode('page_group', { title: 'Home', slug: 'home', isHome: true }, null, 'grp_home');
+        selectedId = pg.id;
+        commit(autoLayoutGraph({ ...project, nodes: [pg] }), 'Added Home Page Group.');
+      };
+      acts.append(addHome);
+      box.append(acts);
+      stack.append(box);
+      return;
+    }
     top.forEach((n, idx) => {
       if (idx > 0) { const conn = document.createElement('div'); conn.className = 'wu-connector'; stack.append(conn); }
       stack.append(makeNodeCard(n));
@@ -1292,6 +1444,8 @@ function initWebUI() {
     getTabs: () => tabs.map(t => ({ tabId: t.tabId, id: t.project.id, name: t.project.name, saved: t.saved, dirty: t.dirty })),
     getActiveTabId: () => activeTabId,
     addTab,
+    openNewTabModal,
+    getPresets: () => structuredClone(WEBUI_PRESETS),
     switchTab,
     closeTab: requestCloseTab,
     saveActiveTab: () => saveTab(activeTab()),
