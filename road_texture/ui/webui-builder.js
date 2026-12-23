@@ -105,7 +105,37 @@ const CSS = `
 .wu-issue span{display:block;font-size:11px;color:#93c5fd;margin-top:2px}
 .wu-run-line{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#94a3b8;padding:3px 0;border-bottom:1px solid #172736}
 .wu-run-line b{color:#34f5c5}
-@media(max-width:1180px){.wu-main-grid{grid-template-columns:200px 1fr 1fr}.wu-graph-wrap{grid-template-columns:1fr}}
+.wu-dock-shell{flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden;position:relative}
+.wu-upper-row{flex:1;display:flex;min-height:120px;overflow:hidden}
+.wu-zone{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative;overflow:hidden;background:#0a131c}
+.wu-zone.wu-zone-hidden{display:none!important}
+.wu-zone.wu-drop-over::after{content:'Drop panel here to move / merge';position:absolute;inset:4px;border:2px dashed #34f5c5;border-radius:10px;background:rgba(52,245,197,.11);display:grid;place-items:center;color:#a7f3d0;font-size:12px;font-weight:700;letter-spacing:.04em;pointer-events:none;z-index:40}
+.wu-zone-bar{display:flex;align-items:center;gap:4px;padding:4px 6px;background:#0d1823;border-bottom:1px solid #20364a;flex-shrink:0;overflow-x:auto}
+.wu-ztab{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:6px;border:1px solid transparent;background:transparent;color:#94a3b8;font-size:11px;font-weight:600;cursor:grab;white-space:nowrap;user-select:none}
+.wu-ztab:hover{background:#152738;color:#e2e8f0}
+.wu-ztab.active{background:#173247;border-color:#38bdf8;color:#e0f2fe}
+.wu-ztab:active{cursor:grabbing}
+.wu-ztab .wu-grip{opacity:.6;font-size:11px}
+.wu-zctl{margin-left:auto;display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+.wu-zbtn{border:1px solid #2d4962;background:#112232;color:#b8d0e6;border-radius:5px;padding:2px 6px;font-size:10.5px;cursor:pointer;font-weight:600}
+.wu-zbtn:hover{border-color:#38bdf8;color:#fff}
+.wu-zbtn.active{background:#0369a1;border-color:#38bdf8;color:#fff}
+.wu-zone-body{flex:1;display:flex;min-width:0;min-height:0;overflow:hidden}
+.wu-zone-body.stack{flex-direction:column}
+.wu-zone-body.row{flex-direction:row}
+.wu-panel-slot{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;overflow:hidden}
+.wu-panel-slot.wu-slot-hidden{display:none!important}
+.wu-panel-slot>.wu-palette,.wu-panel-slot>.wu-center,.wu-panel-slot>.wu-preview-box,.wu-panel-slot>.wu-code-box,.wu-panel-slot>.wu-console{flex:1;height:100%!important;width:100%!important;border:0!important;min-height:0;min-width:0}
+.wu-split-v{width:6px;flex-shrink:0;cursor:col-resize;background:#091119;border-left:1px solid #1e3346;border-right:1px solid #1e3346;position:relative;z-index:5;transition:background .15s}
+.wu-split-v:hover,.wu-split-v.dragging{background:#38bdf8}
+.wu-split-h{height:6px;flex-shrink:0;cursor:row-resize;background:#091119;border-top:1px solid #1e3346;border-bottom:1px solid #1e3346;position:relative;z-index:5;transition:background .15s}
+.wu-split-h:hover,.wu-split-h.dragging{background:#38bdf8}
+.wu-btn.toggle-on{background:#0d9488;border-color:#34f5c5;color:#031a18;font-weight:700}
+.wu-btn.pick-on{background:#0369a1;border-color:#7dd3fc;color:#fff;font-weight:700;box-shadow:0 0 0 2px rgba(56,189,248,.3)}
+.wu-move-menu{position:fixed;z-index:999;background:#0e1c2a;border:1px solid #38bdf8;border-radius:8px;padding:4px;display:flex;flex-direction:column;gap:2px;box-shadow:0 12px 32px rgba(0,0,0,.6)}
+.wu-move-menu button{background:transparent;border:0;color:#e2e8f0;font-size:11.5px;padding:6px 10px;border-radius:5px;text-align:left;cursor:pointer;white-space:nowrap}
+.wu-move-menu button:hover{background:#19364f;color:#fff}
+@media(max-width:1180px){.wu-graph-wrap{grid-template-columns:1fr}}
 `;
 
 function initWebUI() {
@@ -187,6 +217,7 @@ function initWebUI() {
       <button type="button" class="wu-btn" id="wuRedo" title="Redo">↷ Redo</button>
       <button type="button" class="wu-btn" id="wuAutoAlign" title="Snap and rearrange all nodes vertically">⇅ Auto-Align</button>
       <button type="button" class="wu-btn accent" id="wuSave" title="Save this tab to the system so it appears in the Export window">Save</button>
+      <button type="button" class="wu-btn" id="wuResetLayout" title="Reset panel sizes and docking positions">⊞ Reset Layout</button>
       <span class="wu-spacer"></span>
       <button type="button" class="wu-btn primary" id="wuExportZip" title="Export separate index.html, styles.css, and app.js files as a ZIP">Export HTML / CSS / JS</button>
     </div>
@@ -199,13 +230,24 @@ function initWebUI() {
         <button type="button" class="wu-btn danger" id="wuCloseDiscard">Close</button>
       </div>
     </dialog>
-    <div class="wu-main-grid">
-      <aside class="wu-palette">
+    <div class="wu-dock-shell" id="wuDockShell">
+      <div class="wu-upper-row" id="wuUpperRow">
+        <div class="wu-zone" data-zone="left" id="wuZoneLeft"></div>
+        <div class="wu-split-v" id="wuSplitLC" title="Drag to resize Left / Center panels"></div>
+        <div class="wu-zone" data-zone="center" id="wuZoneCenter"></div>
+        <div class="wu-split-v" id="wuSplitCR" title="Drag to resize Center / Right panels"></div>
+        <div class="wu-zone" data-zone="right" id="wuZoneRight"></div>
+      </div>
+      <div class="wu-split-h" id="wuSplitUB" title="Drag to resize Bottom dock"></div>
+      <div class="wu-zone" data-zone="bottom" id="wuZoneBottom"></div>
+    </div>
+    <div id="wuPanelPool" hidden>
+      <aside class="wu-palette" data-panel="palette">
         <div class="wu-pane-h"><span>Node Library</span><small>${WEBUI_NODE_TYPES.length} nodes</small></div>
         <input class="wu-pal-search" id="wuPalSearch" type="search" placeholder="Search nodes…">
         <div class="wu-pal-list" id="wuPalList"></div>
       </aside>
-      <section class="wu-center">
+      <section class="wu-center" data-panel="flow">
         <div class="wu-pane-h">
           <span>Vertical Node Flow</span>
           <span style="display:flex;gap:5px;align-items:center">
@@ -219,48 +261,408 @@ function initWebUI() {
           <aside class="wu-inspector" id="wuInspector"></aside>
         </div>
       </section>
-      <section class="wu-right">
-        <div class="wu-preview-box">
-          <div class="wu-pane-h">
-            <span>Live Preview</span>
-            <span style="display:flex;gap:4px">
-              <button type="button" class="wu-btn" data-wu-dev="desktop" style="padding:2px 7px">Desktop</button>
-              <button type="button" class="wu-btn" data-wu-dev="tablet" style="padding:2px 7px">Tablet</button>
-              <button type="button" class="wu-btn" data-wu-dev="mobile" style="padding:2px 7px">Mobile</button>
-            </span>
-          </div>
-          <div class="wu-preview-stage" id="wuPreviewStage"><iframe id="wuPreviewFrame" title="Web UI Live Preview" sandbox="allow-scripts allow-forms allow-modals"></iframe></div>
+      <div class="wu-preview-box" data-panel="preview">
+        <div class="wu-pane-h" style="gap:6px;flex-wrap:wrap">
+          <span>Live Preview</span>
+          <span style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="wu-btn toggle-on" id="wuOutlineToggle" aria-pressed="true" title="Switch selection outline on/off inside Live Preview" style="padding:2px 8px">Outline: ON</button>
+            <button type="button" class="wu-btn" id="wuLiveSelectToggle" aria-pressed="false" title="Click elements inside Live Preview to select their matching node" style="padding:2px 8px">◎ Live Select</button>
+            <button type="button" class="wu-btn" data-wu-dev="desktop" style="padding:2px 7px">Desktop</button>
+            <button type="button" class="wu-btn" data-wu-dev="tablet" style="padding:2px 7px">Tablet</button>
+            <button type="button" class="wu-btn" data-wu-dev="mobile" style="padding:2px 7px">Mobile</button>
+          </span>
         </div>
-        <div class="wu-code-box">
-          <div class="wu-pane-h">
-            <div class="wu-code-tabs">
-              <button type="button" data-wu-code="html" class="active">index.html</button>
-              <button type="button" data-wu-code="css">styles.css</button>
-              <button type="button" data-wu-code="js">app.js</button>
-            </div>
-            <span style="display:flex;gap:4px">
-              <button type="button" class="wu-btn" id="wuCopyCode" style="padding:2px 8px">Copy</button>
-              <button type="button" class="wu-btn" id="wuDlCode" style="padding:2px 8px">Download</button>
-            </span>
-          </div>
-          <pre class="wu-code-pre" id="wuCodePre"></pre>
-        </div>
-      </section>
-    </div>
-    <footer class="wu-console">
-      <div class="wu-con-tabs">
-        <button type="button" data-wu-con="smart" class="active">Smart Debug <span id="wuSmartCnt" class="wu-badge-err">0</span></button>
-        <button type="button" data-wu-con="errors">Errors <span id="wuErrCnt" class="wu-badge-err">0</span></button>
-        <button type="button" data-wu-con="warnings">Warnings <span id="wuWarnCnt" class="wu-badge-warn">0</span></button>
-        <button type="button" data-wu-con="runs">Runs</button>
-        <span class="wu-spacer"></span>
-        <button type="button" class="wu-btn primary" id="wuFixAll" style="padding:3px 10px">Fix All Issues</button>
+        <div class="wu-preview-stage" id="wuPreviewStage"><iframe id="wuPreviewFrame" title="Web UI Live Preview" sandbox="allow-scripts allow-forms allow-modals"></iframe></div>
       </div>
-      <div class="wu-con-body" id="wuConBody"></div>
-    </footer>
+      <div class="wu-code-box" data-panel="code">
+        <div class="wu-pane-h">
+          <div class="wu-code-tabs">
+            <button type="button" data-wu-code="html" class="active">index.html</button>
+            <button type="button" data-wu-code="css">styles.css</button>
+            <button type="button" data-wu-code="js">app.js</button>
+          </div>
+          <span style="display:flex;gap:4px">
+            <button type="button" class="wu-btn" id="wuCopyCode" style="padding:2px 8px">Copy</button>
+            <button type="button" class="wu-btn" id="wuDlCode" style="padding:2px 8px">Download</button>
+          </span>
+        </div>
+        <pre class="wu-code-pre" id="wuCodePre"></pre>
+      </div>
+      <footer class="wu-console" data-panel="console">
+        <div class="wu-con-tabs">
+          <button type="button" data-wu-con="smart" class="active">Smart Debug <span id="wuSmartCnt" class="wu-badge-err">0</span></button>
+          <button type="button" data-wu-con="errors">Errors <span id="wuErrCnt" class="wu-badge-err">0</span></button>
+          <button type="button" data-wu-con="warnings">Warnings <span id="wuWarnCnt" class="wu-badge-warn">0</span></button>
+          <button type="button" data-wu-con="runs">Runs</button>
+          <span class="wu-spacer"></span>
+          <button type="button" class="wu-btn primary" id="wuFixAll" style="padding:3px 10px">Fix All Issues</button>
+        </div>
+        <div class="wu-con-body" id="wuConBody"></div>
+      </footer>
+    </div>
   `;
 
   const $ = s => pane.querySelector(s);
+
+  // --- Dockable / Resizable / Movable / Mergeable Panel Engine ---
+  const LAYOUT_KEY = 'rta_webui_layout_v1';
+  const ZONE_IDS = ['left', 'center', 'right', 'bottom'];
+  const PANEL_META = {
+    palette: { label: 'Node Library', icon: '◧' },
+    flow: { label: 'Node Flow', icon: '◫' },
+    preview: { label: 'Live Preview', icon: '◪' },
+    code: { label: 'Code', icon: '⟨/⟩' },
+    console: { label: 'Console', icon: '◳' },
+  };
+  const defaultLayout = () => ({
+    zones: {
+      left: ['palette'],
+      center: ['flow'],
+      right: ['preview', 'code'],
+      bottom: ['console'],
+    },
+    active: {
+      left: 'palette',
+      center: 'flow',
+      right: 'preview',
+      bottom: 'console',
+    },
+    mode: {
+      left: 'tabs',
+      center: 'tabs',
+      right: 'split',
+      bottom: 'tabs',
+    },
+    sizes: {
+      leftPx: 238,
+      rightPx: 430,
+      bottomPx: 186,
+    },
+  });
+  const sanitizeLayout = (raw) => {
+    const def = defaultLayout();
+    if (!raw || typeof raw !== 'object' || !raw.zones) return def;
+    const seen = new Set();
+    const zones = { left: [], center: [], right: [], bottom: [] };
+    for (const z of ZONE_IDS) {
+      const arr = Array.isArray(raw.zones[z]) ? raw.zones[z] : [];
+      for (const pid of arr) {
+        if (PANEL_META[pid] && !seen.has(pid)) {
+          zones[z].push(pid);
+          seen.add(pid);
+        }
+      }
+    }
+    for (const pid of Object.keys(PANEL_META)) {
+      if (!seen.has(pid)) {
+        const home = pid === 'palette' ? 'left' : pid === 'flow' ? 'center' : pid === 'console' ? 'bottom' : 'right';
+        zones[home].push(pid);
+      }
+    }
+    const active = {};
+    const mode = {};
+    for (const z of ZONE_IDS) {
+      active[z] = zones[z].includes(raw.active?.[z]) ? raw.active[z] : (zones[z][0] || null);
+      mode[z] = raw.mode?.[z] === 'split' ? 'split' : (raw.mode?.[z] === 'tabs' ? 'tabs' : def.mode[z]);
+    }
+    const clamp = (v, min, max, fallback) => Number.isFinite(Number(v)) ? Math.max(min, Math.min(max, Math.round(Number(v)))) : fallback;
+    const sizes = {
+      leftPx: clamp(raw.sizes?.leftPx, 150, 620, def.sizes.leftPx),
+      rightPx: clamp(raw.sizes?.rightPx, 240, 820, def.sizes.rightPx),
+      bottomPx: clamp(raw.sizes?.bottomPx, 96, 520, def.sizes.bottomPx),
+    };
+    return { zones, active, mode, sizes };
+  };
+  const loadLayout = () => {
+    try {
+      const raw = localStorage.getItem(LAYOUT_KEY);
+      return sanitizeLayout(raw ? JSON.parse(raw) : null);
+    } catch { return defaultLayout(); }
+  };
+  const saveLayout = () => {
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch {}
+  };
+
+  let layout = loadLayout();
+  let draggedPanelId = null;
+  let openMenuEl = null;
+
+  // Capture stable DOM references for all 5 panels before moving them out of #wuPanelPool
+  const panelEls = {};
+  for (const pid of Object.keys(PANEL_META)) {
+    panelEls[pid] = pane.querySelector(`#wuPanelPool [data-panel="${pid}"]`);
+  }
+  const zoneEls = {
+    left: $('#wuZoneLeft'),
+    center: $('#wuZoneCenter'),
+    right: $('#wuZoneRight'),
+    bottom: $('#wuZoneBottom'),
+  };
+  const splitLC = $('#wuSplitLC');
+  const splitCR = $('#wuSplitCR');
+  const splitUB = $('#wuSplitUB');
+
+  const closeMoveMenu = () => {
+    if (openMenuEl) { openMenuEl.remove(); openMenuEl = null; }
+  };
+  document.addEventListener('pointerdown', (e) => {
+    if (openMenuEl && !openMenuEl.contains(e.target)) closeMoveMenu();
+  });
+
+  const movePanel = (panelId, targetZone) => {
+    if (!PANEL_META[panelId] || !ZONE_IDS.includes(targetZone)) return;
+    for (const z of ZONE_IDS) {
+      layout.zones[z] = layout.zones[z].filter(id => id !== panelId);
+      if (layout.active[z] === panelId) layout.active[z] = layout.zones[z][0] || null;
+    }
+    if (!layout.zones[targetZone].includes(panelId)) layout.zones[targetZone].push(panelId);
+    layout.active[targetZone] = panelId;
+    saveLayout();
+    renderDockLayout();
+  };
+
+  const setZoneMode = (zoneId, modeVal) => {
+    if (!ZONE_IDS.includes(zoneId)) return;
+    layout.mode[zoneId] = modeVal === 'split' ? 'split' : 'tabs';
+    saveLayout();
+    renderDockLayout();
+  };
+
+  const resetLayout = () => {
+    layout = defaultLayout();
+    saveLayout();
+    renderDockLayout();
+  };
+
+  const openMoveMenu = (anchorEl, panelId) => {
+    closeMoveMenu();
+    const menu = document.createElement('div');
+    menu.className = 'wu-move-menu';
+    const labels = { left: 'Move to Left Dock', center: 'Move to Center', right: 'Move to Right Dock', bottom: 'Move to Bottom Dock' };
+    const curZone = ZONE_IDS.find(z => layout.zones[z].includes(panelId));
+    for (const z of ZONE_IDS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = (z === curZone ? '✓ ' : '→ ') + labels[z];
+      btn.onclick = () => { closeMoveMenu(); movePanel(panelId, z); };
+      menu.append(btn);
+    }
+    document.body.append(menu);
+    const r = anchorEl.getBoundingClientRect();
+    menu.style.left = Math.min(window.innerWidth - 180, Math.max(8, r.left - 120)) + 'px';
+    menu.style.top = Math.min(window.innerHeight - 150, r.bottom + 4) + 'px';
+    openMenuEl = menu;
+  };
+
+  const applyZoneSizes = () => {
+    const hasL = layout.zones.left.length > 0;
+    const hasC = layout.zones.center.length > 0;
+    const hasR = layout.zones.right.length > 0;
+    const hasB = layout.zones.bottom.length > 0;
+
+    if (hasL) {
+      zoneEls.left.style.flex = (hasC || hasR) ? `0 0 ${layout.sizes.leftPx}px` : '1 1 auto';
+    }
+    if (hasC) {
+      zoneEls.center.style.flex = '1 1 0%';
+    }
+    if (hasR) {
+      zoneEls.right.style.flex = (hasC || hasL) ? `0 0 ${layout.sizes.rightPx}px` : '1 1 auto';
+    }
+    if (hasB) {
+      zoneEls.bottom.style.flex = (hasL || hasC || hasR) ? `0 0 ${layout.sizes.bottomPx}px` : '1 1 auto';
+    }
+
+    splitLC.hidden = !(hasL && (hasC || hasR));
+    splitCR.hidden = !(hasR && (hasC || hasL));
+    splitUB.hidden = !(hasB && (hasL || hasC || hasR));
+    const upper = $('#wuUpperRow');
+    if (upper) upper.style.display = (hasL || hasC || hasR) ? 'flex' : 'none';
+  };
+
+  function renderDockLayout() {
+    for (const z of ZONE_IDS) {
+      const zEl = zoneEls[z];
+      const panels = layout.zones[z];
+      zEl.classList.toggle('wu-zone-hidden', panels.length === 0);
+      zEl.replaceChildren();
+      if (!panels.length) continue;
+
+      if (!panels.includes(layout.active[z])) layout.active[z] = panels[0];
+      const mode = panels.length >= 2 ? layout.mode[z] : 'tabs';
+
+      const bar = document.createElement('div');
+      bar.className = 'wu-zone-bar';
+      for (const pid of panels) {
+        const meta = PANEL_META[pid];
+        const tab = document.createElement('div');
+        tab.className = 'wu-ztab' + ((mode === 'split' || layout.active[z] === pid) ? ' active' : '');
+        tab.draggable = true;
+        tab.dataset.panelTab = pid;
+        tab.title = `Drag "${meta.label}" to another dock zone to move or merge`;
+        tab.innerHTML = `<span class="wu-grip">⋮⋮</span><span>${meta.icon} ${meta.label}</span>`;
+        tab.onclick = () => {
+          layout.active[z] = pid;
+          saveLayout();
+          renderDockLayout();
+        };
+        tab.ondragstart = (e) => {
+          draggedPanelId = pid;
+          try {
+            e.dataTransfer.setData('text/plain', pid);
+            e.dataTransfer.effectAllowed = 'move';
+          } catch {}
+        };
+        tab.ondragend = () => {
+          draggedPanelId = null;
+          pane.querySelectorAll('.wu-drop-over').forEach(el => el.classList.remove('wu-drop-over'));
+        };
+        bar.append(tab);
+      }
+
+      const ctl = document.createElement('div');
+      ctl.className = 'wu-zctl';
+      if (panels.length >= 2) {
+        const modeBtn = document.createElement('button');
+        modeBtn.type = 'button';
+        modeBtn.className = 'wu-zbtn' + (mode === 'split' ? ' active' : '');
+        modeBtn.textContent = mode === 'split' ? 'Tabs' : 'Split';
+        modeBtn.title = mode === 'split' ? 'Merge panels into tabs' : (z === 'bottom' ? 'Display panels side-by-side' : 'Stack panels split');
+        modeBtn.onclick = () => setZoneMode(z, mode === 'split' ? 'tabs' : 'split');
+        ctl.append(modeBtn);
+      }
+      const targetPid = layout.active[z] || panels[0];
+      const moveBtn = document.createElement('button');
+      moveBtn.type = 'button';
+      moveBtn.className = 'wu-zbtn';
+      moveBtn.textContent = '⇄';
+      moveBtn.title = `Move "${PANEL_META[targetPid].label}" to another dock zone`;
+      moveBtn.onclick = (e) => { e.stopPropagation(); openMoveMenu(moveBtn, targetPid); };
+      ctl.append(moveBtn);
+      bar.append(ctl);
+
+      const body = document.createElement('div');
+      body.className = 'wu-zone-body ' + (z === 'bottom' ? 'row' : 'stack');
+      for (const pid of panels) {
+        const slot = document.createElement('div');
+        slot.className = 'wu-panel-slot';
+        slot.dataset.slotPanel = pid;
+        if (mode === 'tabs' && layout.active[z] !== pid) slot.classList.add('wu-slot-hidden');
+        const pEl = panelEls[pid];
+        if (pEl) slot.append(pEl);
+        body.append(slot);
+      }
+      zEl.append(bar, body);
+    }
+    applyZoneSizes();
+  }
+
+  // Drag & drop zones
+  for (const z of ZONE_IDS) {
+    const zEl = zoneEls[z];
+    zEl.addEventListener('dragover', (e) => {
+      if (!draggedPanelId) return;
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'move'; } catch {}
+      zEl.classList.add('wu-drop-over');
+    });
+    zEl.addEventListener('dragleave', (e) => {
+      if (!zEl.contains(e.relatedTarget)) zEl.classList.remove('wu-drop-over');
+    });
+    zEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      zEl.classList.remove('wu-drop-over');
+      const pid = draggedPanelId || (() => { try { return e.dataTransfer.getData('text/plain'); } catch { return ''; } })();
+      draggedPanelId = null;
+      if (pid && PANEL_META[pid]) movePanel(pid, z);
+    });
+  }
+
+  // Pointer-drag splitters
+  const bindSplitter = (el, onMove) => {
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      el.classList.add('dragging');
+      const startX = e.clientX, startY = e.clientY;
+      const startSizes = { ...layout.sizes };
+      const move = (ev) => {
+        onMove(ev.clientX - startX, ev.clientY - startY, startSizes);
+        applyZoneSizes();
+      };
+      const up = () => {
+        el.classList.remove('dragging');
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        saveLayout();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+  };
+  bindSplitter(splitLC, (dx, _dy, s) => {
+    layout.sizes.leftPx = Math.max(150, Math.min(620, Math.round(s.leftPx + dx)));
+  });
+  bindSplitter(splitCR, (dx, _dy, s) => {
+    layout.sizes.rightPx = Math.max(240, Math.min(820, Math.round(s.rightPx - dx)));
+  });
+  bindSplitter(splitUB, (_dx, dy, s) => {
+    layout.sizes.bottomPx = Math.max(96, Math.min(520, Math.round(s.bottomPx - dy)));
+  });
+
+  // --- Two-way Live Preview Selection & Outline Toggle ---
+  let outlineOn = true;
+  let liveSelectOn = false;
+
+  const updateSelectionButtons = () => {
+    const oBtn = $('#wuOutlineToggle');
+    if (oBtn) {
+      oBtn.textContent = outlineOn ? 'Outline: ON' : 'Outline: OFF';
+      oBtn.setAttribute('aria-pressed', String(outlineOn));
+      oBtn.classList.toggle('toggle-on', outlineOn);
+    }
+    const pBtn = $('#wuLiveSelectToggle');
+    if (pBtn) {
+      pBtn.setAttribute('aria-pressed', String(liveSelectOn));
+      pBtn.classList.toggle('pick-on', liveSelectOn);
+    }
+  };
+  const sendPreviewHighlight = (scroll = true) => {
+    const frame = $('#wuPreviewFrame');
+    if (!frame?.contentWindow) return;
+    try {
+      frame.contentWindow.postMessage({ type: 'wu-highlight', nodeId: selectedId, showOutline: outlineOn, scroll }, '*');
+    } catch {}
+  };
+  const sendPickMode = () => {
+    const frame = $('#wuPreviewFrame');
+    if (!frame?.contentWindow) return;
+    try {
+      frame.contentWindow.postMessage({ type: 'wu-pick-mode', enabled: liveSelectOn }, '*');
+    } catch {}
+  };
+  const setOutline = (on) => {
+    outlineOn = !!on;
+    updateSelectionButtons();
+    sendPreviewHighlight(false);
+  };
+  const setLiveSelect = (on) => {
+    liveSelectOn = !!on;
+    updateSelectionButtons();
+    sendPickMode();
+  };
+  window.addEventListener('message', (e) => {
+    if (e.data?.type !== 'wu-picked' || !e.data.nodeId) return;
+    const node = project.nodes.find(x => x.id === e.data.nodeId);
+    if (!node) return;
+    selectedId = node.id;
+    syncToTab();
+    renderGraph();
+    renderInspector();
+    sendPreviewHighlight(false);
+    const card = pane.querySelector(`[data-node-id="${window.CSS.escape(node.id)}"]`);
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
   const logRun = (msg) => {
     runs.unshift({ ts: new Date().toLocaleTimeString(), msg });
     if (runs.length > 80) runs.length = 80;
@@ -479,7 +881,14 @@ function initWebUI() {
     meta.textContent = n.isGroup ? `ID: ${n.id}${n.props?.slug ? ` · #${n.props.slug}` : ''}` : `ID: ${n.id}${n.props?.target || n.props?.buttonTarget ? ` → #${n.props.target || n.props.buttonTarget}` : ''}`;
     card.append(meta);
 
-    card.onclick = (e) => { e.stopPropagation(); selectedId = n.id; renderGraph(); renderInspector(); };
+    card.onclick = (e) => {
+      e.stopPropagation();
+      selectedId = n.id;
+      syncToTab();
+      renderGraph();
+      renderInspector();
+      sendPreviewHighlight(true);
+    };
 
     if (n.isGroup) {
       const children = project.nodes.filter(c => c.parentId === n.id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -593,6 +1002,10 @@ function initWebUI() {
   function renderPreviewAndCode() {
     const out = compileWebUI(project);
     const frame = $('#wuPreviewFrame');
+    frame.onload = () => {
+      sendPreviewHighlight(false);
+      sendPickMode();
+    };
     frame.srcdoc = out.previewHtml;
     const stage = $('#wuPreviewStage');
     stage.classList.toggle('tablet', device === 'tablet');
@@ -713,6 +1126,9 @@ function initWebUI() {
   $('#wuZoomOut').onclick = () => { zoom = Math.max(0.6, +(zoom - 0.1).toFixed(2)); syncToTab(); renderGraph(); };
   $('#wuZoomIn').onclick = () => { zoom = Math.min(1.4, +(zoom + 0.1).toFixed(2)); syncToTab(); renderGraph(); };
   $('#wuSave').onclick = () => saveTab(activeTab());
+  $('#wuResetLayout').onclick = () => { resetLayout(); logRun('Reset Web UI dock layout to default.'); renderConsole(); };
+  $('#wuOutlineToggle').onclick = () => setOutline(!outlineOn);
+  $('#wuLiveSelectToggle').onclick = () => setLiveSelect(!liveSelectOn);
   $('#wuExportZip').onclick = () => exportSeparateFilesZip(null);
   $('#wuFixAll').onclick = () => {
     let cur = structuredClone(project);
@@ -783,11 +1199,19 @@ function initWebUI() {
     runDiagnostics: () => analyzeWebUI(project),
     loadTemplate: (id) => { const t = createWebUITemplate(id); t.id = project.id; t.name = project.name || t.name; commit(t, `Loaded template "${id}".`); return t; },
     fixAll: () => { $('#wuFixAll').click(); },
-    selectNode: (id) => { selectedId = id; syncToTab(); renderGraph(); renderInspector(); },
+    selectNode: (id) => { selectedId = id; syncToTab(); renderGraph(); renderInspector(); sendPreviewHighlight(true); },
+    movePanel,
+    setZoneMode,
+    resetLayout,
+    getLayout: () => structuredClone(layout),
+    setOutline,
+    setLiveSelect,
     setConsoleTab: (t) => { activeCon = t; renderConsole(); },
     setCodeTab: (t) => { activeCode = t; renderPreviewAndCode(); },
   };
 
+  renderDockLayout();
+  updateSelectionButtons();
   syncExportDropdown();
   renderAll();
 }
