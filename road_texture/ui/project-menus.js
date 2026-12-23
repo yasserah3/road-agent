@@ -150,6 +150,17 @@ const CSS = `
 .rta-man-toc a:hover,.rta-man-toc a.on{background:var(--panel-2);color:var(--blue-ink)}
 .rta-man-content{overflow:auto;padding-right:8px;font-size:12.5px;line-height:1.55}
 .rta-man-content h3{font-size:15px;margin:14px 0 6px;color:var(--blue-ink)}
+.rta-up-dl{display:grid;grid-template-columns:max-content 1fr;gap:5px 14px;margin:0;font-size:12.5px}
+.rta-up-dl dt{color:var(--muted)}
+.rta-up-dl dd{margin:0;word-break:break-all;color:var(--ink)}
+.rta-up-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+.rta-up-ask{border:1px solid rgba(251,191,36,.45);background:rgba(251,191,36,.08);border-radius:8px;padding:10px 12px;margin:8px 0}
+.rta-up-busy{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;border:1px solid rgba(56,189,248,.5);background:rgba(56,189,248,.1);margin:8px 0;font-size:12.5px}
+.rta-up-spin{width:14px;height:14px;border-radius:50%;border:2px solid rgba(125,211,252,.35);border-top-color:#7dd3fc;animation:rta-up-spin .9s linear infinite;flex:none}
+@keyframes rta-up-spin{to{transform:rotate(360deg)}}
+.rta-up-ok{color:#34d399;font-weight:600}
+.rta-up-bad{color:#f87171;font-weight:600}
+.rta-up-log{white-space:pre-wrap;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:10px;max-height:240px;overflow:auto;font:11.5px/1.45 ui-monospace,Menlo,monospace;color:var(--ink);margin:6px 0 0}
 @media(max-width:760px){.rta-q-grid{grid-template-columns:1fr 1fr}.rta-pref-row{grid-template-columns:1fr}.rta-man-wrap{grid-template-columns:1fr}}
 `;
 
@@ -815,39 +826,213 @@ function initProjectMenus() {
     }
   };
 
+  const REOPEN_PREF_KEY = 'rta.prefs.reopen';
+  const fmtWhen = (iso) => {
+    try { return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); }
+    catch { return iso || ''; }
+  };
+  let updating = false;
+
+  const loadModelTools = async (host) => {
+    const box = host.querySelector('[data-tools]');
+    if (!box) return;
+    let t;
+    try {
+      const r = await fetch('/api/agent/model3d/tools', { cache: 'no-store' });
+      if (!r.ok) throw new Error('server answered ' + r.status);
+      t = await r.json();
+    } catch (e) {
+      box.innerHTML = `<p style="margin:0;color:var(--muted)">Could not read model tools (${esc(e.message || e)}).</p>`;
+      return;
+    }
+    const ok = x => `<span class="rta-up-ok">${x}</span>`;
+    const bad = x => `<span class="rta-up-bad">${x}</span>`;
+    const running = t.install && t.install.state === 'running';
+    box.innerHTML = `
+      <dl class="rta-up-dl">
+        <dt>Sculta engine</dt><dd>${t.sculta ? ok('installed') + (t.sculta_version ? ' · ' + esc(t.sculta_version) : '') : bad('not installed')}</dd>
+        <dt>Texture canvas</dt><dd>${t.canvas ? ok('installed') : bad('not installed')}</dd>
+        <dt>Node.js</dt><dd>${t.node ? ok('found') + (t.node_version ? ' · ' + esc(t.node_version) : '') : bad('not found') + ' — install from <code>nodejs.org</code> first'}</dd>
+        <dt>Folder</dt><dd><code>${esc(t.folder || '')}</code></dd>
+      </dl>
+      <div class="rta-up-row">
+        <button type="button" class="btn${t.ready ? ' secondary' : ''}" data-tools-go style="width:auto;margin:0" ${t.node && !running ? '' : 'disabled'}>${t.ready ? 'Reinstall Sculta' : 'Install Sculta'}</button>
+        <span style="font-size:12px;color:var(--muted)">${t.ready ? 'Ready: the Agent builds models without restarting.' : 'Downloads the Sculta engine (~1 MB) and texture canvas. No restart needed.'}</span>
+      </div>
+      <div class="rta-up-busy" data-tools-busy role="status" aria-live="polite" ${running ? '' : 'hidden'}><span class="rta-up-spin" aria-hidden="true"></span><span data-tools-text>${esc(running ? t.install.text : '')}</span></div>
+      <p data-tools-result style="margin:4px 0 0;font-size:12px" ${t.install && t.install.state === 'error' ? '' : 'hidden'}>${t.install && t.install.state === 'error' ? bad(esc(t.install.text)) : ''}</p>
+    `;
+    const go = box.querySelector('[data-tools-go]');
+    const busy = box.querySelector('[data-tools-busy]');
+    const watch = async () => {
+      go.disabled = true;
+      busy.hidden = false;
+      for (let i = 0; i < 600 && host.isConnected; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        let cur;
+        try { cur = await (await fetch('/api/agent/model3d/tools', { cache: 'no-store' })).json(); } catch { continue; }
+        busy.querySelector('[data-tools-text]').textContent = (cur.install && cur.install.text) || 'Installing…';
+        if (cur.install && cur.install.state !== 'running') {
+          window.dispatchEvent(new Event('model-tools-changed'));
+          await loadModelTools(host);
+          return;
+        }
+      }
+    };
+    go.onclick = async () => {
+      go.disabled = true;
+      busy.hidden = false;
+      busy.querySelector('[data-tools-text]').textContent = 'Starting the install…';
+      try {
+        const r = await fetch('/api/agent/model3d/install', { method: 'POST' });
+        if (!r.ok) throw new Error('server answered ' + r.status);
+      } catch (e) {
+        busy.hidden = true;
+        go.disabled = false;
+        const res = box.querySelector('[data-tools-result]');
+        res.hidden = false;
+        res.innerHTML = bad('The install did not start: ' + esc(e.message || e));
+        return;
+      }
+      watch();
+    };
+    if (running) watch();
+  };
+
+  const runSystemUpdate = async (host, startedBefore) => {
+    const go = host.querySelector('[data-up-go]');
+    const ask = host.querySelector('[data-up-ask]');
+    const busy = host.querySelector('[data-up-busy]');
+    const text = host.querySelector('[data-up-text]');
+    const say = (t) => { busy.hidden = false; text.textContent = t; };
+    ask.hidden = true;
+    go.disabled = true;
+    say('Starting the update…');
+    try {
+      const r = await fetch('/api/about/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || ('server answered ' + r.status));
+    } catch (e) {
+      busy.hidden = true;
+      go.disabled = false;
+      const p = document.createElement('p');
+      p.className = 'rta-up-bad';
+      p.textContent = 'The update did not start: ' + (e.message || e);
+      go.parentElement.after(p);
+      return;
+    }
+    updating = true;
+    say('Stopping the server…');
+    const t0 = Date.now();
+    let down = false;
+    const tick = async () => {
+      let info = null;
+      try {
+        const r = await fetch('/api/about/update', { cache: 'no-store' });
+        if (r.ok) info = await r.json();
+      } catch { info = null; }
+      if (!info) {
+        if (!down) {
+          down = true;
+          say('Updating: git-update.bat is running in the Road Texture Agent window…');
+        }
+      } else if (info.started !== startedBefore) {
+        say('The server is back. Reloading…');
+        try { sessionStorage.setItem(REOPEN_PREF_KEY, 'update'); } catch {}
+        setTimeout(() => location.reload(), 400);
+        return;
+      } else if (down) {
+        say('Starting the server again…');
+      }
+      if (Date.now() - t0 > 20 * 60 * 1000) {
+        busy.hidden = false;
+        text.textContent = 'The server has not come back after 20 minutes. Look at the Road Texture Agent window for what happened.';
+        const sp = busy.querySelector('.rta-up-spin');
+        if (sp) sp.hidden = true;
+        updating = false;
+        return;
+      }
+      setTimeout(tick, 1000);
+    };
+    setTimeout(tick, 1200);
+  };
+
   const loadUpdatePane = async () => {
-    if (updLoaded) return;
+    if (updating) return;
     updLoaded = true;
     const host = prefsWin.querySelector('#rtaUpdateHost');
+    let info;
     try {
       const r = await fetch('/api/about/update', { cache: 'no-store' });
-      if (!r.ok) throw new Error('Update check unavailable');
-      const u = await r.json();
-      host.innerHTML = `
-        <div class="rta-pref-section">
-          <h4>System Updates</h4>
-          <p style="margin:0 0 10px;color:var(--muted)">Status: <b>${esc(u.status || u.message || 'Ready')}</b>${u.version ? ` · Version: <b>${esc(u.version)}</b>` : ''}</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn" id="rtaRunUpdateBtn" style="width:auto;margin:0">Check &amp; Install Update</button>
-          </div>
-          <pre id="rtaUpdateLog" style="margin:10px 0 0;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;max-height:180px;overflow:auto;font-size:11.5px;display:none"></pre>
-        </div>
-      `;
-      host.querySelector('#rtaRunUpdateBtn').onclick = async () => {
-        const log = host.querySelector('#rtaUpdateLog');
-        log.style.display = 'block';
-        log.textContent = 'Running update check…';
-        try {
-          const res = await fetch('/api/about/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-          const body = await res.json();
-          log.textContent = body.output || body.message || JSON.stringify(body, null, 2);
-        } catch (err) {
-          log.textContent = 'Update failed: ' + err.message;
-        }
-      };
-    } catch {
-      host.innerHTML = `<div class="rta-pref-section"><h4>System Updates</h4><p style="margin:0;color:var(--muted)">Current version: <b>${esc(document.getElementById('uiVersion')?.textContent || APP_VERSION_FALLBACK)}</b>. Local updater is idle.</p></div>`;
+      if (!r.ok) throw new Error('server answered ' + r.status);
+      info = await r.json();
+    } catch (e) {
+      host.innerHTML = `<div class="rta-pref-section"><h4>System Updates</h4><p style="margin:0;color:var(--muted)">The server did not answer (${esc(e.message || e)}). Start it with <code>python server.py</code>.</p></div>`;
+      return;
     }
+    if (updating) return;
+
+    const last = info.last;
+    const can = !!info.script && info.restartable && !info.running;
+    const why = !info.script
+      ? `<p class="rta-up-bad">git-update.bat was not found. Put it in the program folder (where <code>server.py</code> is) or a folder above it. Looked in:</p><ul>${(info.looked || []).map(l => `<li><code>${esc(l)}</code></li>`).join('')}</ul>`
+      : !info.restartable
+        ? '<p class="rta-up-bad">This server was not started with <code>python server.py</code>, so it cannot start itself again. Stop it, run the update, then start it yourself.</p>'
+        : info.running ? '<p style="color:var(--muted)">An update is already running.</p>' : '';
+
+    host.innerHTML = `
+      <div class="rta-pref-section">
+        <h4>System Updates &amp; Restart</h4>
+        <dl class="rta-up-dl">
+          <dt>Version</dt><dd>${esc(info.version || APP_VERSION_FALLBACK)}</dd>
+          <dt>Commit</dt><dd data-up-commit style="color:var(--muted)">Loading…</dd>
+          <dt>Update script</dt><dd>${info.script ? `<code>${esc(info.script)}</code>` : 'not found'}</dd>
+          <dt>Server running since</dt><dd>${info.started ? esc(fmtWhen(new Date(info.started * 1000).toISOString())) : '—'}</dd>
+        </dl>
+        ${why}
+        <p style="margin:10px 0 8px;color:var(--muted)">Update runs <code>git-update.bat</code>, stops the server, starts it again in a new window, and reloads this page automatically.</p>
+        <div class="rta-up-row">
+          <button type="button" class="btn" data-up-go style="width:auto;margin:0" ${can ? '' : 'disabled'}>Update and restart</button>
+        </div>
+        <div class="rta-up-ask" data-up-ask hidden>
+          <p style="margin:0 0 8px">The server stops for the update. Anything it is working on now (a generation, an export, a bake) stops too, and this page reloads when it is back.</p>
+          <div class="rta-up-row" style="margin:0">
+            <button type="button" class="btn" data-up-yes style="width:auto;margin:0">Stop, update and restart</button>
+            <button type="button" class="btn secondary" data-up-no style="width:auto;margin:0">Cancel</button>
+          </div>
+        </div>
+        <div class="rta-up-busy" data-up-busy role="status" aria-live="polite" hidden>
+          <span class="rta-up-spin" aria-hidden="true"></span>
+          <span data-up-text></span>
+        </div>
+      </div>
+      <div class="rta-pref-section">
+        <h4>Model Tools (Built-in Agent)</h4>
+        <div data-tools><p style="margin:0;color:var(--muted)">Checking…</p></div>
+      </div>
+      <div class="rta-pref-section">
+        <h4>Last Update</h4>
+        ${last
+          ? `<p style="margin:0 0 6px">${esc(fmtWhen(last.finished || last.at))} · ${last.ok ? '<span class="rta-up-ok">finished</span>' : `<span class="rta-up-bad">failed (exit code ${esc(last.code)})</span>`}${last.commit_before || last.commit_after ? ` · commit ${esc(last.commit_before || '?')} → ${esc(last.commit_after || '?')}${last.commit_before && last.commit_before === last.commit_after ? ' (no new changes)' : ''}` : ''}</p><pre class="rta-up-log">${esc(last.log || '(no output)')}</pre>`
+          : '<p style="margin:0;color:var(--muted)">No update has been run from here yet.</p>'}
+      </div>
+    `;
+    loadModelTools(host);
+    fetch('/api/about/stats', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        const g = d?.git;
+        const dd = host.querySelector('[data-up-commit]');
+        if (!dd) return;
+        if (!g) { dd.textContent = '—'; return; }
+        dd.style.color = '';
+        dd.innerHTML = `${esc(g.short || g.commit || '')}${g.branch ? ' on ' + esc(g.branch) : ''}${g.date ? ' · ' + esc(fmtWhen(g.date)) : ''}${g.subject ? `<br><span style="color:var(--muted)">${esc(g.subject)}</span>` : ''}`;
+      })
+      .catch(() => {});
+    const ask = host.querySelector('[data-up-ask]');
+    host.querySelector('[data-up-go]').onclick = () => { ask.hidden = false; ask.querySelector('[data-up-yes]').focus(); };
+    host.querySelector('[data-up-no]').onclick = () => { ask.hidden = true; host.querySelector('[data-up-go]').focus(); };
+    host.querySelector('[data-up-yes]').onclick = () => runSystemUpdate(host, info.started);
   };
 
   let lastHwFetchAt = 0;
@@ -1208,6 +1393,15 @@ function initProjectMenus() {
     setPreferences: persistPrefs,
     setGraphicsQuality: applyGraphicsQuality,
   };
+
+  // After an update & restart, automatically reopen Preferences on the Update tab to show the result
+  try {
+    const re = sessionStorage.getItem(REOPEN_PREF_KEY);
+    if (re) {
+      sessionStorage.removeItem(REOPEN_PREF_KEY);
+      openPreferences(re);
+    }
+  } catch {}
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initProjectMenus);
