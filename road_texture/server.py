@@ -1732,6 +1732,52 @@ def _dc_load_record(project_id: str) -> dict:
     return rec
 
 
+_GLB_TEX_SIZE_CACHE: dict[tuple[str, int, int], int] = {}
+
+
+def _glb_embedded_texture_bytes(fp: Path, st_mtime_ns: int, st_size: int) -> int:
+    """Read only the GLB JSON chunk header to sum exact embedded image bufferView byteLengths."""
+    key = (str(fp), st_mtime_ns, st_size)
+    cached = _GLB_TEX_SIZE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    tex_bytes = 0
+    try:
+        import struct
+        with fp.open("rb") as f:
+            hdr = f.read(12)
+            if len(hdr) == 12:
+                magic, _ver, _length = struct.unpack("<III", hdr)
+                if magic == 0x46546C67:  # b'glTF'
+                    ch_hdr = f.read(8)
+                    if len(ch_hdr) == 8:
+                        ch_len, ch_type = struct.unpack("<II", ch_hdr)
+                        # JSON chunk type = 0x4E4F534A, cap read at 32 MB for safety
+                        if ch_type == 0x4E4F534A and 0 < ch_len <= 33554432:
+                            gltf = json.loads(f.read(ch_len).decode("utf-8", errors="ignore"))
+                            bvs = gltf.get("bufferViews") or []
+                            seen_bv = set()
+                            for img in gltf.get("images") or []:
+                                if not isinstance(img, dict):
+                                    continue
+                                bv_idx = img.get("bufferView")
+                                if isinstance(bv_idx, int) and 0 <= bv_idx < len(bvs) and bv_idx not in seen_bv:
+                                    seen_bv.add(bv_idx)
+                                    bv = bvs[bv_idx]
+                                    if isinstance(bv, dict):
+                                        tex_bytes += max(0, int(bv.get("byteLength") or 0))
+                                elif isinstance(img.get("uri"), str) and img["uri"].startswith("data:"):
+                                    # base64 data URI inside JSON chunk
+                                    tex_bytes += int(len(img["uri"]) * 0.75)
+    except Exception:
+        tex_bytes = 0
+    tex_bytes = min(st_size, tex_bytes)
+    if len(_GLB_TEX_SIZE_CACHE) > 4096:
+        _GLB_TEX_SIZE_CACHE.clear()
+    _GLB_TEX_SIZE_CACHE[key] = tex_bytes
+    return tex_bytes
+
+
 def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
     models_b = 0
     textures_b = 0
@@ -1740,8 +1786,9 @@ def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
     data_b = 0
 
     model_exts = {".glb", ".gltf", ".fbx", ".obj", ".bin", ".udatasmith"}
-    tex_exts = {".png", ".jpg", ".jpeg", ".webp", ".ktx2", ".tif", ".tiff"}
+    tex_exts = {".png", ".jpg", ".jpeg", ".webp", ".ktx2", ".tif", ".tiff", ".bmp", ".tga", ".dds"}
     sky_exts = {".hdr", ".exr"}
+    seen_files: set[str] = set()
 
     def _scan_dir(d: Path, bucket: str | None = None):
         nonlocal models_b, textures_b, skies_b, webui_b, data_b
@@ -1750,8 +1797,13 @@ def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
         for root, _dirs, files in os.walk(d):
             for fn in files:
                 fp = Path(root) / fn
+                rp = str(fp)
+                if rp in seen_files:
+                    continue
+                seen_files.add(rp)
                 try:
-                    sz = fp.stat().st_size
+                    st = fp.stat()
+                    sz = st.st_size
                 except OSError:
                     continue
                 if bucket == "webui":
@@ -1761,7 +1813,11 @@ def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
                     data_b += sz
                     continue
                 ext = fp.suffix.lower()
-                if ext in model_exts:
+                if ext == ".glb":
+                    emb_tex = _glb_embedded_texture_bytes(fp, st.st_mtime_ns, sz)
+                    textures_b += emb_tex
+                    models_b += max(0, sz - emb_tex)
+                elif ext in model_exts:
                     models_b += sz
                 elif ext in sky_exts:
                     skies_b += sz
@@ -1781,6 +1837,15 @@ def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
         _scan_dir(OBJECTS)
         _scan_dir(WORK / "imported-scenes")
 
+    # Scan all texture, mask, decal, material package, and sky directories in WORK
+    _scan_dir(UPLOADS)
+    _scan_dir(ARTIFACTS)
+    _scan_dir(PACKAGES)
+    _scan_dir(BUILDINGS)
+    _scan_dir(WORK / "decals")
+    _scan_dir(WORK / "property-images")
+    _scan_dir(WORK / "coords")
+    _scan_dir(WORK / "large_areas")
     _scan_dir(WORK / "skies")
     _scan_dir(WORK / "webui-projects", bucket="webui")
     _scan_dir(WORK / "datacenter", bucket="data")
@@ -1790,12 +1855,21 @@ def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
     if WORK.is_dir():
         for fp in WORK.iterdir():
             if fp.is_file():
+                rp = str(fp)
+                if rp in seen_files:
+                    continue
+                seen_files.add(rp)
                 try:
-                    sz = fp.stat().st_size
+                    st = fp.stat()
+                    sz = st.st_size
                 except OSError:
                     continue
                 ext = fp.suffix.lower()
-                if ext in model_exts:
+                if ext == ".glb":
+                    emb_tex = _glb_embedded_texture_bytes(fp, st.st_mtime_ns, sz)
+                    textures_b += emb_tex
+                    models_b += max(0, sz - emb_tex)
+                elif ext in model_exts:
                     models_b += sz
                 elif ext in tex_exts:
                     textures_b += sz
