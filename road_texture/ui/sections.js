@@ -20,7 +20,7 @@
       ['Review', [/^Review/]]],
       right: [['Result', [/^Mask/, /^Layers/, /^Inspector/]]]},
     'pane-view3d': {left: [
-      ['Scene', [/^Independent imported scene/, /^3D scene/, /^Assets/, /^Scene assets/, /^Linked HTML/, /^Layout surfaces/, /^Plants/, /^Parallax/, /^Decals/, /^Traffic/, /^Project levels/]],
+      ['Scene', [/^Project workspace/, /^Independent imported scene/, /^3D scene/, /^Assets/, /^Scene assets/, /^Linked HTML/, /^Layout surfaces/, /^Plants/, /^Parallax/, /^Decals/, /^Traffic/, /^Project levels/]],
       ['Light & sky', [/^Sky/, /^Time of day/, /^Weather/, /^Light/, /^Baked light/, /^Baked ERT/, /^Reflection/, /^Look/]],
       ['View & render', [/^View/, /^Ground plane/, /^Render/, /^Photo render/]],
       ['Export', [/^Export$/]]]},

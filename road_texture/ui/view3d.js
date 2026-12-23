@@ -5747,7 +5747,166 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
     await useSky(id);
     return { time, id: SKY.id, sun: hdri && time === 'hdri' ? { ...hdriSun(hdri), sharp: hdri.sun.sharp, Y: hdri.sun.Y } : null,
              scale: hdri ? hdri.scale : null, exposure: renderer.toneMappingExposure, skies: skyList.map(e => e.id) };
-  } };
+  },
+  setGraphicsQuality: (level = 'high') => {
+    const presets = {
+      low:        { dpr: 0.75, shadowQ: 'low',    mirror: false, sharp: false, heavyLod: true  },
+      medium:     { dpr: 1.0,  shadowQ: 'medium', mirror: false, sharp: true,  heavyLod: true  },
+      high:       { dpr: 1.5,  shadowQ: 'high',   mirror: true,  sharp: true,  heavyLod: true  },
+      extra_high: { dpr: 2.0,  shadowQ: 'ultra',  mirror: true,  sharp: true,  heavyLod: false },
+    };
+    const key = presets[level] ? level : 'high';
+    const cfg = presets[key];
+    const dpr = Math.min(window.devicePixelRatio || 1, cfg.dpr);
+    if (renderer) {
+      renderer.setPixelRatio(dpr);
+      if (composer?.setPixelRatio) composer.setPixelRatio(dpr);
+    }
+    LIGHT.shadowQ = cfg.shadowQ;
+    LIGHT.mirror = cfg.mirror;
+    VIEW.sharp = cfg.sharp;
+    VIEW.heavyLod = cfg.heavyLod;
+    if ($('#shadowQuality')) $('#shadowQuality').value = cfg.shadowQ;
+    if ($('#liveMirror')) $('#liveMirror').checked = cfg.mirror;
+    if ($('#viewSharp')) $('#viewSharp').checked = cfg.sharp;
+    if ($('#viewHeavyLod')) $('#viewHeavyLod').checked = cfg.heavyLod;
+    try { saveLight(); } catch (_) {}
+    try { localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); } catch (_) {}
+    try { showLight(); applyShadowQuality(); applyWet(); } catch (_) {}
+    accDirty = true;
+    try { resize(); } catch (_) {}
+    return { level: key, dpr: +dpr.toFixed(2), shadowQ: cfg.shadowQ, mirror: cfg.mirror, sharp: cfg.sharp, heavyLod: cfg.heavyLod };
+  },
+  analyzeScene: () => {
+    const root = world || scene;
+    const byObj = new Map();
+    const globalGeoms = new Set();
+    const globalTex = new Set();
+    const texBytes = (t) => {
+      if (!t || !t.isTexture) return 0;
+      const img = t.image;
+      const w = img?.videoWidth || img?.naturalWidth || img?.width || 0;
+      const h = img?.videoHeight || img?.naturalHeight || img?.height || 0;
+      if (!w || !h) return 0;
+      return Math.round(w * h * 4 * (t.generateMipmaps === false ? 1 : 1.333));
+    };
+    const geomBytes = (g) => {
+      if (!g) return 0;
+      let b = 0;
+      if (g.index?.array?.byteLength) b += g.index.array.byteLength;
+      if (g.attributes) {
+        for (const attr of Object.values(g.attributes)) {
+          if (attr?.array?.byteLength) b += attr.array.byteLength;
+        }
+      }
+      return b;
+    };
+    const logicalOwner = (mesh) => {
+      let cur = mesh;
+      let best = null;
+      while (cur && cur !== root && cur !== scene) {
+        if (cur.userData?.layerName || cur.userData?.objectName || cur.userData?.label || cur.userData?.part) {
+          best = cur;
+        }
+        if (cur.parent === root || cur.parent === scene) {
+          if (!best) best = cur;
+          break;
+        }
+        cur = cur.parent;
+      }
+      const target = best || mesh;
+      const key = target.userData?.layerId || target.userData?.objectId || target.uuid;
+      const name = target.userData?.layerName || target.userData?.objectName || target.userData?.label || target.name || target.userData?.part || mesh.name || `Mesh (${mesh.id})`;
+      return { key, name, kind: mesh.isInstancedMesh ? 'InstancedMesh' : (target.isGroup ? 'Group' : 'Mesh') };
+    };
+    let totalTris = 0, totalVerts = 0, totalMeshes = 0;
+    if (root) {
+      root.traverse(o => {
+        if (!o.isMesh || !o.geometry) return;
+        const inst = o.isInstancedMesh ? Math.max(1, o.count || 1) : 1;
+        const g = o.geometry;
+        const posCount = g.attributes?.position?.count || 0;
+        const triCount = Math.round(((g.index ? g.index.count : posCount) / 3) * inst);
+        const vertCount = posCount * inst;
+        totalTris += triCount;
+        totalVerts += vertCount;
+        totalMeshes++;
+        const owner = logicalOwner(o);
+        let rec = byObj.get(owner.key);
+        if (!rec) {
+          rec = { id: owner.key, name: owner.name, kind: owner.kind, visible: o.visible, meshes: 0, tris: 0, polygons: 0, vertices: 0, geomBytes: 0, texBytes: 0, _geoms: new Set(), _texs: new Set() };
+          byObj.set(owner.key, rec);
+        }
+        rec.meshes += 1;
+        rec.tris += triCount;
+        rec.polygons += triCount;
+        rec.vertices += vertCount;
+        rec.visible = rec.visible || o.visible;
+        if (!rec._geoms.has(g.uuid)) {
+          rec._geoms.add(g.uuid);
+          rec.geomBytes += geomBytes(g);
+        }
+        globalGeoms.add(g);
+        for (const m of [].concat(o.material || [])) {
+          if (!m) continue;
+          for (const v of Object.values(m)) {
+            if (v && v.isTexture) {
+              globalTex.add(v);
+              if (!rec._texs.has(v.uuid)) {
+                rec._texs.add(v.uuid);
+                rec.texBytes += texBytes(v);
+              }
+            }
+          }
+        }
+      });
+    }
+    let totalGeomBytes = 0, totalTexBytes = 0;
+    globalGeoms.forEach(g => { totalGeomBytes += geomBytes(g); });
+    globalTex.forEach(t => { totalTexBytes += texBytes(t); });
+    const objects = [...byObj.values()].map(r => {
+      const memBytes = r.geomBytes + r.texBytes;
+      return {
+        id: r.id,
+        name: r.name,
+        kind: r.kind,
+        visible: r.visible,
+        meshes: r.meshes,
+        polygons: r.polygons,
+        tris: r.tris,
+        vertices: r.vertices,
+        sharePct: totalTris > 0 ? +((r.tris / totalTris) * 100).toFixed(1) : 0,
+        memMb: +(memBytes / 1048576).toFixed(2),
+        gpuMb: +((r.geomBytes + r.texBytes) / 1048576).toFixed(2),
+      };
+    }).sort((a, b) => b.tris - a.tris);
+    let gpuRenderer = 'WebGL';
+    try {
+      const gl = renderer?.getContext?.();
+      const ext = gl?.getExtension?.('WEBGL_debug_renderer_info');
+      if (ext) gpuRenderer = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || gpuRenderer;
+    } catch (_) {}
+    return {
+      hasScene: !!(world && totalMeshes > 0),
+      totalPolygons: totalTris,
+      totalTris,
+      totalVertices: totalVerts,
+      totalMeshes,
+      totalObjects: objects.length,
+      drawCalls: renderer?.info?.render?.calls ?? 0,
+      geometries: renderer?.info?.memory?.geometries ?? globalGeoms.size,
+      textures: renderer?.info?.memory?.textures ?? globalTex.size,
+      totalGeomMb: +(totalGeomBytes / 1048576).toFixed(2),
+      totalTexMb: +(totalTexBytes / 1048576).toFixed(2),
+      totalGpuMb: +((totalGeomBytes + totalTexBytes) / 1048576).toFixed(2),
+      pixelRatio: renderer ? +renderer.getPixelRatio().toFixed(2) : 1,
+      shadowQuality: LIGHT.shadowQ || 'medium',
+      gpuRenderer,
+      objects,
+    };
+  },
+  getCameraState: () => camera && controls ? { pos: camera.position.toArray(), target: controls.target.toArray() } : null,
+  };
 
 function applyEditorLevelLightingRules(rules){
   const allowedTimes=Array.isArray(rules?.times)?new Set(rules.times):null;

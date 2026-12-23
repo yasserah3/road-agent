@@ -1453,6 +1453,231 @@ async def export_webui_zip(req: Request):
     )
 
 
+# ------------------------------------------------------------------ Unified Projects, Preferences & Live System Metrics
+_CPU_PREV = {"idle": 0, "total": 0}
+
+
+def _folder_size_bytes(path: Path) -> int:
+    total = 0
+    if not path.exists():
+        return 0
+    for root, _dirs, files in os.walk(path):
+        for fn in files:
+            try:
+                total += (Path(root) / fn).stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _read_gpu_info():
+    import subprocess
+    gpus = []
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
+            stderr=subprocess.DEVNULL,
+            timeout=1.5,
+            text=True,
+        )
+        for idx, line in enumerate(out.strip().splitlines()):
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 4:
+                gpus.append({
+                    "index": idx,
+                    "name": parts[0],
+                    "util_pct": float(parts[1] or 0),
+                    "mem_used_mb": float(parts[2] or 0),
+                    "mem_total_mb": float(parts[3] or 0),
+                })
+    except Exception:
+        pass
+    return gpus
+
+
+def _read_system_metrics():
+    import shutil
+    cpu_count = os.cpu_count() or 4
+    cpu_pct = 0.0
+    ram_total_mb = 0.0
+    ram_used_mb = 0.0
+    proc_rss_mb = 0.0
+    try:
+        import psutil  # type: ignore
+        cpu_pct = float(psutil.cpu_percent(interval=None))
+        vm = psutil.virtual_memory()
+        ram_total_mb = round(vm.total / 1048576.0, 1)
+        ram_used_mb = round(vm.used / 1048576.0, 1)
+        proc_rss_mb = round(psutil.Process(os.getpid()).memory_info().rss / 1048576.0, 1)
+    except Exception:
+        # Lightweight /proc fallback on Linux
+        try:
+            with open("/proc/stat", "r", encoding="utf-8") as f:
+                parts = f.readline().split()[1:]
+                vals = [int(x) for x in parts[:8]]
+                idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+                total = sum(vals)
+                if _CPU_PREV["total"] > 0 and total > _CPU_PREV["total"]:
+                    d_total = total - _CPU_PREV["total"]
+                    d_idle = idle - _CPU_PREV["idle"]
+                    cpu_pct = round(max(0.0, min(100.0, 100.0 * (1.0 - d_idle / max(1, d_total)))), 1)
+                _CPU_PREV["idle"] = idle
+                _CPU_PREV["total"] = total
+        except Exception:
+            try:
+                load1 = os.getloadavg()[0]
+                cpu_pct = round(min(100.0, (load1 / max(1, cpu_count)) * 100.0), 1)
+            except Exception:
+                cpu_pct = 0.0
+        try:
+            mem = {}
+            with open("/proc/meminfo", "r", encoding="utf-8") as f:
+                for line in f:
+                    k, v = line.split(":", 1)
+                    mem[k.strip()] = int(v.strip().split()[0])
+            ram_total_mb = round(mem.get("MemTotal", 0) / 1024.0, 1)
+            avail = mem.get("MemAvailable", mem.get("MemFree", 0))
+            ram_used_mb = round(max(0, mem.get("MemTotal", 0) - avail) / 1024.0, 1)
+        except Exception:
+            pass
+        try:
+            with open("/proc/self/status", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        proc_rss_mb = round(int(line.split()[1]) / 1024.0, 1)
+                        break
+        except Exception:
+            pass
+
+    disk = shutil.disk_usage(str(WORK if WORK.exists() else Path.cwd()))
+    work_mb = round(_folder_size_bytes(WORK) / 1048576.0, 2)
+    gpus = _read_gpu_info()
+    return {
+        "ts": time.time(),
+        "cpu_count": cpu_count,
+        "cpu_pct": round(cpu_pct, 1),
+        "ram_used_mb": ram_used_mb,
+        "ram_total_mb": ram_total_mb,
+        "proc_rss_mb": proc_rss_mb,
+        "disk_path": str(WORK.resolve()),
+        "disk_total_gb": round(disk.total / 1073741824.0, 1),
+        "disk_used_gb": round(disk.used / 1073741824.0, 1),
+        "disk_free_gb": round(disk.free / 1073741824.0, 1),
+        "work_mb": work_mb,
+        "gpus": gpus,
+    }
+
+
+def _default_preferences():
+    return {
+        "theme": "midnight-cyan",
+        "uiScale": 100,
+        "graphicsQuality": "high",
+        "gpuDevice": "auto",
+        "cpuThreads": os.cpu_count() or 4,
+        "memoryLimitMb": 4096,
+        "vramLimitMb": 2048,
+        "diskQuotaGb": 20,
+        "diskPath": str(WORK.resolve()),
+    }
+
+
+@app.get("/api/system/metrics")
+def get_system_metrics():
+    return _read_system_metrics()
+
+
+@app.get("/api/preferences")
+def get_preferences():
+    prefs = _default_preferences()
+    path = WORK / "preferences.json"
+    if path.is_file():
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                prefs.update(saved)
+        except Exception:
+            pass
+    return {"preferences": prefs, "hardware": _read_system_metrics()}
+
+
+@app.post("/api/preferences")
+async def save_preferences(req: Request):
+    body = await req.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Invalid preferences payload")
+    prefs = _default_preferences()
+    path = WORK / "preferences.json"
+    if path.is_file():
+        try:
+            prev = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(prev, dict):
+                prefs.update(prev)
+        except Exception:
+            pass
+    prefs.update(body)
+    WORK.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+    return {"ok": True, "preferences": prefs}
+
+
+@app.get("/api/projects")
+def list_full_projects():
+    folder = WORK / "projects"
+    if not folder.is_dir():
+        return {"projects": []}
+    out = []
+    for p in sorted(folder.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            out.append({
+                "id": doc.get("id") or p.stem,
+                "name": doc.get("name") or p.stem,
+                "updated_at": doc.get("updated_at") or "",
+                "active_tab": doc.get("active_tab") or "view3d",
+                "imported_scene_id": doc.get("imported_scene_id") or "",
+                "size_bytes": p.stat().st_size,
+                "tabs": list((doc.get("tabs") or {}).keys()),
+            })
+        except Exception:
+            continue
+    return {"projects": out}
+
+
+@app.get("/api/projects/{pid}")
+def get_full_project(pid: str):
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(pid))[:64]
+    path = WORK / "projects" / f"{safe}.json"
+    if not path.is_file():
+        raise HTTPException(404, "Project not found")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@app.post("/api/projects")
+async def save_full_project(req: Request):
+    body = await req.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Invalid project payload")
+    raw_id = body.get("id") or f"proj_{uuid.uuid4().hex[:8]}"
+    pid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(raw_id))[:64] or f"proj_{uuid.uuid4().hex[:8]}"
+    body["id"] = pid
+    body["name"] = str(body.get("name") or "Untitled Project").strip()[:120] or "Untitled Project"
+    body["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    folder = WORK / "projects"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{pid}.json").write_text(json.dumps(body, indent=2), encoding="utf-8")
+    return {"ok": True, "id": pid, "name": body["name"], "updated_at": body["updated_at"]}
+
+
+@app.delete("/api/projects/{pid}")
+def delete_full_project(pid: str):
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(pid))[:64]
+    path = WORK / "projects" / f"{safe}.json"
+    if path.is_file():
+        path.unlink()
+    return {"ok": True, "id": safe}
+
+
 @app.delete("/api/objects/{oid}")
 def delete_object(oid: str):
     import uuid
