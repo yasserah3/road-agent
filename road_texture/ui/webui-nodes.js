@@ -509,8 +509,9 @@ ${revealNode ? `.wu-reveal { animation: wuReveal ${revealNode.props?.durationMs 
   const nodeLabelMap = JSON.stringify(Object.fromEntries(nodes.map(n => [n.id, NODE_TYPE_MAP[n.type]?.label || n.type])));
   const previewBridge = `<style>
 body.wu-pick-active, body.wu-pick-active * { cursor: crosshair !important; }
+[data-wu-node], main [id], footer [id] { scroll-margin-top: 84px; }
 #wuSelOverlay, #wuHoverOverlay {
-  position: fixed; pointer-events: none; z-index: 9999; border-radius: 6px; transition: top .08s ease, left .08s ease, width .08s ease, height .08s ease;
+  position: absolute; pointer-events: none; z-index: 40; border-radius: 6px; box-sizing: border-box;
 }
 #wuSelOverlay {
   border: 2px solid #34f5c5;
@@ -525,6 +526,7 @@ body.wu-pick-active, body.wu-pick-active * { cursor: crosshair !important; }
 #wuHoverOverlay {
   border: 2px dashed #38bdf8;
   background: rgba(56,189,248,.08);
+  z-index: 45;
 }
 #wuHoverOverlay span { background: #38bdf8; color: #031926; }
 </style>
@@ -554,17 +556,29 @@ body.wu-pick-active, body.wu-pick-active * { cursor: crosshair !important; }
     }
     return null;
   };
+  const isPinned = (el) => {
+    let cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const pos = getComputedStyle(cur).position;
+      if (pos === 'fixed' || pos === 'sticky') return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
   const placeBox = (box, tag, el, nodeId) => {
     if (!el || !nodeId) { box.hidden = true; return; }
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) { box.hidden = true; return; }
+    const pinned = isPinned(el);
     box.hidden = false;
-    box.style.left = Math.max(0, r.left - 2) + 'px';
-    box.style.top = Math.max(0, r.top - 2) + 'px';
+    box.style.position = pinned ? 'fixed' : 'absolute';
+    box.style.zIndex = pinned ? '9999' : '40';
+    box.style.left = ((pinned ? r.left : r.left + window.scrollX) - 2) + 'px';
+    box.style.top = ((pinned ? r.top : r.top + window.scrollY) - 2) + 'px';
     box.style.width = (r.width + 4) + 'px';
     box.style.height = (r.height + 4) + 'px';
     tag.textContent = (labels[nodeId] || 'Node') + ' · #' + nodeId;
-    tag.style.top = r.top < 26 ? '2px' : '-22px';
+    tag.style.top = (pinned && r.top < 26) ? '2px' : '-22px';
   };
   const refreshSel = () => {
     if (!showOutline || !activeNodeId) { selBox.hidden = true; return; }
@@ -591,8 +605,10 @@ body.wu-pick-active, body.wu-pick-active * { cursor: crosshair !important; }
     }
   });
 
-  window.addEventListener('scroll', refreshSel, true);
   window.addEventListener('resize', refreshSel);
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(refreshSel).observe(document.body);
+  }
 
   document.addEventListener('pointermove', (e) => {
     if (!pickMode) return;
