@@ -1778,11 +1778,11 @@ def _glb_embedded_texture_bytes(fp: Path, st_mtime_ns: int, st_size: int) -> int
     return tex_bytes
 
 
-def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
+def _dc_estimate_sizes(project_id: str, scene_id: str = "", sky_ids: str = "", webui_bytes: int = 0) -> dict:
     models_b = 0
     textures_b = 0
     skies_b = 0
-    webui_b = 0
+    webui_b = max(0, int(webui_bytes or 0))
     data_b = 0
 
     model_exts = {".glb", ".gltf", ".fbx", ".obj", ".bin", ".udatasmith"}
@@ -1790,93 +1790,125 @@ def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
     sky_exts = {".hdr", ".exr"}
     seen_files: set[str] = set()
 
-    def _scan_dir(d: Path, bucket: str | None = None):
+    def _add_file(fp: Path, bucket: str | None = None):
         nonlocal models_b, textures_b, skies_b, webui_b, data_b
+        if not fp.is_file():
+            return
+        rp = str(fp)
+        if rp in seen_files:
+            return
+        seen_files.add(rp)
+        try:
+            st = fp.stat()
+            sz = st.st_size
+        except OSError:
+            return
+        if bucket == "webui":
+            webui_b += sz
+            return
+        if bucket == "data":
+            data_b += sz
+            return
+        if bucket == "sky":
+            skies_b += sz
+            return
+        ext = fp.suffix.lower()
+        if ext == ".glb":
+            emb_tex = _glb_embedded_texture_bytes(fp, st.st_mtime_ns, sz)
+            textures_b += emb_tex
+            models_b += max(0, sz - emb_tex)
+        elif ext in model_exts:
+            models_b += sz
+        elif ext in sky_exts:
+            skies_b += sz
+        elif ext in tex_exts:
+            textures_b += sz
+        else:
+            data_b += sz
+
+    def _scan_dir(d: Path, bucket: str | None = None):
         if not d.exists():
             return
         for root, _dirs, files in os.walk(d):
             for fn in files:
-                fp = Path(root) / fn
-                rp = str(fp)
-                if rp in seen_files:
-                    continue
-                seen_files.add(rp)
-                try:
-                    st = fp.stat()
-                    sz = st.st_size
-                except OSError:
-                    continue
-                if bucket == "webui":
-                    webui_b += sz
-                    continue
-                if bucket == "data":
-                    data_b += sz
-                    continue
-                ext = fp.suffix.lower()
-                if ext == ".glb":
-                    emb_tex = _glb_embedded_texture_bytes(fp, st.st_mtime_ns, sz)
-                    textures_b += emb_tex
-                    models_b += max(0, sz - emb_tex)
-                elif ext in model_exts:
-                    models_b += sz
-                elif ext in sky_exts:
-                    skies_b += sz
-                elif ext in tex_exts:
-                    textures_b += sz
-                else:
-                    data_b += sz
+                _add_file(Path(root) / fn, bucket=bucket)
 
+    safe_pid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(project_id or "default"))[:64] or "default"
+
+    # 1. Project & Data Center metadata files ONLY for this project
+    proj_file = WORK / "projects" / f"{safe_pid}.json"
+    if proj_file.is_file():
+        _add_file(proj_file, bucket="data")
+        if not scene_id:
+            try:
+                pdoc = json.loads(proj_file.read_text(encoding="utf-8"))
+                scene_id = str(pdoc.get("imported_scene_id") or "")
+            except Exception:
+                pass
+    _add_file(_dc_project_file(safe_pid), bucket="data")
+
+    # 2. Active 3D scene ONLY (never scan other scenes or global uploads/artifacts/coords)
     if scene_id:
         safe_s = re.sub(r"[^a-zA-Z0-9_-]", "_", str(scene_id))[:64]
         sc_dir = WORK / "imported-scenes" / safe_s
         if sc_dir.is_dir():
+            # Scan this scene's directory (models, cached textures, layout surfaces, scene.json)
             _scan_dir(sc_dir)
-        else:
-            _scan_dir(OBJECTS)
-    else:
-        _scan_dir(OBJECTS)
-        _scan_dir(WORK / "imported-scenes")
-
-    # Scan all texture, mask, decal, material package, and sky directories in WORK
-    _scan_dir(UPLOADS)
-    _scan_dir(ARTIFACTS)
-    _scan_dir(PACKAGES)
-    _scan_dir(BUILDINGS)
-    _scan_dir(WORK / "decals")
-    _scan_dir(WORK / "property-images")
-    _scan_dir(WORK / "coords")
-    _scan_dir(WORK / "large_areas")
-    _scan_dir(WORK / "skies")
-    _scan_dir(WORK / "webui-projects", bucket="webui")
-    _scan_dir(WORK / "datacenter", bucket="data")
-    _scan_dir(WORK / "projects", bucket="data")
-
-    # Add top-level generated road textures/masks in WORK
-    if WORK.is_dir():
-        for fp in WORK.iterdir():
-            if fp.is_file():
-                rp = str(fp)
-                if rp in seen_files:
-                    continue
-                seen_files.add(rp)
+            # If the scene references OBJECTS/<oid> without baked GLBs inside sc_dir, count only those unique referenced objects
+            has_baked_glb = any(sc_dir.rglob("*.glb"))
+            sc_json = sc_dir / "scene.json"
+            if sc_json.is_file():
                 try:
-                    st = fp.stat()
-                    sz = st.st_size
-                except OSError:
-                    continue
-                ext = fp.suffix.lower()
-                if ext == ".glb":
-                    emb_tex = _glb_embedded_texture_bytes(fp, st.st_mtime_ns, sz)
-                    textures_b += emb_tex
-                    models_b += max(0, sz - emb_tex)
-                elif ext in model_exts:
-                    models_b += sz
-                elif ext in tex_exts:
-                    textures_b += sz
-                elif ext in sky_exts:
-                    skies_b += sz
+                    sdoc = json.loads(sc_json.read_text(encoding="utf-8"))
+                    ref_oids: set[str] = set()
+                    for it in sdoc.get("items") or []:
+                        if isinstance(it, dict) and it.get("object_id"):
+                            ref_oids.add(str(it["object_id"]))
+                    for fg in sdoc.get("foliage") or []:
+                        if isinstance(fg, dict) and fg.get("object_id"):
+                            ref_oids.add(str(fg["object_id"]))
+                    if not has_baked_glb:
+                        for oid in ref_oids:
+                            safe_o = re.sub(r"[^a-zA-Z0-9_-]", "_", oid)[:64]
+                            _scan_dir(OBJECTS / safe_o)
+                    # Count only property images belonging to objects in this scene
+                    prop_dir = WORK / "property-images"
+                    if prop_dir.is_dir() and ref_oids:
+                        for oid in ref_oids:
+                            safe_o = re.sub(r"[^a-zA-Z0-9_-]", "_", oid)[:64]
+                            obj_meta = OBJECTS / safe_o / "meta.json"
+                            if obj_meta.is_file():
+                                try:
+                                    mtxt = obj_meta.read_text(encoding="utf-8", errors="ignore")
+                                    for img_id in re.findall(r'"([a-f0-9]{12,32})"', mtxt):
+                                        for ext in (".jpg", ".jpeg", ".png", ".webp"):
+                                            cand = prop_dir / f"{img_id}{ext}"
+                                            if cand.is_file():
+                                                _add_file(cand)
+                                except Exception:
+                                    pass
+                except Exception:
+                    pass
+
+    # 3. Skies ONLY for HDRIs selected in this project's export settings
+    if sky_ids:
+        selected_skies = [s.strip() for s in str(sky_ids).split(",") if s.strip() and s.strip() != "physical"]
+        skies_root = WORK / "skies"
+        if skies_root.is_dir():
+            for sid in selected_skies:
+                safe_sky = re.sub(r"[^a-zA-Z0-9_-]", "_", sid)[:64]
+                sky_sub = skies_root / safe_sky
+                if sky_sub.is_dir():
+                    _scan_dir(sky_sub, bucket="sky")
                 else:
-                    data_b += sz
+                    for fp in skies_root.glob(f"{safe_sky}.*"):
+                        if fp.suffix.lower() in sky_exts:
+                            _add_file(fp, bucket="sky")
+
+    # 4. Web UI file ONLY if linked to this project
+    webui_proj_file = WORK / "webui-projects" / f"{safe_pid}.json"
+    if webui_proj_file.is_file() and webui_b == 0:
+        _add_file(webui_proj_file, bucket="webui")
 
     total_proj_b = models_b + textures_b + skies_b + webui_b + data_b
     # Viewer runtime overhead (~1.4 MB for desktop Three.js + UI, ~0.85 MB for mobile)
@@ -1908,9 +1940,9 @@ def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
 
 
 @app.get("/api/datacenter/summary")
-def datacenter_summary(project_id: str = "default", scene_id: str = ""):
+def datacenter_summary(project_id: str = "default", scene_id: str = "", sky_ids: str = "", webui_bytes: int = 0):
     rec = _dc_load_record(project_id)
-    sizes = _dc_estimate_sizes(project_id, scene_id)
+    sizes = _dc_estimate_sizes(project_id, scene_id, sky_ids=sky_ids, webui_bytes=webui_bytes)
     return {"ok": True, "record": rec, "sizes": sizes}
 
 

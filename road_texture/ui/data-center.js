@@ -540,13 +540,40 @@ function initDataCenter() {
     } catch {}
   };
 
+  const getSelectedSkyIds = () => {
+    const ids = [];
+    document.querySelectorAll('#webSkyChoices input[type="checkbox"]:checked').forEach(cb => {
+      const v = cb.value || cb.dataset.skyId || '';
+      if (v && v !== 'physical') ids.push(v);
+    });
+    return ids.join(',');
+  };
+
+  const getActiveWebUIBytes = () => {
+    try {
+      const p = window.rtaWebUI?.getProject?.();
+      if (!p) return 0;
+      return new Blob([JSON.stringify(p)]).size;
+    } catch { return 0; }
+  };
+
   const refreshAll = async () => {
     const pid = activeProjectId();
     const sid = activeSceneId();
+    const skyIds = getSelectedSkyIds();
+    const webuiBytes = getActiveWebUIBytes();
     const badge = host.querySelector('#dcProjectBadge');
     if (badge) badge.textContent = `Project: ${activeProjectName()}`;
+    const note = host.querySelector('#dcProjSizeNote');
+    if (note) note.textContent = sid ? `Scoped to active project (scene ${sid})` : 'Scoped to active project only';
     try {
-      const r = await fetch(`/api/datacenter/summary?project_id=${encodeURIComponent(pid)}&scene_id=${encodeURIComponent(sid)}`);
+      const qs = new URLSearchParams({
+        project_id: pid,
+        scene_id: sid,
+        sky_ids: skyIds,
+        webui_bytes: String(webuiBytes),
+      });
+      const r = await fetch(`/api/datacenter/summary?${qs.toString()}`);
       if (r.ok) {
         const d = await r.json();
         if (d.record) record = d.record;
