@@ -646,15 +646,18 @@ function initProjectMenus() {
   makeDraggable(prefsWin, prefsWin.querySelector('#rtaPrefsDrag'));
   prefsWin.querySelector('#rtaPrefsClose').onclick = () => { prefsWin.hidden = true; };
 
-  let manualLoaded = false, sysLoaded = false, updLoaded = false;
+  let manualLoaded = false, sysLoaded = false, updLoaded = false, prefControlsBuilt = false;
 
-  const renderPrefControls = () => {
+  const ensurePrefControlsBuilt = () => {
+    if (prefControlsBuilt) return;
+    prefControlsBuilt = true;
+
     const tGrid = prefsWin.querySelector('#rtaThemeGrid');
     tGrid.replaceChildren();
     for (const [id, th] of Object.entries(UI_THEMES)) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'rta-theme-card' + (prefs.theme === id ? ' active' : '');
+      btn.className = 'rta-theme-card';
       btn.dataset.themeId = id;
       btn.innerHTML = `
         <div class="rta-theme-swatches">${th.swatches.map(c => `<i style="background:${c}"></i>`).join('')}</div>
@@ -670,7 +673,7 @@ function initProjectMenus() {
     for (const q of QUALITY_LEVELS) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'rta-q-btn' + (prefs.graphicsQuality === q.id ? ' active' : '');
+      btn.className = 'rta-q-btn';
       btn.dataset.quality = q.id;
       btn.innerHTML = `<strong>${q.label}</strong><small>${q.desc}</small>`;
       btn.onclick = () => {
@@ -684,8 +687,6 @@ function initProjectMenus() {
     }
 
     const sc = prefsWin.querySelector('#rtaUiScale');
-    sc.value = String(prefs.uiScale || 100);
-    prefsWin.querySelector('#rtaUiScaleVal').textContent = `${prefs.uiScale || 100}%`;
     sc.oninput = () => {
       prefs.uiScale = Number(sc.value);
       prefsWin.querySelector('#rtaUiScaleVal').textContent = `${prefs.uiScale}%`;
@@ -694,37 +695,61 @@ function initProjectMenus() {
     sc.onchange = () => persistPrefs({ uiScale: Number(sc.value) });
 
     const gpuSel = prefsWin.querySelector('#rtaPrefGpu');
-    gpuSel.value = prefs.gpuDevice || 'auto';
     gpuSel.onchange = () => persistPrefs({ gpuDevice: gpuSel.value });
+
+    const cpuSl = prefsWin.querySelector('#rtaPrefCpu');
+    cpuSl.oninput = () => { prefsWin.querySelector('#rtaPrefCpuVal').textContent = `${cpuSl.value} / ${cpuSl.max} cores`; };
+    cpuSl.onchange = () => persistPrefs({ cpuThreads: Number(cpuSl.value) });
+
+    const memSl = prefsWin.querySelector('#rtaPrefMem');
+    memSl.oninput = () => { prefsWin.querySelector('#rtaPrefMemVal').textContent = `${memSl.value} MB`; };
+    memSl.onchange = () => persistPrefs({ memoryLimitMb: Number(memSl.value) });
+
+    const vramSl = prefsWin.querySelector('#rtaPrefVram');
+    vramSl.oninput = () => { prefsWin.querySelector('#rtaPrefVramVal').textContent = `${vramSl.value} MB`; };
+    vramSl.onchange = () => persistPrefs({ vramLimitMb: Number(vramSl.value) });
+
+    const diskSl = prefsWin.querySelector('#rtaPrefDisk');
+    diskSl.oninput = () => { prefsWin.querySelector('#rtaPrefDiskVal').textContent = `${diskSl.value} GB`; };
+    diskSl.onchange = () => persistPrefs({ diskQuotaGb: Number(diskSl.value) });
+  };
+
+  const renderPrefControls = () => {
+    ensurePrefControlsBuilt();
+    prefsWin.querySelectorAll('#rtaThemeGrid .rta-theme-card').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.themeId === prefs.theme);
+    });
+    prefsWin.querySelectorAll('#rtaQualityGrid .rta-q-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.quality === prefs.graphicsQuality);
+    });
+
+    const sc = prefsWin.querySelector('#rtaUiScale');
+    sc.value = String(prefs.uiScale || 100);
+    prefsWin.querySelector('#rtaUiScaleVal').textContent = `${prefs.uiScale || 100}%`;
+
+    const gpuSel = prefsWin.querySelector('#rtaPrefGpu');
+    gpuSel.value = prefs.gpuDevice || 'auto';
 
     const cpuSl = prefsWin.querySelector('#rtaPrefCpu');
     const maxCores = Math.max(4, latestHardware?.cpu_count || navigator.hardwareConcurrency || 8);
     cpuSl.max = String(maxCores);
     cpuSl.value = String(Math.min(maxCores, prefs.cpuThreads || maxCores));
     prefsWin.querySelector('#rtaPrefCpuVal').textContent = `${cpuSl.value} / ${maxCores} cores`;
-    cpuSl.oninput = () => { prefsWin.querySelector('#rtaPrefCpuVal').textContent = `${cpuSl.value} / ${maxCores} cores`; };
-    cpuSl.onchange = () => persistPrefs({ cpuThreads: Number(cpuSl.value) });
 
     const memSl = prefsWin.querySelector('#rtaPrefMem');
     memSl.value = String(prefs.memoryLimitMb || 4096);
     prefsWin.querySelector('#rtaPrefMemVal').textContent = `${memSl.value} MB`;
-    memSl.oninput = () => { prefsWin.querySelector('#rtaPrefMemVal').textContent = `${memSl.value} MB`; };
-    memSl.onchange = () => persistPrefs({ memoryLimitMb: Number(memSl.value) });
 
     const vramSl = prefsWin.querySelector('#rtaPrefVram');
     vramSl.value = String(prefs.vramLimitMb || 2048);
     prefsWin.querySelector('#rtaPrefVramVal').textContent = `${vramSl.value} MB`;
-    vramSl.oninput = () => { prefsWin.querySelector('#rtaPrefVramVal').textContent = `${vramSl.value} MB`; };
-    vramSl.onchange = () => persistPrefs({ vramLimitMb: Number(vramSl.value) });
 
     const diskSl = prefsWin.querySelector('#rtaPrefDisk');
     diskSl.value = String(prefs.diskQuotaGb || 20);
     prefsWin.querySelector('#rtaPrefDiskVal').textContent = `${diskSl.value} GB`;
-    diskSl.oninput = () => { prefsWin.querySelector('#rtaPrefDiskVal').textContent = `${diskSl.value} GB`; };
-    diskSl.onchange = () => persistPrefs({ diskQuotaGb: Number(diskSl.value) });
 
     if (latestHardware) {
-      const gpuName = latestHardware.gpus?.[0]?.name || window.view3dControl?.analyzeScene?.()?.gpuRenderer || 'WebGL GPU';
+      const gpuName = latestHardware.gpus?.[0]?.name || window.view3dControl?.getGpuRenderer?.() || 'WebGL GPU';
       prefsWin.querySelector('#rtaGpuBadge').textContent = gpuName.slice(0, 18);
       prefsWin.querySelector('#rtaGpuBadge').title = gpuName;
       prefsWin.querySelector('#rtaDiskSummary').innerHTML = `Workspace folder: <code>${esc(latestHardware.disk_path)}</code> · Project/Cache Used: <b>${latestHardware.work_mb} MB</b> · Disk Free: <b>${latestHardware.disk_free_gb} GB</b> / ${latestHardware.disk_total_gb} GB`;
@@ -949,20 +974,23 @@ function initProjectMenus() {
     `).join('');
   };
 
-  const runAnalyzeRefresh = async () => {
-    const sceneReport = window.view3dControl?.analyzeScene?.() || {
-      totalPolygons: 0, totalTris: 0, totalVertices: 0, totalMeshes: 0, totalObjects: 0,
-      drawCalls: 0, totalGeomMb: 0, totalTexMb: 0, totalGpuMb: 0, gpuRenderer: 'WebGL', objects: [],
-    };
-    lastSceneReport = sceneReport;
-    analyzeWin.querySelector('#anPolyTot').textContent = fmtNum(sceneReport.totalPolygons);
-    analyzeWin.querySelector('#anTrisTot').textContent = fmtNum(sceneReport.totalTris);
-    analyzeWin.querySelector('#anVertTot').textContent = fmtNum(sceneReport.totalVertices);
-    analyzeWin.querySelector('#anSceneGpu').textContent = `${sceneReport.totalGpuMb.toFixed(2)} MB`;
-    analyzeWin.querySelector('#anSceneTexGeo').textContent = `${sceneReport.totalGeomMb.toFixed(2)} MB geo · ${sceneReport.totalTexMb.toFixed(2)} MB tex`;
-    analyzeWin.querySelector('#anTriVal').textContent = `${fmtNum(sceneReport.totalTris)} tris`;
-    analyzeWin.querySelector('#anSceneSub').textContent = `${sceneReport.totalObjects} objects · ${sceneReport.drawCalls} draw calls`;
-    renderAnalyzeTable();
+  const runAnalyzeRefresh = async (includeScene = true) => {
+    if (includeScene || !lastSceneReport) {
+      const sceneReport = window.view3dControl?.analyzeScene?.() || {
+        totalPolygons: 0, totalTris: 0, totalVertices: 0, totalMeshes: 0, totalObjects: 0,
+        drawCalls: 0, totalGeomMb: 0, totalTexMb: 0, totalGpuMb: 0, gpuRenderer: 'WebGL', objects: [],
+      };
+      lastSceneReport = sceneReport;
+      analyzeWin.querySelector('#anPolyTot').textContent = fmtNum(sceneReport.totalPolygons);
+      analyzeWin.querySelector('#anTrisTot').textContent = fmtNum(sceneReport.totalTris);
+      analyzeWin.querySelector('#anVertTot').textContent = fmtNum(sceneReport.totalVertices);
+      analyzeWin.querySelector('#anSceneGpu').textContent = `${sceneReport.totalGpuMb.toFixed(2)} MB`;
+      analyzeWin.querySelector('#anSceneTexGeo').textContent = `${sceneReport.totalGeomMb.toFixed(2)} MB geo · ${sceneReport.totalTexMb.toFixed(2)} MB tex`;
+      analyzeWin.querySelector('#anTriVal').textContent = `${fmtNum(sceneReport.totalTris)} tris`;
+      analyzeWin.querySelector('#anSceneSub').textContent = `${sceneReport.totalObjects} objects · ${sceneReport.drawCalls} draw calls`;
+      renderAnalyzeTable();
+    }
+    const sceneReport = lastSceneReport;
 
     try {
       const r = await fetch('/api/system/metrics', { cache: 'no-store' });
@@ -999,18 +1027,18 @@ function initProjectMenus() {
   const startAnalyzeTimer = () => {
     stopAnalyzeTimer();
     if (analyzeWin.hidden || !analyzeWin.querySelector('#rtaAnalyzeLive').checked) return;
-    analyzeTimer = setInterval(runAnalyzeRefresh, 1500);
+    analyzeTimer = setInterval(() => runAnalyzeRefresh(false), 1500);
   };
 
   analyzeWin.querySelector('#rtaAnalyzeClose').onclick = () => { analyzeWin.hidden = true; stopAnalyzeTimer(); };
-  analyzeWin.querySelector('#rtaRunAnalyzeBtn').onclick = () => runAnalyzeRefresh();
+  analyzeWin.querySelector('#rtaRunAnalyzeBtn').onclick = () => runAnalyzeRefresh(true);
   analyzeWin.querySelector('#rtaAnalyzeLive').onchange = () => startAnalyzeTimer();
   analyzeWin.querySelector('#rtaAnalyzeSearch').oninput = renderAnalyzeTable;
   analyzeWin.querySelector('#rtaAnalyzeSort').onchange = renderAnalyzeTable;
 
   const openAnalyzeWindow = () => {
     analyzeWin.hidden = false;
-    runAnalyzeRefresh();
+    runAnalyzeRefresh(true);
     startAnalyzeTimer();
   };
 
