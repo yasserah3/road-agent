@@ -502,9 +502,14 @@ function initProjectMenus() {
 
   const openProjectModal = async () => {
     let serverList = [];
+    let savedScenes = [];
     try {
-      const r = await fetch('/api/projects', { cache: 'no-store' });
-      if (r.ok) serverList = (await r.json()).projects || [];
+      const [pr, sr] = await Promise.allSettled([
+        fetch('/api/projects', { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
+        fetch('/api/imported-scenes', { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
+      ]);
+      if (pr.status === 'fulfilled' && pr.value) serverList = pr.value.projects || [];
+      if (sr.status === 'fulfilled' && sr.value) savedScenes = sr.value.scenes || [];
     } catch {}
     let localList = [];
     try { localList = JSON.parse(localStorage.getItem(PROJ_LIST_KEY) || '[]') || []; } catch {}
@@ -513,17 +518,21 @@ function initProjectMenus() {
     for (const p of serverList) if (p?.id) byId.set(p.id, { ...(byId.get(p.id) || {}), ...p, _server: true });
     const all = [...byId.values()];
 
+    projDialog.style.maxWidth = '620px';
     projDialog.innerHTML = `
       <h3>Open Project</h3>
-      <p style="margin:0 0 8px;font-size:12.5px;color:var(--muted)">Select a saved project to restore every tab and 3D scene state.</p>
-      <div class="rta-proj-list" id="rtaProjListHost"></div>
+      <p style="margin:0 0 8px;font-size:12.5px;color:var(--muted)">Select a saved project to restore every tab and 3D scene state, or open an existing saved 3D scene and convert it into a project.</p>
+      <div style="font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--blue-ink);margin:8px 0 4px">Saved Projects (${all.length})</div>
+      <div class="rta-proj-list" id="rtaProjListHost" style="max-height:200px"></div>
+      <div style="font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--blue-ink);margin:12px 0 4px;padding-top:10px;border-top:1px solid var(--line)">Saved 3D Scenes (${savedScenes.length})</div>
+      <div class="rta-proj-list" id="rtaSavedScenesHost" style="max-height:220px"></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
         <button type="button" class="btn secondary" id="rtaDlgCancel" style="width:auto;margin:0">Close</button>
       </div>
     `;
     const host = projDialog.querySelector('#rtaProjListHost');
     if (!all.length) {
-      host.innerHTML = '<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px">No saved projects yet. Use <b>File → Save Project</b> first.</div>';
+      host.innerHTML = '<div style="padding:12px;text-align:center;color:var(--muted);font-size:12px;border:1px dashed var(--line);border-radius:8px">No saved projects yet. Use <b>File → Save Project</b> or convert a saved scene below.</div>';
     } else {
       for (const item of all) {
         const row = document.createElement('div');
@@ -554,6 +563,52 @@ function initProjectMenus() {
           row.remove();
         };
         host.append(row);
+      }
+    }
+
+    const scHost = projDialog.querySelector('#rtaSavedScenesHost');
+    if (!savedScenes.length) {
+      scHost.innerHTML = '<div style="padding:12px;text-align:center;color:var(--muted);font-size:12px;border:1px dashed var(--line);border-radius:8px">No saved 3D scenes found on this machine.</div>';
+    } else {
+      const openSceneIntoWorkspace = async (sc, alsoSaveAsProject) => {
+        projDialog.close();
+        const tab3d = document.querySelector('.topbar .tab[data-tab="view3d"]');
+        if (tab3d) tab3d.click();
+        if (window.rtaSceneAPI?.open) {
+          try {
+            toast(`Loading scene "${sc.name || sc.id}"…`);
+            await window.rtaSceneAPI.open(sc.id);
+          } catch (err) {
+            toast(`Could not load scene: ${err?.message || err}`);
+            return;
+          }
+        }
+        const scName = (sc.name || sc.id || 'Imported Scene').trim();
+        if (alsoSaveAsProject) {
+          await saveProject({ saveAs: true, customName: scName });
+          toast(`Opened scene "${scName}" and saved it as a Project!`);
+        } else {
+          activeProject = { id: null, name: scName, updated_at: '' };
+          syncProjectNameUI();
+          try { window.dispatchEvent(new CustomEvent('rta:project-loaded', { detail: { id: null, name: scName, imported_scene_id: sc.id } })); } catch {}
+          toast(`Opened saved scene "${scName}". Use File → Save Project to save it as a project.`);
+        }
+      };
+
+      for (const sc of savedScenes) {
+        const row = document.createElement('div');
+        row.className = 'rta-proj-row';
+        const tag = sc.attach === 'road' ? ' · Road scene overlay' : ' · 3D Imported Scene';
+        row.innerHTML = `
+          <div><strong>${esc(sc.name || sc.id)}</strong><small>Scene ID: ${esc(sc.id)}${tag}</small></div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button type="button" class="btn secondary" data-open-sc="${esc(sc.id)}" style="width:auto;margin:0;padding:5px 10px;font-size:12px">Open</button>
+            <button type="button" class="btn" data-save-sc="${esc(sc.id)}" style="width:auto;margin:0;padding:5px 10px;font-size:12px" title="Open this scene and immediately save it as a full unified Project">Save as Project</button>
+          </div>
+        `;
+        row.querySelector('[data-open-sc]').onclick = () => openSceneIntoWorkspace(sc, false);
+        row.querySelector('[data-save-sc]').onclick = () => openSceneIntoWorkspace(sc, true);
+        scHost.append(row);
       }
     }
     projDialog.querySelector('#rtaDlgCancel').onclick = () => projDialog.close();
