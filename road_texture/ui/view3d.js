@@ -227,6 +227,7 @@ const WEATHER_PRESETS = {
 };
 function applyWeatherFog(){
   if(!scene) return;
+  if(camera?.isOrthographicCamera || camera?._ortho?.active){ scene.fog = null; return; }
   const preset = WEATHER_PRESETS[WEATHER.mode] || WEATHER_PRESETS.sky;
   if(!weatherBaseFog || preset.multiplier === 0){ scene.fog = null; return; }
   const density = weatherBaseFog.density * preset.multiplier * THREE.MathUtils.clamp((+WEATHER.density || 0) / 100, 0, 2);
@@ -319,6 +320,9 @@ function init(){
       camera.far = 8000;
       if(host?.clientWidth && host?.clientHeight) camera.aspect = host.clientWidth / host.clientHeight;
       controls.maxPolarAngle = Math.PI * 0.505;
+      applyWeatherFog();
+      if(clouds3D?.group) clouds3D.group.visible = false;
+      if(dof) dof.enabled = false;
       camera.updateProjectionMatrix();
       ACC?.reset?.(); accDirty = true;
       return true;
@@ -332,6 +336,9 @@ function init(){
       camera.far = 8000;
       camera.zoom = 1;
       controls.maxPolarAngle = Math.PI * 0.495;
+      applyWeatherFog();
+      if(clouds3D?.group) clouds3D.group.visible = !!CLOUDS.enabled;
+      if(dof) dof.enabled = !!DOF.on;
       if(opts.matchDistance !== false){
         const dir = camera.position.clone().sub(controls.target);
         if(dir.lengthSq() > 1e-6){

@@ -169,35 +169,45 @@ def _roads_from_geojson(path, extent, size_m, offset_xz=(0.0, 0.0)):
     return lines
 
 
-def _mask_to_road_geom(mask_path, size_m, max_side=768):
-    """Fast downsampled contour extraction from a binary alpha mask when no OSM vectors exist."""
+def _mask_to_road_geom(mask_path, size_m, max_side=2400, supersample=3):
+    """Smooth sub-pixel contour extraction from an alpha mask using internal 3x supersampling.
+
+    Maintains the exact real-world dimensions `size_m = (width_m, height_m)` while
+    recovering thin 1–2 px roads and eliminating stair-stepped edges.
+    """
+    from scipy import ndimage as ndi
     from skimage import measure
     with Image.open(mask_path) as im:
         g = im.convert("L")
-        k = min(1.0, max_side / max(1, g.width, g.height))
-        if k < 1.0:
-            g = g.resize((max(8, round(g.width * k)), max(8, round(g.height * k))), Image.Resampling.BILINEAR)
-        arr = np.asarray(g) > 127
-    if not arr.any():
+        target_side = min(max_side, max(g.width, g.height) * max(1, int(supersample)))
+        k = target_side / max(1, g.width, g.height)
+        if abs(k - 1.0) > 1e-3:
+            g = g.resize(
+                (max(8, round(g.width * k)), max(8, round(g.height * k))),
+                Image.Resampling.BICUBIC,
+            )
+        alpha = np.asarray(g, dtype=np.float32) * (1.0 / 255.0)
+    if not (alpha >= 0.32).any():
         return None
-    h, w = arr.shape
+    alpha = ndi.gaussian_filter(alpha, sigma=0.8)
+    h, w = alpha.shape
     w_m, h_m = size_m
     sx, sy = w_m / w, h_m / h
     cx, cz = w_m * 0.5, h_m * 0.5
-    pad = np.pad(arr, 1).astype(np.float32)
-    rings = measure.find_contours(pad, 0.5)
+    pad = np.pad(alpha, 1, mode="constant", constant_values=0.0)
+    rings = measure.find_contours(pad, 0.38)
     polys = []
     for ring in rings:
         if len(ring) < 4:
             continue
-        approx = measure.approximate_polygon(ring, tolerance=0.8)
+        approx = measure.approximate_polygon(ring, tolerance=0.45)
         if len(approx) < 4:
             continue
         pts = [((c - 1.0) * sx - cx, (r - 1.0) * sy - cz) for r, c in approx]
         poly = Polygon(pts)
         if not poly.is_valid:
             poly = poly.buffer(0)
-        if not poly.is_empty and poly.area > 1.0:
+        if not poly.is_empty and poly.area > 0.5:
             polys.append((poly.area, poly))
     if not polys:
         return None
@@ -207,7 +217,7 @@ def _mask_to_road_geom(mask_path, size_m, max_side=768):
         merged = poly if merged is None else merged.symmetric_difference(poly)
     if merged is None or merged.is_empty:
         return None
-    return merged.simplify(max(0.25, sx * 0.6), preserve_topology=True)
+    return merged.simplify(max(0.15, sx * 0.45), preserve_topology=True)
 
 
 def build_vector_glb(

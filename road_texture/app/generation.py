@@ -1014,33 +1014,105 @@ def groups_for(det, metres_per_pixel):
             "open": road & ~in_junction & ~edge}, road_width, band_m
 
 
-def prepare_mask(gray: np.ndarray, scale: int, smooth: float = 1.0):
+def prepare_mask(gray: np.ndarray, scale: int, smooth: float = 1.0, supersample: int = 3):
     """
     Turn the pixel mask into a smooth road shape, at any output size.
 
-    A pixel mask stores the road edge as steps. Blurring and thresholding it
-    softens the steps but keeps them, and enlarging makes each step bigger.
-    Instead, the mask becomes a signed distance field: every pixel holds its
-    distance to the road edge, positive inside, negative outside. Distance
-    changes smoothly even where the pixels step, so it can be smoothed and
-    enlarged without stairs, and the edge is drawn exactly where it is zero.
-    The same technique keeps text sharp when fonts are scaled.
-
-    Cleaning happens first, at the mask's own size, because the divider and
-    speck rules are written in pixels.
+    Internally upscales the alpha mask (default 3x, auto-capped on very large
+    maps) with smooth bicubic interpolation before road detection and SDF
+    computation, then maps distances back to exact output pixels. This recovers
+    thin 1–2 px anti-aliased roads that a 1x threshold would drop or break, and
+    eliminates 1 px stair-step jaggies on curves and ramps — while strictly
+    preserving the original real-world map size and scale (mpp).
 
     Returns the road mask at output size and a coverage map from 0 to 1 that
     fades the edge into the background over one output pixel.
     """
-    road, _ = J.clean_mask(gray)
-    inside = ndi.distance_transform_edt(road)
-    outside = ndi.distance_transform_edt(~road)
-    # pixel centres sit half a pixel from the true edge on either side
-    sdf = np.where(road, inside - 0.5, -(outside - 0.5)).astype(np.float32)
-    if smooth > 0:
-        sdf = ndi.gaussian_filter(sdf, smooth)            # rounds off the stairs
-    if scale > 1:
-        sdf = ndi.zoom(sdf, scale, order=1) * scale        # distances now in output pixels
+    H, W = gray.shape[:2]
+    max_dim = max(H, W)
+    ss = int(supersample) if supersample and supersample > 1 else 1
+    if max_dim > 7500:
+        ss = 1
+    elif max_dim > 4500:
+        ss = min(ss, 2)
+
+    if ss > 1:
+        # 1) Smooth 3x upscale of the alpha to expose thin lines and sub-pixel edges
+        up_img = Image.fromarray(gray.astype(np.uint8, copy=False)).resize(
+            (W * ss, H * ss), Image.Resampling.BICUBIC
+        )
+        alpha_hi = np.asarray(up_img, dtype=np.float32) * (1.0 / 255.0)
+        # Gentle sub-pixel smoothing removes 1px staircase steps without eroding 3..6px upscaled thin lines
+        alpha_smooth = ndi.gaussian_filter(alpha_hi, sigma=0.75 * (ss / 3.0))
+        # Preserve faint thin lines (>= 0.28 alpha) without inflating thick roads:
+        # thick roads keep their crisp 0.50 contour; narrow ridges (thin roads) stay connected down to 0.28.
+        core = alpha_smooth >= 0.50
+        faint = alpha_smooth >= 0.28
+        # Identify thin-line pixels: faint pixels that are not right next to a wide core interior
+        core_eroded = ndi.binary_erosion(core, iterations=max(1, ss))
+        thick_halo = ndi.binary_dilation(core_eroded, iterations=max(2, ss + 1))
+        road_hi = core | (faint & ~thick_halo)
+
+        # Scaled speck & divider cleanup (keeps physical pixel rules identical to 1x)
+        lab_bg, n_bg = ndi.label(~road_hi)
+        if n_bg:
+            dtb = ndi.distance_transform_edt(~road_hi)
+            idx = np.arange(1, n_bg + 1)
+            thick = ndi.maximum(dtb, lab_bg, index=idx)
+            area = ndi.sum(np.ones_like(road_hi, dtype=np.uint8), lab_bg, index=idx)
+            fill = np.zeros(n_bg + 1, bool)
+            speck_a = 40 * ss * ss
+            div_lim = J.DIVIDER_LIMIT_PX * ss
+            for i, (t, a) in enumerate(zip(thick, area), start=1):
+                gap = 2.0 * float(t)
+                if gap <= 3.0 * ss and a < speck_a:
+                    fill[i] = True
+                elif gap <= div_lim and a >= speck_a:
+                    fill[i] = True
+            if fill.any():
+                road_hi |= fill[lab_bg]
+
+        # Drop tiny isolated dust specks only (keep genuine thin road segments)
+        wl, nw = ndi.label(road_hi)
+        if nw:
+            wa = ndi.sum(road_hi, wl, index=np.arange(1, nw + 1))
+            drop = np.zeros(nw + 1, bool)
+            drop[1:] = np.asarray(wa) < (14 * ss * ss)
+            if drop.any():
+                road_hi &= ~drop[wl]
+
+        inside = ndi.distance_transform_edt(road_hi)
+        outside = ndi.distance_transform_edt(~road_hi)
+        sdf_hi = np.where(road_hi, inside - 0.5, -(outside - 0.5)).astype(np.float32)
+        if smooth > 0:
+            # Clamp far-outside negative distances before smoothing so thin 1-2px roads are never eroded
+            band = float(ss) * 1.25
+            sdf_band = np.clip(sdf_hi, -band, band)
+            sdf_sm = ndi.gaussian_filter(sdf_band, sigma=max(0.5, smooth * ss * 0.3))
+            # Keep original far-field sign/magnitude outside the transition band
+            sdf_hi = np.where(np.abs(sdf_hi) <= band, sdf_sm, sdf_hi)
+
+        # Downscale / resample SDF back to exact target output size (H * scale, W * scale)
+        # preserving exact real-world dimensions and distances in output pixels.
+        out_h, out_w = int(H * scale), int(W * scale)
+        ratio = float(scale) / float(ss)
+        if (out_h, out_w) == sdf_hi.shape:
+            sdf = sdf_hi * ratio
+        else:
+            sdf_img = Image.fromarray(sdf_hi * ratio, mode="F").resize(
+                (out_w, out_h), Image.Resampling.BILINEAR
+            )
+            sdf = np.asarray(sdf_img, dtype=np.float32)
+    else:
+        road, _ = J.clean_mask(gray)
+        inside = ndi.distance_transform_edt(road)
+        outside = ndi.distance_transform_edt(~road)
+        sdf = np.where(road, inside - 0.5, -(outside - 0.5)).astype(np.float32)
+        if smooth > 0:
+            sdf = ndi.gaussian_filter(sdf, smooth)
+        if scale > 1:
+            sdf = ndi.zoom(sdf, scale, order=1) * scale
+
     coverage = np.clip(sdf + 0.5, 0.0, 1.0).astype(np.float32)
     mask = (sdf >= 0).astype(np.uint8) * 255
     return mask, coverage

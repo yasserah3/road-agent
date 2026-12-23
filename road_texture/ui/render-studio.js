@@ -2957,9 +2957,13 @@ export function createRenderStudio(THREE, {
         }
 
         const restoreHelpers = p.view.startsWith('cam:') ? hideHelpersForRender() : null;
+        const isOrthoPane = ORTHO_VIEWS.has(p.view);
+        const savedFog = isOrthoPane && curScene ? curScene.fog : undefined;
+        if (isOrthoPane && curScene) curScene.fog = null;
         try {
           p.pipe.renderToPixels(useCam, effExp, p.pix);
         } finally {
+          if (isOrthoPane && curScene) curScene.fog = savedFog;
           if (restoreHelpers) restoreHelpers();
         }
         const out = p.imgData.data;
