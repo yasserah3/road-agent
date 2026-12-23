@@ -4858,7 +4858,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     state.interiorSetup = window.rtaSceneAPI?.current?.interior || importedScene?.interior || null;   // lights, doors, movable objects and seats in the unit walk
     state.character = window.rtaSceneAPI?.current?.character || importedScene?.character || null;
     state.walkStart = walkSim?.start_point || window.rtaSceneAPI?.current?.walk_start || importedScene?.walk_start || null;   // where the HTML's walk simulation starts
-    state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;
+    state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;state.dataCenter=window.rtaDataCenter?.getExportPayload?.()||null;
     state.activeLevel = importedScene?.active_level || 'main';
     state.levels = Array.isArray(importedScene?.levels) && importedScene.levels.length ? importedScene.levels.map(lv => ({
       id: lv.id,
@@ -6272,7 +6272,7 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,...getSeaExportObjects(),lamps?.group,decals3D?.group?.children?.length?decals3D.group:null]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,...getSeaExportObjects(),lamps?.group,decals3D?.group?.children?.length?decals3D.group:null]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;state.dataCenter=window.rtaDataCenter?.getExportPayload?.()||null;
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
     state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)

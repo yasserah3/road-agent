@@ -504,6 +504,45 @@ async function viewerRuntime() {
     }, {capture:true});
     const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain();depth.update(); };
     home();
+    let _dcHighlightHelper = null, _dcHighlightTimer = null;
+    window.__rtaFocusObjectByNameOrId = (query) => {
+      if (!query) return false;
+      const q = String(query).toLowerCase();
+      let found = null;
+      scene.traverse(n => {
+        if (found) return;
+        const ro = n.userData?.road_object;
+        const ids = [ro?.copy_id, ro?.object_id, n.uuid, n.name].filter(Boolean).map(v => String(v).toLowerCase());
+        if (ids.some(v => v === q || v.includes(q))) found = n;
+      });
+      if (!found) return false;
+      const box = new THREE.Box3().setFromObject(found);
+      if (box.isEmpty()) return false;
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const radius = Math.max(4, size.length() * 0.65);
+      const dir = camera.position.clone().sub(controls.target).normalize();
+      if (dir.lengthSq() < 0.01) dir.set(1, 0.7, 1).normalize();
+      const targetPos = center.clone().addScaledVector(dir, radius * 2.2);
+      targetPos.y = Math.max(targetPos.y, center.y + radius * 0.6);
+      const startPos = camera.position.clone(), startTgt = controls.target.clone();
+      const t0 = performance.now(), dur = 680;
+      const step = (now) => {
+        const p = Math.min(1, (now - t0) / dur);
+        const ease = 1 - Math.pow(1 - p, 3);
+        camera.position.lerpVectors(startPos, targetPos, ease);
+        controls.target.lerpVectors(startTgt, center, ease);
+        controls.update(); depth.update();
+        if (p < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+      if (_dcHighlightHelper) { scene.remove(_dcHighlightHelper); _dcHighlightHelper = null; }
+      clearTimeout(_dcHighlightTimer);
+      _dcHighlightHelper = new THREE.Box3Helper(box, 0x34f5c5);
+      scene.add(_dcHighlightHelper);
+      _dcHighlightTimer = setTimeout(() => { if (_dcHighlightHelper) { scene.remove(_dcHighlightHelper); _dcHighlightHelper = null; } }, 4000);
+      return true;
+    };
     const {setupWebLighting,createWebShadowController,setRoomLibrary,pauseRooms} = await import(moduleURL(libs.lighting));
     lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
     const applyLevelInViewer = async lv => {
@@ -1552,9 +1591,60 @@ body:not(.rta-mobile) #sceneMenu.wizard-open #clientEditorPanel>.ce-tabs{grid-co
 body:not(.rta-mobile) #sceneMenu.wizard-open #clientEditorPanel>[data-ce-pane]{grid-column:auto!important;grid-row:auto!important;min-height:0;overflow:visible!important}
 
 </style>
+<style>
+#rtaLiveEventsBtn{position:fixed;left:18px;bottom:18px;z-index:26;display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;background:rgba(11,17,32,.84);backdrop-filter:blur(12px);border:1px solid rgba(52,245,197,.45);color:#fff;font:600 12.5px system-ui,sans-serif;cursor:pointer;box-shadow:0 12px 32px rgba(0,0,0,.48)}
+#rtaLiveEventsBtn[hidden]{display:none!important}
+#rtaLiveEventsBtn i{width:8px;height:8px;border-radius:50%;background:#34f5c5;box-shadow:0 0 8px #34f5c5;display:inline-block}
+#rtaLiveEventsPanel{position:fixed;left:18px;bottom:66px;z-index:27;width:min(340px,calc(100vw - 36px));max-height:min(420px,calc(100vh - 120px));overflow:auto;padding:14px;border-radius:16px;background:rgba(11,17,32,.9);backdrop-filter:blur(14px);border:1px solid rgba(52,245,197,.35);color:#e2e8f0;box-shadow:0 20px 56px rgba(0,0,0,.62)}
+#rtaLiveEventsPanel[hidden]{display:none!important}
+#rtaLiveEventsPanel h3{margin:0 0 10px;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:#34f5c5;display:flex;justify-content:space-between;align-items:center}
+#rtaLiveEventsPanel .rta-ev-item{padding:10px 11px;border-radius:11px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);margin-bottom:8px;cursor:pointer;transition:border-color .16s,background .16s}
+#rtaLiveEventsPanel .rta-ev-item:hover{border-color:rgba(52,245,197,.55);background:rgba(52,245,197,.1)}
+#rtaLiveEventsPanel .rta-ev-item strong{display:block;font-size:13px;color:#fff}
+#rtaLiveEventsPanel .rta-ev-cd{font:600 11px ui-monospace,Menlo,monospace;color:#34f5c5;margin-top:3px}
+#rtaLiveEventsPanel .rta-ev-cd.upcoming{color:#fbbf24}
+#rtaLiveEventsPanel .rta-ev-cd.ended{color:#94a3b8}
+#rtaLiveEventsPanel .rta-ev-meta{font-size:11px;color:#94a3b8;margin-top:4px}
+#rtaLiveEventsPanel .rta-ev-desc{font-size:11.5px;color:#cbd5e1;margin:5px 0 0;line-height:1.4}
+</style>
+<button id="rtaLiveEventsBtn" hidden type="button"><i></i><span id="rtaLiveEventsBtnTxt">Live Events</span></button>
+<aside id="rtaLiveEventsPanel" hidden aria-label="Live Events"><h3>Live Events<button id="rtaLiveEventsClose" type="button" style="background:none;border:none;color:#94a3b8;font-size:18px;cursor:pointer">×</button></h3><div id="rtaLiveEventsList"></div></aside>
 <script id="road-scene" type="application/json">${scriptJSON(state)}</script>
+<script id="rta-datacenter-data" type="application/json">${scriptJSON(state.dataCenter || { clientTypes: [], objectAssignments: {}, events: [] })}</script>
 <script id="road-libraries" type="application/json">${scriptJSON(libraries)}</script>
 <script>(${runtime})();</script>
+<script>(function(){
+  const btn=document.getElementById('rtaLiveEventsBtn'),btnTxt=document.getElementById('rtaLiveEventsBtnTxt'),panel=document.getElementById('rtaLiveEventsPanel'),list=document.getElementById('rtaLiveEventsList'),cls=document.getElementById('rtaLiveEventsClose');
+  if(!btn||!panel||!list)return;
+  let dc={events:[]};
+  const readEmbedded=()=>{try{const el=document.getElementById('rta-datacenter-data');if(el&&el.textContent)dc=JSON.parse(el.textContent);}catch{}};
+  readEmbedded();
+  const fmt=ms=>{const s=Math.max(0,Math.floor(ms/1000)),d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60),sc=s%60;return d>0?d+'d '+h+'h '+m+'m':(h>0?h+'h '+m+'m '+sc+'s':m+'m '+sc+'s');};
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const render=()=>{
+    const evs=Array.isArray(dc?.events)?dc.events:[];
+    if(!evs.length){btn.hidden=true;panel.hidden=true;return;}
+    btn.hidden=false;
+    const now=Date.now();
+    let liveN=0;
+    list.innerHTML=evs.map((ev,i)=>{
+      const st=Date.parse(ev.startTime||''),dur=Math.max(1,Number(ev.durationMinutes)||60),en=Number.isFinite(st)?st+dur*60000:0;
+      let clsN='upcoming',cd='Scheduled';
+      if(Number.isFinite(st)){if(now<st){clsN='upcoming';cd='Upcoming · starts in '+fmt(st-now);}else if(now<=en){clsN='live';cd='● LIVE NOW · ends in '+fmt(en-now);liveN++;}else{clsN='ended';cd='Ended';}}
+      const obj=ev.objectName||ev.objectId||'';
+      return '<div class="rta-ev-item" data-idx="'+i+'"><strong>'+esc(ev.name||'Event')+'</strong><div class="rta-ev-cd '+clsN+'">'+esc(cd)+'</div><div class="rta-ev-meta">'+(obj?'📍 '+esc(obj)+' · ':'')+(Number.isFinite(st)?new Date(st).toLocaleString():'')+'</div>'+(ev.description?'<p class="rta-ev-desc">'+esc(ev.description)+'</p>':'')+'</div>';
+    }).join('');
+    btnTxt.textContent=liveN>0?('Live Events ('+liveN+' live)'):('Events ('+evs.length+')');
+    list.querySelectorAll('.rta-ev-item').forEach(el=>{
+      el.onclick=()=>{const ev=evs[Number(el.dataset.idx)];if(ev&&(ev.objectId||ev.objectName)&&window.__rtaFocusObjectByNameOrId){window.__rtaFocusObjectByNameOrId(ev.objectId||ev.objectName);}};
+    });
+  };
+  btn.onclick=()=>{panel.hidden=!panel.hidden;};
+  cls.onclick=()=>{panel.hidden=true;};
+  fetch('./datacenter-data.json').then(r=>r.ok?r.json():null).then(d=>{if(d&&Array.isArray(d.events)){dc=d;render();}}).catch(()=>{});
+  render();
+  setInterval(render,1000);
+})();</script>
 </body></html>`;
 }
 
