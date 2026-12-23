@@ -522,8 +522,31 @@
 <body>
 
 <header class="topbar">
-  <div class="app-name"><span class="app-mark" aria-hidden="true"></span>Road Texture Agent
-    <span title="Interface version" id="uiVersion" style="font-weight:400;font-size:11px;color:var(--faint);margin-left:6px"></span></div>
+  <div class="app-brand-menus" style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+    <span class="app-mark" aria-hidden="true" title="System Menu"></span>
+    <span id="uiVersion" hidden></span>
+    <nav class="rta-menubar" aria-label="Application menu">
+      <div class="rta-menu-item">
+        <button type="button" class="rta-menu-trigger" id="menuFileBtn" aria-haspopup="true" aria-expanded="false">File</button>
+        <div class="rta-menu-drop" id="menuFileDrop" role="menu" hidden>
+          <button type="button" role="menuitem" data-file-action="new"><span>New Project</span><kbd>Ctrl+Alt+N</kbd></button>
+          <button type="button" role="menuitem" data-file-action="open"><span>Open Project…</span><kbd>Ctrl+O</kbd></button>
+          <button type="button" role="menuitem" data-file-action="save"><span>Save Project</span><kbd>Ctrl+S</kbd></button>
+          <button type="button" role="menuitem" data-file-action="saveas"><span>Save As…</span><kbd>Ctrl+Shift+S</kbd></button>
+          <div class="rta-menu-sep" role="separator"></div>
+          <button type="button" role="menuitem" data-file-action="preferences"><span>Preferences…</span><kbd>Ctrl+,</kbd></button>
+        </div>
+      </div>
+      <div class="rta-menu-item">
+        <button type="button" class="rta-menu-trigger" id="menuHelpBtn" aria-haspopup="true" aria-expanded="false">Help</button>
+        <div class="rta-menu-drop" id="menuHelpDrop" role="menu" hidden>
+          <button type="button" role="menuitem" data-help-action="analyze"><span>Analyze</span><small>Scene &amp; Live GPU/CPU</small></button>
+          <button type="button" role="menuitem" data-help-action="about"><span>About</span><small>Summary &amp; Version</small></button>
+        </div>
+      </div>
+    </nav>
+    <span id="rtaTopProjectBadge" class="rta-proj-pill" title="Current active project">Untitled Project</span>
+  </div>
   <div class="tabs" role="tablist">
     <button class="tab" role="tab" aria-selected="true" data-tab="train">Train</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="generate">Generate</button>
@@ -2098,5 +2121,6 @@
 <script src="motion.js" defer></script>
 <script src="polish.js" defer></script>
 <script src="about.js" defer></script>
+<script type="module" src="project-menus.js"></script>
 </body>
 </html>
