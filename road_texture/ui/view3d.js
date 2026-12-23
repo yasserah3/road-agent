@@ -321,7 +321,7 @@ function init(){
       if(host?.clientWidth && host?.clientHeight) camera.aspect = host.clientWidth / host.clientHeight;
       controls.maxPolarAngle = Math.PI * 0.505;
       applyWeatherFog();
-      if(clouds3D?.group) clouds3D.group.visible = false;
+      clouds3D?.update?.(0, camera);
       if(dof) dof.enabled = false;
       camera.updateProjectionMatrix();
       ACC?.reset?.(); accDirty = true;
@@ -337,7 +337,7 @@ function init(){
       camera.zoom = 1;
       controls.maxPolarAngle = Math.PI * 0.495;
       applyWeatherFog();
-      if(clouds3D?.group) clouds3D.group.visible = !!CLOUDS.enabled;
+      clouds3D?.update?.(0, camera);
       if(dof) dof.enabled = !!DOF.on;
       if(opts.matchDistance !== false){
         const dir = camera.position.clone().sub(controls.target);

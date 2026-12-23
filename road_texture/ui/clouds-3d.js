@@ -131,22 +131,26 @@ export function createCloudLayer(THREE, scene, initial = {}) {
       group.position.y = settings.height;
     }
 
+    const isOrtho = !!(camera?.isOrthographicCamera || camera?._ortho?.active);
+    const orthoOpacityScale = isOrtho ? 0.08 : 1.0;
+
     for (const l of layers) {
       l.tex.offset.x = (l.tex.offset.x + l.spec.vx * speedScale * step) % 1;
       l.tex.offset.y = (l.tex.offset.y + l.spec.vz * speedScale * step) % 1;
       if (tintColor) l.mat.color.copy(tintColor);
       // Softly fade individual planes right at camera altitude to avoid harsh clipping edges
       let proximityFade = 1;
-      if (camera) {
+      if (camera && !isOrtho) {
         const layerY = settings.height + l.spec.dy;
         const distY = Math.abs(camera.position.y - layerY);
         if (distY < 6) proximityFade = 0.35 + 0.65 * (distY / 6);
       }
-      l.mat.opacity = l.spec.op * dens * proximityFade;
+      l.mat.opacity = l.spec.op * dens * proximityFade * orthoOpacityScale;
     }
 
     // "Inside the clouds" misty immersion when camera zooms out into or near the cloud altitude band
-    if (camera) {
+    // Disabled completely in Top / Orthographic views so the map stays crisp.
+    if (camera && !isOrtho) {
       const distFromBand = Math.abs(camera.position.y - settings.height);
       const bandHalf = 32;
       const immersion = Math.max(0, 1 - distFromBand / bandHalf);
@@ -161,6 +165,8 @@ export function createCloudLayer(THREE, scene, initial = {}) {
         if (tintColor) veilMat.color.copy(tintColor);
         veilMat.opacity = veilAlpha;
       }
+    } else {
+      veilMesh.visible = false;
     }
   }
 

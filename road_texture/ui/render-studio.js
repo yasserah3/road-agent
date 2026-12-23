@@ -2959,10 +2959,23 @@ export function createRenderStudio(THREE, {
         const restoreHelpers = p.view.startsWith('cam:') ? hideHelpersForRender() : null;
         const isOrthoPane = ORTHO_VIEWS.has(p.view);
         const savedFog = isOrthoPane && curScene ? curScene.fog : undefined;
-        if (isOrthoPane && curScene) curScene.fog = null;
+        const savedCloudOps = [];
+        if (isOrthoPane && curScene) {
+          curScene.fog = null;
+          const cg = curScene.getObjectByName('_rtaClouds');
+          if (cg) {
+            cg.traverse(o => {
+              if (o.isMesh && o.material && typeof o.material.opacity === 'number') {
+                savedCloudOps.push([o.material, o.material.opacity]);
+                o.material.opacity *= 0.08;
+              }
+            });
+          }
+        }
         try {
           p.pipe.renderToPixels(useCam, effExp, p.pix);
         } finally {
+          for (const [m, op] of savedCloudOps) m.opacity = op;
           if (isOrthoPane && curScene) curScene.fog = savedFog;
           if (restoreHelpers) restoreHelpers();
         }
