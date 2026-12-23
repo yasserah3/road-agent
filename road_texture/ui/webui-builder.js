@@ -16,8 +16,8 @@ import {
 const STORAGE_KEY = 'rta_webui_project_v1';
 
 const CSS = `
-#pane-webui{display:none;flex-direction:column;height:calc(100vh - 54px);background:#091119;color:#e6eef6;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
-#pane-webui.active{display:flex}
+#pane-webui{grid-column:1 / -1;grid-row:1 / -1;display:flex;flex-direction:column;height:100%;min-height:0;background:#091119;color:#e6eef6;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden;padding:0}
+#pane-webui[hidden]{display:none!important}
 .wu-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0e1924;border-bottom:1px solid #284056;flex-wrap:wrap;flex-shrink:0}
 .wu-bar strong{font-size:13px;letter-spacing:.04em;color:#7dd3fc;margin-right:6px}
 .wu-bar select,.wu-bar input[type=text]{background:#09131c;color:#e6eef6;border:1px solid #35526d;border-radius:6px;padding:5px 8px;font-size:12px}
