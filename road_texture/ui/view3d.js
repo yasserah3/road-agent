@@ -5906,6 +5906,20 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
     };
   },
   getCameraState: () => camera && controls ? { pos: camera.position.toArray(), target: controls.target.toArray() } : null,
+  getGpuRenderer: (() => {
+    let cached = null;
+    return () => {
+      if (cached) return cached;
+      let name = 'WebGL';
+      try {
+        const gl = renderer?.getContext?.();
+        const ext = gl?.getExtension?.('WEBGL_debug_renderer_info');
+        if (ext) name = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || name;
+      } catch (_) {}
+      cached = name;
+      return cached;
+    };
+  })(),
   };
 
 function applyEditorLevelLightingRules(rules){
