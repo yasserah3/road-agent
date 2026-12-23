@@ -1455,29 +1455,38 @@ async def export_webui_zip(req: Request):
 
 # ------------------------------------------------------------------ Unified Projects, Preferences & Live System Metrics
 _CPU_PREV = {"idle": 0, "total": 0}
+_WORK_SIZE_CACHE = {"ts": 0.0, "bytes": 0}
+_GPU_INFO_CACHE = {"ts": 0.0, "gpus": []}
 
 
 def _folder_size_bytes(path: Path) -> int:
+    now = time.time()
+    if now - _WORK_SIZE_CACHE["ts"] < 30.0 and _WORK_SIZE_CACHE["ts"] > 0:
+        return _WORK_SIZE_CACHE["bytes"]
     total = 0
-    if not path.exists():
-        return 0
-    for root, _dirs, files in os.walk(path):
-        for fn in files:
-            try:
-                total += (Path(root) / fn).stat().st_size
-            except OSError:
-                pass
+    if path.exists():
+        for root, _dirs, files in os.walk(path):
+            for fn in files:
+                try:
+                    total += (Path(root) / fn).stat().st_size
+                except OSError:
+                    pass
+    _WORK_SIZE_CACHE["ts"] = now
+    _WORK_SIZE_CACHE["bytes"] = total
     return total
 
 
 def _read_gpu_info():
+    now = time.time()
+    if now - _GPU_INFO_CACHE["ts"] < 2.0 and _GPU_INFO_CACHE["ts"] > 0:
+        return _GPU_INFO_CACHE["gpus"]
     import subprocess
     gpus = []
     try:
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
             stderr=subprocess.DEVNULL,
-            timeout=1.5,
+            timeout=1.0,
             text=True,
         )
         for idx, line in enumerate(out.strip().splitlines()):
@@ -1492,6 +1501,8 @@ def _read_gpu_info():
                 })
     except Exception:
         pass
+    _GPU_INFO_CACHE["ts"] = now
+    _GPU_INFO_CACHE["gpus"] = gpus
     return gpus
 
 

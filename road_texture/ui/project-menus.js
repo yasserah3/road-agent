@@ -825,15 +825,27 @@ function initProjectMenus() {
     }
   };
 
-  const openPreferences = async (tab = 'ui') => {
+  let lastHwFetchAt = 0;
+  const refreshHardwareBg = () => {
+    const now = Date.now();
+    if (latestHardware && now - lastHwFetchAt < 5000) return;
+    lastHwFetchAt = now;
+    fetch('/api/system/metrics', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(m => {
+        if (!m) return;
+        latestHardware = m;
+        if (!prefsWin.hidden) renderPrefControls();
+      })
+      .catch(() => {});
+  };
+
+  const openPreferences = (tab = 'ui') => {
     prefsWin.hidden = false;
-    try {
-      const r = await fetch('/api/system/metrics', { cache: 'no-store' });
-      if (r.ok) latestHardware = await r.json();
-    } catch {}
-    renderPrefControls();
     prefsWin.querySelectorAll('[data-ptab]').forEach(b => b.classList.toggle('active', b.dataset.ptab === tab));
     prefsWin.querySelectorAll('[data-ppane]').forEach(p => { p.hidden = p.dataset.ppane !== tab; });
+    renderPrefControls();
+    if (tab === 'hardware') refreshHardwareBg();
     if (tab === 'manual') loadManualPane();
     if (tab === 'system') loadSystemPane();
     if (tab === 'update') loadUpdatePane();
