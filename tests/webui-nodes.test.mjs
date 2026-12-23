@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   WEBUI_CATEGORIES,
   WEBUI_NODE_TYPES,
+  WEBUI_PRESETS,
   createNode,
   createWebUITemplate,
   autoLayoutGraph,
@@ -20,16 +21,23 @@ test('node catalog exposes 7 categories and 40+ categorized node types', () => {
   }
 });
 
-test('all starter templates compile cleanly to separate HTML, CSS, and JS with zero errors', () => {
-  for (const tplId of ['showcase', 'portal', 'minimal']) {
-    const proj = createWebUITemplate(tplId);
+test('all starter presets (including empty and styled themes) compile cleanly with zero errors', () => {
+  assert.ok(WEBUI_PRESETS.length >= 8, `expected >=8 presets, got ${WEBUI_PRESETS.length}`);
+  assert.ok(WEBUI_PRESETS.some(p => p.id === 'empty' && p.isEmpty), 'empty preset must exist');
+  for (const preset of WEBUI_PRESETS) {
+    const proj = createWebUITemplate(preset.id);
+    if (preset.isEmpty) {
+      assert.equal(proj.nodes.length, 0, 'empty preset must start with 0 nodes');
+    } else {
+      assert.ok(proj.nodes.length >= 5, `${preset.id} preset should include starter nodes`);
+    }
     const out = compileWebUI(proj);
-    assert.ok(out.html.includes('href="./styles.css"') && out.html.includes('src="./app.js"'), `${tplId} HTML must reference separate CSS & JS`);
-    assert.ok(out.css.includes('--wu-accent:') && out.css.includes('.wu-header'), `${tplId} CSS missing theme rules`);
-    assert.ok(out.js.includes('goToPage') && out.js.includes('showToast'), `${tplId} JS missing router/toast`);
-    assert.ok(out.previewHtml.includes('<style>') && out.previewHtml.includes('<script>'), `${tplId} previewHtml must inline assets`);
+    assert.ok(out.html.includes('href="./styles.css"') && out.html.includes('src="./app.js"'), `${preset.id} HTML must reference separate CSS & JS`);
+    assert.ok(out.css.includes('--wu-accent:') && out.css.includes('.wu-header'), `${preset.id} CSS missing theme rules`);
+    assert.ok(out.js.includes('goToPage') && out.js.includes('showToast'), `${preset.id} JS missing router/toast`);
+    assert.ok(out.previewHtml.includes('<style>') && out.previewHtml.includes('<script>'), `${preset.id} previewHtml must inline assets`);
     const errs = analyzeWebUI(proj).filter(i => i.severity === 'error');
-    assert.equal(errs.length, 0, `${tplId} should have 0 Smart Debug errors, got: ${errs.map(e => e.code).join(', ')}`);
+    assert.equal(errs.length, 0, `${preset.id} should have 0 Smart Debug errors, got: ${errs.map(e => e.code).join(', ')}`);
   }
 });
 
