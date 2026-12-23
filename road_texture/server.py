@@ -1689,6 +1689,405 @@ def delete_full_project(pid: str):
     return {"ok": True, "id": safe}
 
 
+# ------------------------------------------------------------------ Data Center API
+def _dc_project_file(project_id: str) -> Path:
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(project_id or "default"))[:64] or "default"
+    folder = WORK / "datacenter"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{safe}.json"
+
+
+def _dc_default_record(project_id: str) -> dict:
+    return {
+        "projectId": project_id or "default",
+        "clientTypes": [
+            {"id": "residential", "name": "Residential", "group": "building", "color": "#34f5c5", "desc": "Apartments, villas, and residential towers", "objects": []},
+            {"id": "commercial", "name": "Commercial", "group": "building", "color": "#38bdf8", "desc": "Retail, offices, and mixed-use hubs", "objects": []},
+            {"id": "landmark", "name": "Landmark / Amenity", "group": "asset", "color": "#f59e0b", "desc": "Clubhouses, plazas, parks, and hero landmarks", "objects": []},
+        ],
+        "objectAssignments": {},
+        "events": [],
+        "link": {
+            "targetKind": "folder",
+            "locationMode": "local",
+            "localPath": "",
+            "serverUrl": "",
+            "lastTestedAt": "",
+            "lastStatus": None,
+        },
+        "updated_at": "",
+    }
+
+
+def _dc_load_record(project_id: str) -> dict:
+    path = _dc_project_file(project_id)
+    rec = _dc_default_record(project_id)
+    if path.is_file():
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                rec.update(saved)
+        except Exception:
+            pass
+    return rec
+
+
+def _dc_estimate_sizes(project_id: str, scene_id: str = "") -> dict:
+    models_b = 0
+    textures_b = 0
+    skies_b = 0
+    webui_b = 0
+    data_b = 0
+
+    model_exts = {".glb", ".gltf", ".fbx", ".obj", ".bin", ".udatasmith"}
+    tex_exts = {".png", ".jpg", ".jpeg", ".webp", ".ktx2", ".tif", ".tiff"}
+    sky_exts = {".hdr", ".exr"}
+
+    def _scan_dir(d: Path, bucket: str | None = None):
+        nonlocal models_b, textures_b, skies_b, webui_b, data_b
+        if not d.exists():
+            return
+        for root, _dirs, files in os.walk(d):
+            for fn in files:
+                fp = Path(root) / fn
+                try:
+                    sz = fp.stat().st_size
+                except OSError:
+                    continue
+                if bucket == "webui":
+                    webui_b += sz
+                    continue
+                if bucket == "data":
+                    data_b += sz
+                    continue
+                ext = fp.suffix.lower()
+                if ext in model_exts:
+                    models_b += sz
+                elif ext in sky_exts:
+                    skies_b += sz
+                elif ext in tex_exts:
+                    textures_b += sz
+                else:
+                    data_b += sz
+
+    if scene_id:
+        safe_s = re.sub(r"[^a-zA-Z0-9_-]", "_", str(scene_id))[:64]
+        sc_dir = WORK / "imported-scenes" / safe_s
+        if sc_dir.is_dir():
+            _scan_dir(sc_dir)
+        else:
+            _scan_dir(OBJECTS)
+    else:
+        _scan_dir(OBJECTS)
+        _scan_dir(WORK / "imported-scenes")
+
+    _scan_dir(WORK / "skies")
+    _scan_dir(WORK / "webui-projects", bucket="webui")
+    _scan_dir(WORK / "datacenter", bucket="data")
+    _scan_dir(WORK / "projects", bucket="data")
+
+    # Add top-level generated road textures/masks in WORK
+    if WORK.is_dir():
+        for fp in WORK.iterdir():
+            if fp.is_file():
+                try:
+                    sz = fp.stat().st_size
+                except OSError:
+                    continue
+                ext = fp.suffix.lower()
+                if ext in model_exts:
+                    models_b += sz
+                elif ext in tex_exts:
+                    textures_b += sz
+                elif ext in sky_exts:
+                    skies_b += sz
+                else:
+                    data_b += sz
+
+    total_proj_b = models_b + textures_b + skies_b + webui_b + data_b
+    # Viewer runtime overhead (~1.4 MB for desktop Three.js + UI, ~0.85 MB for mobile)
+    viewer_desktop_b = int(1.4 * 1048576)
+    viewer_mobile_b = int(0.85 * 1048576)
+    # Single HTML base64-encodes embedded binary assets (~1.33x overhead on binary models/textures)
+    est_single_html_b = int(viewer_desktop_b + (models_b + textures_b * 0.72 + skies_b * 0.5) * 1.33 + webui_b + data_b)
+    # Folder ZIP keeps raw binaries compressed (~0.78x)
+    est_folder_zip_b = int(viewer_desktop_b * 0.45 + (models_b * 0.76 + textures_b * 0.68 + skies_b * 0.55) + webui_b * 0.4 + data_b * 0.4)
+    # Mobile HTML downscales textures & skips heavy sky HDRIs
+    est_mobile_html_b = int(viewer_mobile_b + (models_b * 0.85 + textures_b * 0.35) * 1.33 + data_b)
+
+    mb = lambda b: round(b / 1048576.0, 2)
+    return {
+        "project": {
+            "totalMb": mb(total_proj_b),
+            "modelsMb": mb(models_b),
+            "texturesMb": mb(textures_b),
+            "skiesMb": mb(skies_b),
+            "webuiMb": mb(webui_b),
+            "dataMb": mb(data_b),
+        },
+        "htmlEstimates": {
+            "desktopSingleHtmlMb": mb(est_single_html_b),
+            "folderZipMb": mb(est_folder_zip_b),
+            "mobileHtmlMb": mb(est_mobile_html_b),
+        },
+    }
+
+
+@app.get("/api/datacenter/summary")
+def datacenter_summary(project_id: str = "default", scene_id: str = ""):
+    rec = _dc_load_record(project_id)
+    sizes = _dc_estimate_sizes(project_id, scene_id)
+    return {"ok": True, "record": rec, "sizes": sizes}
+
+
+@app.post("/api/datacenter/save")
+async def datacenter_save(req: Request):
+    body = await req.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Invalid Data Center payload")
+    pid = str(body.get("projectId") or "default")
+    rec = _dc_load_record(pid)
+    for k in ("clientTypes", "objectAssignments", "events", "link"):
+        if k in body and body[k] is not None:
+            rec[k] = body[k]
+    rec["projectId"] = pid
+    rec["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    _dc_project_file(pid).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    return {"ok": True, "record": rec}
+
+
+@app.post("/api/datacenter/browse")
+async def datacenter_browse(req: Request):
+    body = await req.json()
+    kind = str((body or {}).get("targetKind") or "folder")
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        if kind == "single":
+            chosen = filedialog.askopenfilename(
+                title="Select Exported HTML File",
+                filetypes=[("HTML files", "*.html *.htm"), ("All files", "*.*")],
+            )
+        else:
+            chosen = filedialog.askdirectory(title="Select Project Export Folder")
+        root.destroy()
+        return {"ok": True, "cancelled": not bool(chosen), "path": chosen or ""}
+    except Exception as e:
+        return {"ok": False, "cancelled": False, "path": "", "error": f"Native file browser unavailable in headless mode ({e}). Paste the path directly."}
+
+
+@app.post("/api/datacenter/link/test")
+async def datacenter_link_test(req: Request):
+    import asyncio
+    import urllib.request
+    import urllib.error
+    body = await req.json()
+    target_kind = str(body.get("targetKind") or "folder")
+    location_mode = str(body.get("locationMode") or "local")
+    local_path = str(body.get("localPath") or "").strip()
+    server_url = str(body.get("serverUrl") or "").strip()
+
+    if location_mode == "local":
+        if not local_path:
+            return {"ok": False, "connected": False, "htmlFound": False, "dataFound": False, "message": "Enter a local path or click Browse."}
+        p = Path(local_path).expanduser()
+        if target_kind == "single":
+            if not p.is_file():
+                return {"ok": False, "connected": False, "htmlFound": False, "dataFound": False, "message": f"File not found: {p}"}
+            is_html = p.suffix.lower() in (".html", ".htm")
+            text_head = ""
+            try:
+                text_head = p.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                pass
+            has_embedded = "rta-datacenter-data" in text_head
+            has_sibling_data = (p.parent / "datacenter-data.json").is_file()
+            return {
+                "ok": is_html,
+                "connected": True,
+                "htmlFound": is_html,
+                "dataFound": has_embedded or has_sibling_data,
+                "htmlFiles": [p.name] if is_html else [],
+                "sizeMb": round(p.stat().st_size / 1048576.0, 2),
+                "message": f"Connected to local HTML file ({p.name})" if is_html else f"File exists but is not an .html file ({p.name})",
+            }
+        else:
+            if not p.is_dir():
+                return {"ok": False, "connected": False, "htmlFound": False, "dataFound": False, "message": f"Folder not found: {p}"}
+            html_files = sorted([f.name for f in p.iterdir() if f.is_file() and f.suffix.lower() in (".html", ".htm")])
+            data_file = p / "datacenter-data.json"
+            data_found = data_file.is_file() or any(
+                "rta-datacenter-data" in (p / hf).read_text(encoding="utf-8", errors="ignore")
+                for hf in html_files[:3]
+            )
+            return {
+                "ok": len(html_files) > 0,
+                "connected": True,
+                "htmlFound": len(html_files) > 0,
+                "dataFound": data_found,
+                "htmlFiles": html_files[:10],
+                "message": f"Connected to folder · Found {len(html_files)} HTML file(s)" + (" & data file." if data_found else " (no synced data file yet — click Sync Data)."),
+            }
+
+    # Server mode
+    if not server_url:
+        return {"ok": False, "connected": False, "htmlFound": False, "dataFound": False, "message": "Paste a server URL (e.g. https://example.com/project/)."}
+    if not re.match(r"^https?://", server_url, re.I):
+        server_url = "https://" + server_url
+    html_url = server_url
+    if target_kind == "folder" and not html_url.endswith("/") and not re.search(r"\.html?(\?.*)?$", html_url, re.I):
+        html_url = html_url + "/"
+    base_url = html_url.rsplit("/", 1)[0] + "/" if re.search(r"\.html?(\?.*)?$", html_url, re.I) else (html_url if html_url.endswith("/") else html_url + "/")
+
+    connected = False
+    html_found = False
+    data_found = False
+    status_code = None
+    msg = ""
+
+    def _probe_server():
+        _connected = False
+        _html_found = False
+        _data_found = False
+        _status_code = None
+        _msg = ""
+        try:
+            req_obj = urllib.request.Request(html_url, headers={"User-Agent": "RoadTextureAgent-DataCenter/1.0"})
+            with urllib.request.urlopen(req_obj, timeout=5) as resp:
+                _status_code = resp.status
+                _connected = 200 <= _status_code < 400
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                sample = resp.read(262144).decode("utf-8", errors="ignore")
+                _html_found = ("text/html" in ctype) or ("<html" in sample.lower()) or ("<!doctype html" in sample.lower())
+                if "rta-datacenter-data" in sample:
+                    _data_found = True
+        except urllib.error.HTTPError as he:
+            _status_code = he.code
+            _connected = True
+            _msg = f"Server responded HTTP {he.code} at {html_url}"
+        except Exception as e:
+            return {"ok": False, "connected": False, "htmlFound": False, "dataFound": False, "message": f"Could not connect to server: {e}"}
+
+        if _connected and not _data_found:
+            try:
+                dreq = urllib.request.Request(base_url + "datacenter-data.json", headers={"User-Agent": "RoadTextureAgent-DataCenter/1.0"})
+                with urllib.request.urlopen(dreq, timeout=3) as dresp:
+                    if 200 <= dresp.status < 300:
+                        _data_found = True
+            except Exception:
+                pass
+
+        if not _msg:
+            _msg = (
+                f"Connected (HTTP {_status_code}) · "
+                f"{'HTML found' if _html_found else 'HTML not found'} · "
+                f"{'Data found' if _data_found else 'Data not found yet'}"
+            )
+        return {
+            "ok": _connected and _html_found,
+            "connected": _connected,
+            "htmlFound": _html_found,
+            "dataFound": _data_found,
+            "statusCode": _status_code,
+            "checkedUrl": html_url,
+            "message": _msg,
+        }
+
+    return await asyncio.to_thread(_probe_server)
+
+
+@app.post("/api/datacenter/link/sync")
+async def datacenter_link_sync(req: Request):
+    import asyncio
+    import urllib.request
+    body = await req.json()
+    pid = str(body.get("projectId") or "default")
+    rec = _dc_load_record(pid)
+    if isinstance(body.get("record"), dict):
+        for k in ("clientTypes", "objectAssignments", "events", "link"):
+            if k in body["record"]:
+                rec[k] = body["record"][k]
+        rec["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _dc_project_file(pid).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+
+    link = rec.get("link") or {}
+    target_kind = str(link.get("targetKind") or "folder")
+    location_mode = str(link.get("locationMode") or "local")
+    export_payload = {
+        "projectId": rec.get("projectId"),
+        "updated_at": rec.get("updated_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "clientTypes": rec.get("clientTypes") or [],
+        "objectAssignments": rec.get("objectAssignments") or {},
+        "events": rec.get("events") or [],
+    }
+    json_str = json.dumps(export_payload, indent=2)
+
+    def _inject_html(html_path: Path):
+        if not html_path.is_file():
+            return False
+        src = html_path.read_text(encoding="utf-8", errors="ignore")
+        tag = f'<script id="rta-datacenter-data" type="application/json">\n{json_str}\n</script>'
+        pat = re.compile(r'<script\s+id="rta-datacenter-data"[^>]*>.*?</script>', re.S | re.I)
+        if pat.search(src):
+            src = pat.sub(lambda _m: tag, src, count=1)
+        elif "</body>" in src:
+            src = src.replace("</body>", f"{tag}\n</body>", 1)
+        else:
+            src = src + "\n" + tag
+        html_path.write_text(src, encoding="utf-8")
+        return True
+
+    if location_mode == "local":
+        lp = str(link.get("localPath") or "").strip()
+        if not lp:
+            raise HTTPException(400, "No local path configured.")
+        p = Path(lp).expanduser()
+        if target_kind == "single":
+            if not p.is_file():
+                raise HTTPException(404, f"Local HTML file not found: {p}")
+            _inject_html(p)
+            (p.parent / "datacenter-data.json").write_text(json_str, encoding="utf-8")
+            return {"ok": True, "message": f"Synced Data Center into {p.name} and datacenter-data.json."}
+        else:
+            if not p.is_dir():
+                raise HTTPException(404, f"Local folder not found: {p}")
+            (p / "datacenter-data.json").write_text(json_str, encoding="utf-8")
+            updated_htmls = []
+            for hf in sorted(p.glob("*.html")):
+                if _inject_html(hf):
+                    updated_htmls.append(hf.name)
+            return {"ok": True, "message": f"Synced datacenter-data.json into folder" + (f" + updated {', '.join(updated_htmls[:3])}." if updated_htmls else ".")}
+
+    # Server push
+    url = str(link.get("serverUrl") or "").strip()
+    if not url:
+        raise HTTPException(400, "No server URL configured.")
+    if not re.match(r"^https?://", url, re.I):
+        url = "https://" + url
+    push_url = url.rstrip("/") + "/api/datacenter/sync" if not url.endswith("/sync") else url
+
+    def _push_server():
+        try:
+            req_obj = urllib.request.Request(
+                push_url,
+                data=json_str.encode("utf-8"),
+                headers={"Content-Type": "application/json", "User-Agent": "RoadTextureAgent-DataCenter/1.0"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_obj, timeout=6) as resp:
+                return {"ok": 200 <= resp.status < 300, "statusCode": resp.status, "message": f"Pushed Data Center payload to {push_url} (HTTP {resp.status})."}
+        except Exception as e:
+            return {"ok": False, "message": f"Server sync endpoint not reachable at {push_url}: {e}. You can download datacenter-data.json and upload it beside your HTML."}
+
+    return await asyncio.to_thread(_push_server)
+
+
 @app.delete("/api/objects/{oid}")
 def delete_object(oid: str):
     import uuid

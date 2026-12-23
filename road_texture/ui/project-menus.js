@@ -365,6 +365,7 @@ function initProjectMenus() {
         activeProject: window.rtaWebUI.getProject?.() || null,
         savedProjects: window.rtaWebUI.getSavedProjects?.() || [],
       } : null,
+      dataCenter: window.rtaDataCenter?.exportState?.() || null,
       tabs,
       storage: captureLocalStorageSubset(),
       preferences: { graphicsQuality: prefs.graphicsQuality, theme: prefs.theme },
@@ -427,6 +428,9 @@ function initProjectMenus() {
     }
     if (proj.camera?.pos && proj.camera?.target && window.view3dControl?.view) {
       try { window.view3dControl.view(proj.camera.pos, proj.camera.target); } catch {}
+    }
+    if (proj.dataCenter && window.rtaDataCenter?.importState) {
+      try { await window.rtaDataCenter.importState(proj.dataCenter, proj.id); } catch {}
     }
     if (proj.active_tab) {
       const tabBtn = document.querySelector(`.topbar .tab[data-tab="${proj.active_tab}"]`);

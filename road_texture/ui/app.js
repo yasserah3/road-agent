@@ -425,7 +425,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     if($('#pane-imageedit')) $('#pane-imageedit').hidden = S.tab !== 'imageedit';
     if($('#pane-agent')) $('#pane-agent').hidden = S.tab !== 'agent';
     if($('#pane-webui')) $('#pane-webui').hidden = S.tab !== 'webui';
-    $('.workspace').classList.toggle('dc-active', S.tab === 'create' || S.tab === 'videoedit' || S.tab === 'imageedit' || S.tab === 'agent' || S.tab === 'webui');
+    if($('#pane-datacenter')) $('#pane-datacenter').hidden = S.tab !== 'datacenter';
+    $('.workspace').classList.toggle('dc-active', S.tab === 'create' || S.tab === 'videoedit' || S.tab === 'imageedit' || S.tab === 'agent' || S.tab === 'webui' || S.tab === 'datacenter');
     $('.statusbar > span:last-child').firstChild.textContent = S.tab === 'create' ? 'Wheel: zoom  |  Drag: orbit' : 'Wheel: zoom  |  Drag: pan';
     window.dispatchEvent(new CustomEvent('view3d', { detail: S.tab === 'view3d' }));   // ui/view3d.js draws only while showing
     window.dispatchEvent(new CustomEvent('create-tab', { detail: S.tab === 'create' })); // and ui/building.js
@@ -433,6 +434,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     window.dispatchEvent(new CustomEvent('imageedit-tab', { detail: S.tab === 'imageedit' }));
     window.dispatchEvent(new CustomEvent('agent-tab', { detail: S.tab === 'agent' }));   // ui/agent/
     window.dispatchEvent(new CustomEvent('webui-tab', { detail: S.tab === 'webui' }));   // ui/webui-builder.js
+    window.dispatchEvent(new CustomEvent('datacenter-tab', { detail: S.tab === 'datacenter' })); // ui/data-center.js
     if(S.tab === 'memory') renderPairs2();
     $('#clickHint').hidden = true;
     renderInfo();

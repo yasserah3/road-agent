@@ -558,6 +558,7 @@
     <button class="tab" role="tab" aria-selected="false" data-tab="imageedit">Image Edit</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="agent">Agent</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="webui">Web UI</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="datacenter">Data Center</button>
   </div>
   <div class="engine" title="Connection to the local Python server"><i></i>Engine not connected</div>
 </header>
@@ -566,6 +567,9 @@
 
   <!-- ===================== WEB UI NODE BUILDER TAB ===================== -->
   <div class="tabpane" id="pane-webui" hidden style="grid-column:1 / -1;grid-row:1 / -1;display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0"></div>
+
+  <!-- ===================== DATA CENTER TAB ===================== -->
+  <div class="tabpane" id="pane-datacenter" hidden style="grid-column:1 / -1;grid-row:1 / -1;display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0"></div>
 
   <!-- ===================== TRAIN TAB ===================== -->
   <div class="tabpane" id="pane-train">
@@ -2109,6 +2113,7 @@
 <script type="module" src="image-editor.js"></script>
 <script type="module" src="agent/agent.js"></script>
 <script type="module" src="webui-builder.js"></script>
+<script type="module" src="data-center.js"></script>
 <script type="module" src="panel-resizer.js"></script>
 <!-- the look and the help (last: only styles and tooltips, no behaviour) -->
 <link rel="stylesheet" href="theme.css">
