@@ -324,12 +324,12 @@ export function compileWebUI(project) {
   const pages = sortedTop.filter(n => n.type === 'page_group');
   const headers = sortedTop.filter(n => n.type === 'header_group');
   const footers = sortedTop.filter(n => n.type === 'footer_group');
-  const headerHtml = headers.map(h => `<header class="wu-header${h.props?.sticky ? ' sticky' : ''}">${childrenOf(h.id).map(c => renderNodeHtml(c, pages)).join('\n  ')}</header>`).join('\n');
-  const footerHtml = footers.map(f => `<footer class="wu-footer">${childrenOf(f.id).map(c => renderNodeHtml(c, pages)).join('\n  ')}<p class="wu-muted">${esc(f.props?.copyright || '')}</p></footer>`).join('\n');
+  const headerHtml = headers.map(h => `<header class="wu-header${h.props?.sticky ? ' sticky' : ''}" data-wu-node="${esc(h.id)}">${childrenOf(h.id).map(c => renderNodeHtml(c, pages)).join('\n  ')}</header>`).join('\n');
+  const footerHtml = footers.map(f => `<footer class="wu-footer" data-wu-node="${esc(f.id)}">${childrenOf(f.id).map(c => renderNodeHtml(c, pages)).join('\n  ')}<p class="wu-muted">${esc(f.props?.copyright || '')}</p></footer>`).join('\n');
   const pagesHtml = pages.map(pg => {
     const slug = slugify(pg.props?.slug || pg.props?.title);
     const body = childrenOf(pg.id).map(c => renderNodeHtml(c, pages)).join('\n    ');
-    return `  <section class="wu-page${pg.props?.isHome ? ' is-home' : ''}" id="page-${esc(slug)}" data-page="${esc(slug)}" data-title="${esc(pg.props?.title || slug)}">\n    ${body}\n  </section>`;
+    return `  <section class="wu-page${pg.props?.isHome ? ' is-home' : ''}" id="page-${esc(slug)}" data-wu-node="${esc(pg.id)}" data-page="${esc(slug)}" data-title="${esc(pg.props?.title || slug)}">\n    ${body}\n  </section>`;
   }).join('\n');
 
   const html = `<!doctype html>
@@ -505,9 +505,119 @@ ${revealNode ? `.wu-reveal { animation: wuReveal ${revealNode.props?.durationMs 
 })();
 `;
 
+  const nodeIdList = JSON.stringify(nodes.map(n => n.id));
+  const nodeLabelMap = JSON.stringify(Object.fromEntries(nodes.map(n => [n.id, NODE_TYPE_MAP[n.type]?.label || n.type])));
+  const previewBridge = `<style>
+body.wu-pick-active, body.wu-pick-active * { cursor: crosshair !important; }
+#wuSelOverlay, #wuHoverOverlay {
+  position: fixed; pointer-events: none; z-index: 9999; border-radius: 6px; transition: top .08s ease, left .08s ease, width .08s ease, height .08s ease;
+}
+#wuSelOverlay {
+  border: 2px solid #34f5c5;
+  box-shadow: 0 0 0 2px rgba(52,245,197,.28), inset 0 0 0 1px rgba(52,245,197,.35);
+  background: rgba(52,245,197,.07);
+}
+#wuSelOverlay span, #wuHoverOverlay span {
+  position: absolute; top: -22px; left: -2px; padding: 2px 7px; border-radius: 4px 4px 4px 0;
+  font: 700 10.5px/1.3 system-ui, sans-serif; white-space: nowrap; letter-spacing: .03em;
+}
+#wuSelOverlay span { background: #34f5c5; color: #04211b; }
+#wuHoverOverlay {
+  border: 2px dashed #38bdf8;
+  background: rgba(56,189,248,.08);
+}
+#wuHoverOverlay span { background: #38bdf8; color: #031926; }
+</style>
+<script>
+(() => {
+  const knownIds = new Set(${nodeIdList});
+  const labels = ${nodeLabelMap};
+  const selBox = document.createElement('div'); selBox.id = 'wuSelOverlay'; selBox.hidden = true;
+  const selTag = document.createElement('span'); selBox.appendChild(selTag);
+  const hovBox = document.createElement('div'); hovBox.id = 'wuHoverOverlay'; hovBox.hidden = true;
+  const hovTag = document.createElement('span'); hovBox.appendChild(hovTag);
+  document.body.appendChild(selBox); document.body.appendChild(hovBox);
+
+  let activeNodeId = null, showOutline = true, pickMode = false;
+
+  const findEl = (nodeId) => {
+    if (!nodeId) return null;
+    return document.querySelector('[data-wu-node="' + CSS.escape(nodeId) + '"]') || document.getElementById(nodeId);
+  };
+  const nodeIdOf = (el) => {
+    let cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const dn = cur.getAttribute && cur.getAttribute('data-wu-node');
+      if (dn && knownIds.has(dn)) return dn;
+      if (cur.id && knownIds.has(cur.id)) return cur.id;
+      cur = cur.parentElement;
+    }
+    return null;
+  };
+  const placeBox = (box, tag, el, nodeId) => {
+    if (!el || !nodeId) { box.hidden = true; return; }
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) { box.hidden = true; return; }
+    box.hidden = false;
+    box.style.left = Math.max(0, r.left - 2) + 'px';
+    box.style.top = Math.max(0, r.top - 2) + 'px';
+    box.style.width = (r.width + 4) + 'px';
+    box.style.height = (r.height + 4) + 'px';
+    tag.textContent = (labels[nodeId] || 'Node') + ' · #' + nodeId;
+    tag.style.top = r.top < 26 ? '2px' : '-22px';
+  };
+  const refreshSel = () => {
+    if (!showOutline || !activeNodeId) { selBox.hidden = true; return; }
+    placeBox(selBox, selTag, findEl(activeNodeId), activeNodeId);
+  };
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'wu-highlight') {
+      activeNodeId = d.nodeId || null;
+      if (typeof d.showOutline === 'boolean') showOutline = d.showOutline;
+      const el = findEl(activeNodeId);
+      if (el && d.scroll !== false) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(refreshSel, 160);
+        setTimeout(refreshSel, 420);
+      }
+      refreshSel();
+    } else if (d.type === 'wu-pick-mode') {
+      pickMode = !!d.enabled;
+      document.body.classList.toggle('wu-pick-active', pickMode);
+      if (!pickMode) hovBox.hidden = true;
+    }
+  });
+
+  window.addEventListener('scroll', refreshSel, true);
+  window.addEventListener('resize', refreshSel);
+
+  document.addEventListener('pointermove', (e) => {
+    if (!pickMode) return;
+    const nid = nodeIdOf(e.target);
+    if (!nid) { hovBox.hidden = true; return; }
+    placeBox(hovBox, hovTag, findEl(nid), nid);
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    if (!pickMode) return;
+    const nid = nodeIdOf(e.target);
+    if (!nid) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    activeNodeId = nid;
+    refreshSel();
+    window.parent?.postMessage({ type: 'wu-picked', nodeId: nid }, '*');
+  }, true);
+})();
+</script>`;
+
   const previewHtml = html
     .replace('<link rel="stylesheet" href="./styles.css">', `<style>\n${css}\n</style>`)
-    .replace('<script src="./app.js"></script>', `<script>\n${js}\n</script>`);
+    .replace('<script src="./app.js"></script>', `<script>\n${js}\n</script>\n${previewBridge}`);
 
   return { html, css, js, previewHtml };
 }

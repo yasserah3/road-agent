@@ -75,3 +75,15 @@ test('Smart Debug detects and auto-fixes orphan, broken link, client_html, and m
   const after = analyzeWebUI(proj);
   assert.equal(after.length, 0, `expected 0 issues after Smart Debug fixes, got: ${after.map(i => i.code).join(', ')}`);
 });
+
+test('compileWebUI tags group nodes with data-wu-node and isolates preview selection bridge', () => {
+  const proj = createWebUITemplate('showcase');
+  const out = compileWebUI(proj);
+  assert.ok(out.html.includes('data-wu-node="'), 'exported HTML should tag group nodes with data-wu-node');
+  assert.ok(!out.html.includes('wuSelOverlay'), 'exported HTML must not contain preview selection overlay');
+  assert.ok(!out.css.includes('wuSelOverlay'), 'exported CSS must not contain preview selection overlay');
+  assert.ok(!out.js.includes('wu-pick-mode'), 'exported JS must not contain preview pick-mode bridge');
+  assert.ok(out.previewHtml.includes('wuSelOverlay'), 'previewHtml must inject selection overlay');
+  assert.ok(out.previewHtml.includes('wu-pick-mode'), 'previewHtml must inject live-select pick-mode bridge');
+  assert.ok(out.previewHtml.includes('wu-highlight'), 'previewHtml must handle highlight messages');
+});
