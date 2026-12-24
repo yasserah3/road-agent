@@ -323,6 +323,59 @@ def _render_previews(height_m: np.ndarray, slope_deg: np.ndarray, out_dir: Path)
     return hm_path, sc_path
 
 
+def bilateral_smooth(h: np.ndarray, sigma_spatial: float = 1.5, sigma_range: float | None = None) -> np.ndarray:
+    """Fast vectorized edge-preserving bilateral filter.
+
+    Smooths 30 m DEM staircase steps on gentle slopes while keeping sharp cliff
+    escarpments and mountain ridges crisp.
+    """
+    sig_s = max(0.0, float(sigma_spatial))
+    if sig_s <= 0.05:
+        return h.astype(np.float32, copy=True)
+    arr = h.astype(np.float32)
+    span = float(arr.max() - arr.min())
+    sig_r = float(sigma_range) if (sigma_range is not None and sigma_range > 0) else max(4.0, span * 0.075)
+    rad = max(1, min(4, int(round(sig_s * 1.8))))
+    padded = np.pad(arr, rad, mode="edge")
+    rows, cols = arr.shape
+    num = np.zeros_like(arr, dtype=np.float32)
+    den = np.zeros_like(arr, dtype=np.float32)
+    inv_2s2 = 1.0 / (2.0 * sig_s * sig_s)
+    inv_2r2 = 1.0 / (2.0 * sig_r * sig_r)
+    for dy in range(-rad, rad + 1):
+        for dx in range(-rad, rad + 1):
+            ws = math.exp(-(dx * dx + dy * dy) * inv_2s2)
+            nbr = padded[rad + dy : rad + dy + rows, rad + dx : rad + dx + cols]
+            diff = nbr - arr
+            wr = np.exp(-(diff * diff) * inv_2r2)
+            w = ws * wr
+            num += w * nbr
+            den += w
+    return (num / np.maximum(den, 1e-6)).astype(np.float32)
+
+
+def load_active_slope_map(work_dir: Path) -> np.ndarray | None:
+    """Load the active terrain's float32 slope_deg.npy if present."""
+    p = Path(work_dir) / "terrain" / "active" / "slope_deg.npy"
+    if not p.is_file():
+        return None
+    try:
+        arr = np.load(p)
+        return arr if arr.ndim == 2 and arr.size > 0 else None
+    except Exception:
+        return None
+
+
+def is_cliff(slope_map: np.ndarray | None, u: float, v: float, cliff_deg: float = 45.0) -> bool:
+    """Return True if normalized map coordinates (u, v in [0, 1]) fall on a steep cliff."""
+    if slope_map is None:
+        return False
+    rows, cols = slope_map.shape
+    ix = max(0, min(cols - 1, int(round(float(u) * (cols - 1)))))
+    iy = max(0, min(rows - 1, int(round(float(v) * (rows - 1)))))
+    return float(slope_map[iy, ix]) >= float(cliff_deg)
+
+
 def process_and_save_terrain(
     raw_height_m: np.ndarray,
     meta: dict,
@@ -333,7 +386,7 @@ def process_and_save_terrain(
     road_mask_path: Path | None = None,
     carve_roads: bool = True,
 ) -> dict:
-    """Smooth, optionally carve roads, classify mountains/cliffs, render previews, and save active terrain."""
+    """Bilateral-smooth, optionally carve roads, classify mountains/cliffs, render previews, and save active terrain."""
     out_dir.mkdir(parents=True, exist_ok=True)
     width_m = max(10.0, float(meta.get("widthM") or 500.0))
     depth_m = max(10.0, float(meta.get("depthM") or 500.0))
@@ -348,7 +401,7 @@ def process_and_save_terrain(
 
     h = _resample_2d(raw_height_m, cols, rows)
     if smooth_sigma and float(smooth_sigma) > 0:
-        h = ndi.gaussian_filter(h, sigma=float(smooth_sigma)).astype(np.float32)
+        h = bilateral_smooth(h, sigma_spatial=float(smooth_sigma))
 
     carved = False
     if carve_roads and road_mask_path and road_mask_path.is_file():
@@ -368,6 +421,10 @@ def process_and_save_terrain(
     dz_m = depth_m / max(1, rows - 1)
     gy, gx = np.gradient(h_rel, dz_m, dx_m)
     slope_deg = np.degrees(np.arctan(np.hypot(gx, gy))).astype(np.float32)
+
+    # Persist float32 elevation & slope maps for auto-placement cliff exclusion and reuse
+    np.save(out_dir / "elevation.npy", h.astype(np.float32))
+    np.save(out_dir / "slope_deg.npy", slope_deg)
 
     total_px = float(slope_deg.size) or 1.0
     pct_flat = round(float(np.sum(slope_deg < 8.0)) / total_px * 100.0, 1)

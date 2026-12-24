@@ -2250,7 +2250,7 @@ def terrain_get_grid():
 @app.delete("/api/terrain/active")
 def terrain_clear_active():
     d = _terrain_active_dir()
-    for fn in ("summary.json", "grid.json", "heightmap.png", "slope_cliffs.png"):
+    for fn in ("summary.json", "grid.json", "heightmap.png", "slope_cliffs.png", "elevation.npy", "slope_deg.npy"):
         (d / fn).unlink(missing_ok=True)
     return {"ok": True}
 
@@ -2992,10 +2992,13 @@ def autoplace(payload: dict):
             _auto_cache.popitem(last=False)
         mine = _auto_latest[pkey] = _auto_latest.get(pkey, 0) + 1
     prog.stage("islands", "laying objects on the islands")
+    from app import terrain as TR
+    slope_map = TR.load_active_slope_map(WORK)
     try:
         items, note = AP.lay(doc, ids, kinds, au["weight"], au["setback"], au["gap"], int(payload.get("seed", 1)),
                              cache=cache, progress=prog.part,
-                             cancel=(lambda: _auto_latest.get(pkey) != mine) if pkey else None)
+                             cancel=(lambda: _auto_latest.get(pkey) != mine) if pkey else None,
+                             slope_map=slope_map, max_slope_deg=45.0)
     except AP.Superseded:
         raise HTTPException(409, "asked again with other settings")
     return {"items": items, "note": note, "generation": gid, "seconds": round(time.time() - t0, 2)}

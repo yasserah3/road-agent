@@ -585,6 +585,30 @@ function rebuildTerrainMesh(){
     metalness: 0.02,
     side: THREE.DoubleSide,
   });
+  if(useCliff){
+    // Procedural triplanar rock/cliff strata shading on steep slopes (zero UV stretching on vertical cliffs)
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRtaWorldPos;\nvarying vec3 vRtaWorldNrm;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRtaWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRtaWorldNrm = normalize(mat3(modelMatrix) * objectNormal);');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRtaWorldPos;\nvarying vec3 vRtaWorldNrm;\nfloat rtaTriHash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }\nfloat rtaTriNoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(rtaTriHash(i),rtaTriHash(i+vec2(1,0)),f.x), mix(rtaTriHash(i+vec2(0,1)),rtaTriHash(i+vec2(1,1)),f.x), f.y); }')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float rtaSlope = 1.0 - clamp(abs(vRtaWorldNrm.y), 0.0, 1.0);
+          float rtaCliffW = smoothstep(0.28, 0.65, rtaSlope);
+          if(rtaCliffW > 0.01){
+            vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
+            float nXY = rtaTriNoise(vRtaWorldPos.xy * vec2(0.12, 0.45));
+            float nZY = rtaTriNoise(vRtaWorldPos.zy * vec2(0.12, 0.45));
+            float nXZ = rtaTriNoise(vRtaWorldPos.xz * 0.14);
+            float tri = nXY * aw.z + nZY * aw.x + nXZ * aw.y;
+            float strata = 0.82 + 0.18 * sin(vRtaWorldPos.y * 0.85 + tri * 4.2);
+            vec3 rockCol = vec3(0.38, 0.32, 0.27) * strata * (0.86 + 0.28 * tri);
+            diffuseColor.rgb = mix(diffuseColor.rgb, rockCol, rtaCliffW * 0.72);
+          }
+        `);
+    };
+  }
   const mesh = new THREE.Mesh(geom, mat);
   mesh.name = 'RealTerrainMesh';
   mesh.position.set(TERRAIN_3D.offsetX, 0, TERRAIN_3D.offsetZ);
@@ -600,20 +624,123 @@ function rebuildTerrainMesh(){
   return mesh;
 }
 
+const _DRAPE_PART_RE = /road|street|sidewalk|kerb|curb|marking|island|block|ground|pave|asphalt|decal|lane|roundabout|crosswalk/i;
+
+function _isDrapeMesh(mesh){
+  if(!mesh || !mesh.isMesh || mesh.userData?.rtaTerrain || mesh.userData?.rtaTerrainSkirt) return false;
+  const part = String(mesh.userData?.part || mesh.material?.userData?.part || mesh.name || '');
+  if(_DRAPE_PART_RE.test(part)) return true;
+  if(mesh.parent && _DRAPE_PART_RE.test(String(mesh.parent.name || mesh.parent.userData?.part || ''))) return true;
+  return false;
+}
+
+function _drapeMeshVertices(mesh, enable){
+  const geom = mesh.geometry;
+  const pos = geom?.attributes?.position;
+  if(!pos) return false;
+  if(enable){
+    if(!mesh.userData._preTerrainPos){
+      mesh.userData._preTerrainPos = new Float32Array(pos.array);
+    }
+    const base = mesh.userData._preTerrainPos;
+    mesh.updateWorldMatrix(true, false);
+    const mw = mesh.matrixWorld;
+    const inv = mw.clone().invert();
+    const v = new THREE.Vector3();
+    for(let i = 0; i < pos.count; i++){
+      v.set(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]).applyMatrix4(mw);
+      const h = sampleTerrainHeight(v.x, v.z);
+      v.y += h + 0.03; // tiny lift above terrain surface to prevent z-fighting
+      v.applyMatrix4(inv);
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    pos.needsUpdate = true;
+    geom.computeVertexNormals();
+    geom.computeBoundingBox();
+    geom.computeBoundingSphere();
+    return true;
+  } else if(mesh.userData._preTerrainPos){
+    pos.array.set(mesh.userData._preTerrainPos);
+    delete mesh.userData._preTerrainPos;
+    pos.needsUpdate = true;
+    geom.computeVertexNormals();
+    geom.computeBoundingBox();
+    geom.computeBoundingSphere();
+    return true;
+  }
+  return false;
+}
+
+function _removeSkirts(root){
+  if(!root) return;
+  const rm = [];
+  root.traverse(n => { if(n.userData?.rtaTerrainSkirt) rm.push(n); });
+  for(const s of rm){
+    s.removeFromParent();
+    s.geometry?.dispose?.();
+    s.material?.dispose?.();
+  }
+}
+
 function snapObjectsToTerrain(enable){
   TERRAIN_3D.snapped = !!enable;
-  if(!world) return 0;
   let count = 0;
+  // 1. Drape 3D decals group vertices onto terrain
+  if(decals3D?.group){
+    decals3D.group.traverse(n => {
+      if(n.isMesh && _drapeMeshVertices(n, TERRAIN_3D.snapped && !!TERRAIN_3D.grid)) count++;
+    });
+  }
+  if(!world) { draw(); return count; }
+  _removeSkirts(world);
+
+  // 2. Drape road/sidewalk/kerb/island/marking meshes vertex-by-vertex, and snap discrete buildings/objects + add foundation skirts
   for(const child of world.children){
-    if(!child || child.userData?.rtaTerrain) continue;
+    if(!child || child.userData?.rtaTerrain || child.userData?.rtaTerrainSkirt) continue;
+    let drapedAny = false;
+    child.traverse(n => {
+      if(_isDrapeMesh(n)){
+        if(_drapeMeshVertices(n, TERRAIN_3D.snapped && !!TERRAIN_3D.grid)) { drapedAny = true; count++; }
+      }
+    });
+    if(drapedAny) continue;
+
     if(TERRAIN_3D.snapped && TERRAIN_3D.grid){
       if(child.userData._preTerrainY === undefined) child.userData._preTerrainY = child.position.y;
+      child.position.y = child.userData._preTerrainY;
+      child.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(child);
-      const mid = new THREE.Vector3();
-      if(!box.isEmpty()) box.getCenter(mid);
-      else mid.copy(child.position);
-      const h = sampleTerrainHeight(mid.x, mid.z);
-      child.position.y = child.userData._preTerrainY + h;
+      if(box.isEmpty()){
+        child.position.y = child.userData._preTerrainY + sampleTerrainHeight(child.position.x, child.position.z);
+        count++;
+        continue;
+      }
+      const mid = new THREE.Vector3(), sz = new THREE.Vector3();
+      box.getCenter(mid);
+      box.getSize(sz);
+      const hC = sampleTerrainHeight(mid.x, mid.z);
+      const corners = [
+        sampleTerrainHeight(box.min.x, box.min.z),
+        sampleTerrainHeight(box.max.x, box.min.z),
+        sampleTerrainHeight(box.min.x, box.max.z),
+        sampleTerrainHeight(box.max.x, box.max.z),
+      ];
+      const hMin = Math.min(hC, ...corners);
+      const hMax = Math.max(hC, ...corners);
+      // Place building at center height and add a foundation skirt down to hMin - 1.5m so it never floats on slopes
+      child.position.y = child.userData._preTerrainY + hC;
+      const drop = (hC - hMin) + 1.5;
+      if(sz.x >= 3 && sz.z >= 3 && (hMax - hMin) > 0.15){
+        const skirtGeom = new THREE.BoxGeometry(sz.x * 0.995, drop, sz.z * 0.995);
+        const skirtMat = new THREE.MeshStandardMaterial({ color: 0x5c5750, roughness: 0.95, metalness: 0.02 });
+        const skirt = new THREE.Mesh(skirtGeom, skirtMat);
+        skirt.name = `${child.name || 'Building'}_FoundationSkirt`;
+        skirt.userData.rtaTerrainSkirt = true;
+        skirt.position.set(mid.x, box.min.y + hC - drop * 0.5 + 0.05, mid.z);
+        skirt.castShadow = true;
+        skirt.receiveShadow = true;
+        world.add(skirt);
+      }
       count++;
     } else if(child.userData._preTerrainY !== undefined){
       child.position.y = child.userData._preTerrainY;

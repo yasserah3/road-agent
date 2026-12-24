@@ -1650,12 +1650,45 @@ def build_area(est, settings, root, register, job=None):
     t_prev = step("previews", "rendering preview thumbnails")
     _previews(folder, sat, street, road, osm_lines, gaps)
     say(f"previews done in {time.perf_counter() - t_prev:.2f} s")
+
+    # Automatic global AWS Terrarium elevation fetch & road-carved terrain cache (non-fatal if offline)
+    try:
+        from app import terrain as TR
+        elev_npy = folder / "elevation.npy"
+        if elev_npy.is_file():
+            h_m = np.load(elev_npy)
+            t_meta = area.get("terrain_meta") or {
+                "source": "aws_terrarium",
+                "sourceLabel": "AWS Terrarium (cached)",
+                "bounds": list(bounds),
+                "widthM": round(size[0] * mpp, 2),
+                "depthM": round(size[1] * mpp, 2),
+            }
+        else:
+            t_elev = time.perf_counter()
+            h_m, t_meta = TR.fetch_terrarium_dem(
+                tuple(bounds), zoom=14, cache_dir=root.parent / "terrain" / "tile_cache"
+            )
+            t_meta["widthM"] = round(size[0] * mpp, 2)
+            t_meta["depthM"] = round(size[1] * mpp, 2)
+            np.save(elev_npy, h_m.astype(np.float32))
+            say(f"AWS Terrarium elevation fetched ({t_meta.get('tilesFetched', 0)} tiles) in {time.perf_counter() - t_elev:.2f} s")
+        t_summary = TR.process_and_save_terrain(
+            h_m, t_meta, root.parent / "terrain" / "active",
+            grid_res=160, smooth_sigma=1.4, exaggerate=1.0,
+            road_mask_path=alpha_path, carve_roads=True,
+        )
+        area["terrain_meta"] = t_meta
+        area["terrain"] = t_summary.get("stats")
+    except Exception as e:
+        say(f"elevation auto-fetch skipped ({e})")
+
     area["method"] = "fast" if fast else "original"
     save()
     info = {"key": key, "bounds": bounds, "zoom": zoom, "mpp": mpp, "extent": list(ext),
             "width": size[0], "height": size[1], "missing_tiles": len(gaps), "osm_roads": area.get("osm_roads"),
             "osm_on_road": area.get("osm_on_road"), "alpha": notes, "buildings": area.get("buildings"),
-            "method": area["method"]}
+            "terrain": area.get("terrain"), "method": area["method"]}
     rec = register(alpha_path, info)
     area["mask_id"] = rec.get("id")
     save()

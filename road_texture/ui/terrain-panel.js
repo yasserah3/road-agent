@@ -137,7 +137,7 @@ function initTerrainPanel() {
           <input type="range" id="trScale" min="0.2" max="3.0" step="0.1" value="1.0">
         </div>
         <div class="btn-row" style="margin-top:6px">
-          <button type="button" class="btn secondary" id="trSnapObjs" aria-pressed="false">Snap Objects</button>
+          <button type="button" class="btn secondary" id="trSnapObjs" aria-pressed="false" title="Drape roads, sidewalks, kerbs & decals onto terrain and snap buildings with foundation skirts">Drape Roads &amp; Snap</button>
           <button type="button" class="btn secondary" id="trFrameBtn">Frame Terrain</button>
         </div>
       </div>
@@ -346,9 +346,9 @@ function initTerrainPanel() {
   panel.querySelector('#trSnapObjs').onclick = (e) => {
     objectsSnapped = !objectsSnapped;
     e.target.setAttribute('aria-pressed', String(objectsSnapped));
-    e.target.textContent = objectsSnapped ? 'Restore Flat Y' : 'Snap Objects';
+    e.target.textContent = objectsSnapped ? 'Restore Flat Y' : 'Drape Roads & Snap';
     const n = window.view3dControl?.terrain?.snapObjects(objectsSnapped) ?? 0;
-    setStatus(objectsSnapped ? `Snapped ${n} scene object(s) onto terrain.` : 'Restored scene objects to flat elevation.', 'ok');
+    setStatus(objectsSnapped ? `Draped roads/decals & snapped ${n} item(s) onto terrain (with foundation skirts).` : 'Restored roads & objects to flat elevation.', 'ok');
   };
   panel.querySelector('#trFrameBtn').onclick = () => window.view3dControl?.terrain?.frame();
   panel.querySelector('#trClearBtn').onclick = async () => {
@@ -356,7 +356,7 @@ function initTerrainPanel() {
     window.view3dControl?.terrain?.clear();
     objectsSnapped = false;
     panel.querySelector('#trSnapObjs').setAttribute('aria-pressed', 'false');
-    panel.querySelector('#trSnapObjs').textContent = 'Snap Objects';
+    panel.querySelector('#trSnapObjs').textContent = 'Drape Roads & Snap';
     await renderActiveTerrain(null, false);
     setStatus('Cleared active terrain (back to flat ground).');
   };
