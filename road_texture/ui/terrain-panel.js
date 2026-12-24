@@ -46,6 +46,10 @@ const TERRAIN_CSS = `
 .tr-tex-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:3px 6px;border-radius:4px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:10.5px;cursor:pointer}
 .tr-tex-btn:hover{border-color:var(--blue)}
 .tr-tex-btn.has{border-color:var(--green);color:var(--green)}
+.tr-pack-row{display:flex;align-items:center;gap:6px}
+.tr-pack-thumb{width:26px;height:26px;border-radius:4px;border:1px solid var(--line);object-fit:cover;background:var(--panel);flex:0 0 26px}
+.tr-pack-sel{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:3px 5px;font-size:11px;color:var(--ink)}
+.tr-cc0-note{font-size:10px;color:var(--muted);margin-top:4px;line-height:1.3}
 `;
 
 const SAUDI_PRESETS = {
@@ -56,50 +60,61 @@ const SAUDI_PRESETS = {
   'trojena': { name: 'NEOM / Trojena Peaks', bounds: [35.280, 35.330, 28.690, 28.640], zoom: 14 },
 };
 
+const CC0_TERRAIN_PACKS = [
+  { id: 'desert_sand',    name: 'Desert Sand (CC0 PBR+Parallax)' },
+  { id: 'gravelly_sand',  name: 'Desert Gravel Soil (CC0 PBR+Parallax)' },
+  { id: 'cliff_rock',     name: 'Layered Cliff Rock (CC0 PBR+Parallax)' },
+  { id: 'wadi_riverbed',  name: 'Wadi Riverbed & Silt (CC0 PBR+Parallax)' },
+  { id: 'red_sandstone',  name: 'Sandstone Cliff (CC0 PBR+Parallax)' },
+  { id: 'basalt_rock',    name: 'Basalt Mountain Rock (CC0 PBR+Parallax)' },
+  { id: 'highland_grass', name: 'Highland Grass Rock (CC0 PBR+Parallax)' },
+  { id: 'alpine_snow',    name: 'Alpine Snow (CC0 PBR+Parallax)' },
+];
+
 const BIOME_PRESETS = {
   tuwaiq: {
-    tiling: 4.0,
+    tiling: 4.0, parallaxDepth: 0.06, normalStrength: 1.15,
     layers: [
-      { enabled: true, name: 'Desert Sand', mask: 'base', color: '#c4b496', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0 },
-      { enabled: true, name: 'Ochre Hills', mask: 'slope', color: '#ad8962', min: 0.10, max: 0.42, strength: 0.85, tiling: 1.4 },
-      { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', color: '#5b4c40', min: 0.30, max: 0.72, strength: 0.95, tiling: 2.0 },
-      { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', color: '#7a6a55', min: 0.14, max: 0.80, strength: 0.90, tiling: 2.6 },
+      { enabled: true, name: 'Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#ffffff', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0 },
+      { enabled: true, name: 'Desert Gravel Hills', mask: 'slope', materialId: 'gravelly_sand', color: '#f3e5cf', min: 0.10, max: 0.42, strength: 0.88, tiling: 1.3 },
+      { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', materialId: 'cliff_rock', color: '#ede3d6', min: 0.28, max: 0.70, strength: 0.96, tiling: 1.8 },
+      { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#e8dfd0', min: 0.14, max: 0.78, strength: 0.90, tiling: 2.0 },
     ],
   },
   alula: {
-    tiling: 4.5,
+    tiling: 4.5, parallaxDepth: 0.075, normalStrength: 1.25,
     layers: [
-      { enabled: true, name: 'Red Desert Sand', mask: 'base', color: '#c98e63', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0 },
-      { enabled: true, name: 'Terracotta Slopes', mask: 'slope', color: '#a86442', min: 0.12, max: 0.40, strength: 0.88, tiling: 1.5 },
-      { enabled: true, name: 'Sandstone Canyon Cliff', mask: 'cliff', color: '#6b3b2a', min: 0.28, max: 0.68, strength: 0.96, tiling: 2.4 },
-      { enabled: true, name: 'Wadi Alluvial Sand', mask: 'erosion', color: '#d8b48c', min: 0.12, max: 0.75, strength: 0.88, tiling: 2.8 },
+      { enabled: true, name: 'Red Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#e6b898', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0 },
+      { enabled: true, name: 'Terracotta Gravel', mask: 'slope', materialId: 'gravelly_sand', color: '#d89b78', min: 0.12, max: 0.40, strength: 0.88, tiling: 1.4 },
+      { enabled: true, name: 'Sandstone Canyon Cliff', mask: 'cliff', materialId: 'red_sandstone', color: '#d99878', min: 0.26, max: 0.66, strength: 0.96, tiling: 1.8 },
+      { enabled: true, name: 'Wadi Alluvial Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#e8c7a6', min: 0.12, max: 0.75, strength: 0.88, tiling: 2.2 },
     ],
   },
   asir: {
-    tiling: 5.0,
+    tiling: 5.0, parallaxDepth: 0.065, normalStrength: 1.2,
     layers: [
-      { enabled: true, name: 'Highland Grass', mask: 'base', color: '#6f8556', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.2 },
-      { enabled: true, name: 'Terraced Soil', mask: 'height', color: '#9c8c68', min: 0.35, max: 0.82, strength: 0.75, tiling: 1.6 },
-      { enabled: true, name: 'Granite Mountain Cliff', mask: 'cliff', color: '#565450', min: 0.30, max: 0.70, strength: 0.95, tiling: 2.2 },
-      { enabled: true, name: 'Erosion Moss & Pebbles', mask: 'flow', color: '#45593f', min: 0.15, max: 0.78, strength: 0.88, tiling: 2.5 },
+      { enabled: true, name: 'Highland Grass', mask: 'base', materialId: 'highland_grass', color: '#ffffff', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.1 },
+      { enabled: true, name: 'Terraced Gravel Soil', mask: 'height', materialId: 'gravelly_sand', color: '#ded4be', min: 0.35, max: 0.82, strength: 0.78, tiling: 1.5 },
+      { enabled: true, name: 'Granite Mountain Cliff', mask: 'cliff', materialId: 'cliff_rock', color: '#d8dad6', min: 0.30, max: 0.70, strength: 0.95, tiling: 2.0 },
+      { enabled: true, name: 'Erosion Wadi Pebbles', mask: 'flow', materialId: 'wadi_riverbed', color: '#b8c4ae', min: 0.15, max: 0.78, strength: 0.88, tiling: 2.2 },
     ],
   },
   volcanic: {
-    tiling: 5.5,
+    tiling: 5.5, parallaxDepth: 0.08, normalStrength: 1.35,
     layers: [
-      { enabled: true, name: 'Volcanic Ash', mask: 'base', color: '#4a4847', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.3 },
-      { enabled: true, name: 'Scoria Gravel', mask: 'slope', color: '#665448', min: 0.10, max: 0.45, strength: 0.80, tiling: 1.8 },
-      { enabled: true, name: 'Dark Basalt Cliff', mask: 'cliff', color: '#2b2929', min: 0.28, max: 0.68, strength: 0.98, tiling: 2.4 },
-      { enabled: true, name: 'Sulfur / Silt Flow', mask: 'erosion', color: '#7d7261', min: 0.14, max: 0.75, strength: 0.85, tiling: 2.5 },
+      { enabled: true, name: 'Volcanic Ash Gravel', mask: 'base', materialId: 'gravelly_sand', color: '#6e6a68', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.2 },
+      { enabled: true, name: 'Scoria Rock Slopes', mask: 'slope', materialId: 'basalt_rock', color: '#8a7a70', min: 0.10, max: 0.45, strength: 0.84, tiling: 1.6 },
+      { enabled: true, name: 'Dark Basalt Cliff', mask: 'cliff', materialId: 'basalt_rock', color: '#5c5858', min: 0.28, max: 0.68, strength: 0.98, tiling: 2.1 },
+      { enabled: true, name: 'Erosion Silt & Ash', mask: 'erosion', materialId: 'wadi_riverbed', color: '#9c9284', min: 0.14, max: 0.75, strength: 0.86, tiling: 2.2 },
     ],
   },
   alpine: {
-    tiling: 5.0,
+    tiling: 5.0, parallaxDepth: 0.065, normalStrength: 1.2,
     layers: [
-      { enabled: true, name: 'Alpine Meadow', mask: 'base', color: '#647d52', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.2 },
-      { enabled: true, name: 'Snow Peaks', mask: 'height', color: '#e4e8ec', min: 0.62, max: 0.88, strength: 0.95, tiling: 1.4 },
-      { enabled: true, name: 'Crag Rock Cliff', mask: 'cliff', color: '#505359', min: 0.30, max: 0.68, strength: 0.96, tiling: 2.2 },
-      { enabled: true, name: 'Talus Scree', mask: 'sediment', color: '#8a867e', min: 0.15, max: 0.75, strength: 0.85, tiling: 2.6 },
+      { enabled: true, name: 'Alpine Meadow', mask: 'base', materialId: 'highland_grass', color: '#e8f0e2', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.2 },
+      { enabled: true, name: 'Snow Peaks', mask: 'height', materialId: 'alpine_snow', color: '#ffffff', min: 0.58, max: 0.86, strength: 0.96, tiling: 1.3 },
+      { enabled: true, name: 'Crag Rock Cliff', mask: 'cliff', materialId: 'basalt_rock', color: '#c4c9d0', min: 0.30, max: 0.68, strength: 0.96, tiling: 2.0 },
+      { enabled: true, name: 'Talus Scree', mask: 'sediment', materialId: 'wadi_riverbed', color: '#d0ccc4', min: 0.15, max: 0.75, strength: 0.86, tiling: 2.2 },
     ],
   },
 };
@@ -254,7 +269,7 @@ function initTerrainPanel() {
           </div>
         </div>
 
-        <!-- TAB 3: MATERIALS & MASKS (World Creator / Gaea 4-Layer Splat Stack) -->
+        <!-- TAB 3: MATERIALS & MASKS (World Creator / Gaea 4-Layer PBR + Parallax Splat Stack) -->
         <div id="trTabMaterials" hidden>
           <div class="tr-lbl" style="margin-bottom:6px">Biome Material Preset
             <select id="trBiomePreset">
@@ -269,7 +284,18 @@ function initTerrainPanel() {
             <div class="tr-sl-h"><span>Global Material Tiling</span><b id="trGlobalTileVal">4.0×</b></div>
             <input type="range" id="trGlobalTile" min="0.5" max="20" step="0.5" value="4.0">
           </div>
+          <div class="tr-grid2" style="margin:4px 0">
+            <div class="tr-sl-row" style="margin:0">
+              <div class="tr-sl-h"><span>Parallax Relief</span><b id="trPomDepthVal">0.06</b></div>
+              <input type="range" id="trPomDepth" min="0" max="0.16" step="0.005" value="0.06">
+            </div>
+            <div class="tr-sl-row" style="margin:0">
+              <div class="tr-sl-h"><span>Normal Bump</span><b id="trNorStrVal">1.15×</b></div>
+              <input type="range" id="trNorStr" min="0" max="2.5" step="0.05" value="1.15">
+            </div>
+          </div>
           <div class="tr-mat-list" id="trMatLayersHost"></div>
+          <div class="tr-cc0-note">Built-in terrain PBR + Parallax maps (Diffuse, Normal, AO, Roughness, Height/ORH) — CC0 1.0 Public Domain (Poly Haven).</div>
           <button type="button" class="btn secondary" id="trResetMats" style="margin-top:8px">Reset Default Materials</button>
         </div>
       </div>
@@ -330,10 +356,12 @@ function initTerrainPanel() {
   bindVal('trThAngle', 'trThAngleVal', v => `${v}°`);
   bindVal('trThStr', 'trThStrVal', v => `${v}%`);
 
-  // --- Materials & Masks 4-layer UI ---
+  // --- Materials & Masks 4-layer PBR + Parallax UI ---
   const pushMaterialsTo3D = () => {
     window.view3dControl?.terrain?.setMaterials?.({
       tiling: matState.tiling,
+      parallaxDepth: matState.parallaxDepth ?? 0.06,
+      normalStrength: matState.normalStrength ?? 1.15,
       layers: matState.layers,
     });
   };
@@ -345,12 +373,29 @@ function initTerrainPanel() {
     const gtv = panel.querySelector('#trGlobalTileVal');
     if (gt) gt.value = String(matState.tiling);
     if (gtv) gtv.textContent = `${Number(matState.tiling).toFixed(1)}×`;
+    const pd = panel.querySelector('#trPomDepth');
+    const pdv = panel.querySelector('#trPomDepthVal');
+    if (pd) pd.value = String(matState.parallaxDepth ?? 0.06);
+    if (pdv) pdv.textContent = Number(matState.parallaxDepth ?? 0.06).toFixed(2);
+    const ns = panel.querySelector('#trNorStr');
+    const nsv = panel.querySelector('#trNorStrVal');
+    if (ns) ns.value = String(matState.normalStrength ?? 1.15);
+    if (nsv) nsv.textContent = `${Number(matState.normalStrength ?? 1.15).toFixed(2)}×`;
 
-    host.innerHTML = matState.layers.map((L, idx) => `
+    host.innerHTML = matState.layers.map((L, idx) => {
+      const packId = L.materialId || '';
+      const thumbSrc = packId ? `/terrain-materials/${encodeURIComponent(packId)}/thumb.jpg` : '';
+      const packOpts = `<option value="" ${!packId ? 'selected' : ''}>Procedural / Color Only</option>` +
+        CC0_TERRAIN_PACKS.map(p => `<option value="${esc(p.id)}" ${packId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+      return `
       <div class="tr-mat-card" data-lidx="${idx}">
         <div class="tr-mat-h">
           <label><input type="checkbox" class="tr-l-en" ${L.enabled ? 'checked' : ''}> L${idx + 1}: ${esc(L.name)}</label>
-          <input type="color" class="tr-l-col" value="${esc(L.color || '#c4b496')}" title="Layer tint / albedo color">
+          <input type="color" class="tr-l-col" value="${esc(L.color || '#ffffff')}" title="Layer tint / albedo color">
+        </div>
+        <div class="tr-pack-row">
+          ${thumbSrc ? `<img class="tr-pack-thumb" src="${thumbSrc}" alt="">` : `<div class="tr-pack-thumb" style="background:${esc(L.color || '#888')}"></div>`}
+          <select class="tr-pack-sel tr-l-pack" title="CC0 PBR + Parallax Map Pack (Diffuse + Normal + ORH)">${packOpts}</select>
         </div>
         <div class="tr-mat-row">
           <select class="tr-l-mask" title="Mask driving this material layer">
@@ -363,11 +408,11 @@ function initTerrainPanel() {
             <option value="erosion" ${L.mask === 'erosion' ? 'selected' : ''}>Mask: All Erosion</option>
           </select>
           <div style="display:flex;gap:3px">
-            <label class="tr-tex-btn ${L.hasTex ? 'has' : ''}" style="flex:1" title="Upload seamless texture (triplanar)">
-              ${L.hasTex ? '✓ Tex' : 'Texture…'}
+            <label class="tr-tex-btn ${L.hasTex && !packId ? 'has' : ''}" style="flex:1" title="Upload custom seamless texture">
+              ${L.hasTex && !packId ? '✓ Custom' : 'Upload…'}
               <input type="file" class="tr-l-tex" accept="image/*" hidden>
             </label>
-            ${L.hasTex ? `<button type="button" class="tr-tex-btn tr-l-tex-clr" title="Clear texture">×</button>` : ''}
+            ${L.hasTex && !packId ? `<button type="button" class="tr-tex-btn tr-l-tex-clr" title="Clear custom texture">×</button>` : ''}
           </div>
         </div>
         <div class="tr-grid2" style="margin:0">
@@ -384,14 +429,21 @@ function initTerrainPanel() {
           <div class="tr-sl-h"><span>Layer Tiling</span><b class="tr-l-tile-v">${Number(L.tiling || 1).toFixed(1)}×</b></div>
           <input type="range" class="tr-l-tile" min="0.4" max="10" step="0.2" value="${L.tiling ?? 1}">
         </div>
-      </div>
-    `).join('');
+      </div>`;
+    }).join('');
 
     host.querySelectorAll('.tr-mat-card').forEach(card => {
       const idx = Number(card.dataset.lidx);
       const L = matState.layers[idx];
       card.querySelector('.tr-l-en').onchange = (e) => { L.enabled = e.target.checked; pushMaterialsTo3D(); };
       card.querySelector('.tr-l-col').oninput = (e) => { L.color = e.target.value; pushMaterialsTo3D(); };
+      card.querySelector('.tr-l-pack').onchange = async (e) => {
+        L.materialId = e.target.value || '';
+        L.hasTex = !!L.materialId;
+        await window.view3dControl?.terrain?.setLayerPack?.(idx, L.materialId);
+        renderMaterialLayers();
+        setStatus(L.materialId ? `Applied CC0 PBR + Parallax pack "${L.materialId}" to Layer ${idx + 1}.` : `Switched Layer ${idx + 1} to Procedural color.`, 'ok');
+      };
       card.querySelector('.tr-l-mask').onchange = (e) => { L.mask = e.target.value; pushMaterialsTo3D(); };
       card.querySelector('.tr-l-min').oninput = (e) => {
         L.min = Number(e.target.value);
@@ -416,9 +468,10 @@ function initTerrainPanel() {
         reader.onload = async () => {
           const r = await window.view3dControl?.terrain?.setLayerTexture?.(idx, reader.result);
           if (r?.ok) {
+            L.materialId = '';
             L.hasTex = true;
             renderMaterialLayers();
-            setStatus(`Applied seamless texture "${f.name}" to Layer ${idx + 1}.`, 'ok');
+            setStatus(`Applied custom texture "${f.name}" to Layer ${idx + 1}.`, 'ok');
           }
         };
         reader.readAsDataURL(f);
@@ -427,6 +480,7 @@ function initTerrainPanel() {
       if (clr) {
         clr.onclick = async () => {
           await window.view3dControl?.terrain?.setLayerTexture?.(idx, null);
+          L.materialId = '';
           L.hasTex = false;
           renderMaterialLayers();
         };
@@ -440,20 +494,30 @@ function initTerrainPanel() {
     panel.querySelector('#trGlobalTileVal').textContent = `${matState.tiling.toFixed(1)}×`;
     pushMaterialsTo3D();
   };
+  panel.querySelector('#trPomDepth').oninput = (e) => {
+    matState.parallaxDepth = Number(e.target.value) || 0;
+    panel.querySelector('#trPomDepthVal').textContent = matState.parallaxDepth.toFixed(2);
+    pushMaterialsTo3D();
+  };
+  panel.querySelector('#trNorStr').oninput = (e) => {
+    matState.normalStrength = Number(e.target.value) || 0;
+    panel.querySelector('#trNorStrVal').textContent = `${matState.normalStrength.toFixed(2)}×`;
+    pushMaterialsTo3D();
+  };
   panel.querySelector('#trBiomePreset').onchange = (e) => {
     const p = BIOME_PRESETS[e.target.value];
     if (!p) return;
     matState = structuredClone(p);
     renderMaterialLayers();
     pushMaterialsTo3D();
-    setStatus(`Applied biome preset: ${e.target.options[e.target.selectedIndex].text}.`, 'ok');
+    setStatus(`Applied biome PBR + Parallax preset: ${e.target.options[e.target.selectedIndex].text}.`, 'ok');
   };
   panel.querySelector('#trResetMats').onclick = () => {
     matState = structuredClone(BIOME_PRESETS.tuwaiq);
     panel.querySelector('#trBiomePreset').value = 'tuwaiq';
     window.view3dControl?.terrain?.resetMaterials?.();
     renderMaterialLayers();
-    setStatus('Reset terrain materials to default.', 'ok');
+    setStatus('Reset terrain PBR + Parallax materials to default.', 'ok');
   };
 
   // Presets & Coordinates bounds
