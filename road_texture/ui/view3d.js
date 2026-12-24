@@ -475,23 +475,82 @@ function getSeaExportObjects(){
   ].filter(Boolean);
 }
 
-// --- Real Terrain & Elevation 3D Mesh Engine (AWS Terrarium + Custom GeoTIFF/DEM + World Creator / Gaea Materials) ---
+// --- Real Terrain & Elevation 3D Mesh Engine (AWS Terrarium + Custom GeoTIFF/DEM + CC0 PBR Parallax Materials) ---
 function _defaultTerrainLayers(){
   return [
-    { enabled: true, name: 'Desert Sand', mask: 'base', color: '#c4b496', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0, tex: null, hasTex: false },
-    { enabled: true, name: 'Ochre Hills', mask: 'slope', color: '#ad8962', min: 0.10, max: 0.42, strength: 0.85, tiling: 1.4, tex: null, hasTex: false },
-    { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', color: '#5b4c40', min: 0.30, max: 0.72, strength: 0.95, tiling: 2.0, tex: null, hasTex: false },
-    { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', color: '#7a6a55', min: 0.14, max: 0.80, strength: 0.90, tiling: 2.6, tex: null, hasTex: false },
+    { enabled: true, name: 'Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#ffffff', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
+    { enabled: true, name: 'Desert Gravel Hills', mask: 'slope', materialId: 'gravelly_sand', color: '#f3e5cf', min: 0.10, max: 0.42, strength: 0.88, tiling: 1.3, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
+    { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', materialId: 'cliff_rock', color: '#ede3d6', min: 0.28, max: 0.70, strength: 0.96, tiling: 1.8, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
+    { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#e8dfd0', min: 0.14, max: 0.78, strength: 0.90, tiling: 2.0, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
   ];
 }
 
 const _MASK_MODE_ID = { base: 0, height: 1, slope: 2, cliff: 3, flow: 4, sediment: 5, erosion: 6 };
 const _DUMMY_1X1_TEX = (() => {
-  const d = new Uint8Array([255, 255, 255, 255]);
-  const t = new THREE.DataTexture(d, 1, 1);
+  const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   t.needsUpdate = true;
   return t;
 })();
+const _DUMMY_NOR_TEX = (() => {
+  const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  t.needsUpdate = true;
+  return t;
+})();
+const _DUMMY_ORH_TEX = (() => {
+  const t = new THREE.DataTexture(new Uint8Array([255, 220, 128, 255]), 1, 1);
+  t.needsUpdate = true;
+  return t;
+})();
+
+const _TERRAIN_PACK_CACHE = new Map();
+const _TERRAIN_TEX_LOADER = new THREE.TextureLoader();
+
+function _loadTerrainTex(url, isSrgb){
+  return new Promise((resolve) => {
+    _TERRAIN_TEX_LOADER.load(url, (tex) => {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = 4;
+      tex.colorSpace = isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.needsUpdate = true;
+      resolve(tex);
+    }, undefined, () => resolve(null));
+  });
+}
+
+function _loadTerrainPack(packId){
+  if(!packId) return Promise.resolve(null);
+  if(_TERRAIN_PACK_CACHE.has(packId)) return _TERRAIN_PACK_CACHE.get(packId);
+  const base = `/terrain-materials/${encodeURIComponent(packId)}`;
+  const p = Promise.all([
+    _loadTerrainTex(`${base}/diff.jpg`, true),
+    _loadTerrainTex(`${base}/nor.jpg`, false),
+    _loadTerrainTex(`${base}/orh.jpg`, false),
+  ]).then(([diff, nor, orh]) => {
+    if(!diff) return null;
+    return { diff, nor: nor || _DUMMY_NOR_TEX, orh: orh || _DUMMY_ORH_TEX };
+  });
+  _TERRAIN_PACK_CACHE.set(packId, p);
+  return p;
+}
+
+async function _ensureTerrainLayerPacks(){
+  await Promise.all(TERRAIN_3D.layers.map(async (L) => {
+    if(!L.materialId) return;
+    if(L._loadedPackId === L.materialId && L.hasPbr && L.tex) return;
+    const pack = await _loadTerrainPack(L.materialId);
+    if(pack && L.materialId){
+      L.tex = pack.diff;
+      L.norTex = pack.nor;
+      L.orhTex = pack.orh;
+      L.hasTex = true;
+      L.hasPbr = true;
+      L._loadedPackId = L.materialId;
+    }
+  }));
+  _syncTerrainUniforms();
+  try{ draw(); }catch(_){}
+}
 
 const TERRAIN_3D = {
   grid: null,
@@ -503,6 +562,8 @@ const TERRAIN_3D = {
   offsetX: 0,
   offsetZ: 0,
   tiling: 4.0,
+  parallaxDepth: 0.06,
+  normalStrength: 1.15,
   layers: _defaultTerrainLayers(),
   uniforms: null,
 };
@@ -512,9 +573,11 @@ function _syncTerrainUniforms(){
   if(!u) return;
   u.uGlobalTiling.value = Math.max(0.2, Math.min(30, Number(TERRAIN_3D.tiling) || 4.0));
   u.uUseMultiMat.value = TERRAIN_3D.cliffShading ? 1.0 : 0.0;
+  u.uParallaxDepth.value = Math.max(0, Math.min(0.2, Number(TERRAIN_3D.parallaxDepth) ?? 0.06));
+  u.uNormalStrength.value = Math.max(0, Math.min(3.0, Number(TERRAIN_3D.normalStrength) ?? 1.15));
   for(let i = 0; i < 4; i++){
     const L = TERRAIN_3D.layers[i] || TERRAIN_3D.layers[0];
-    u[`uL${i}Col`].value.set(L.color || '#c4b496');
+    u[`uL${i}Col`].value.set(L.color || '#ffffff');
     u[`uL${i}Params`].value.set(
       L.enabled ? 1.0 : 0.0,
       _MASK_MODE_ID[L.mask] ?? 0,
@@ -525,9 +588,11 @@ function _syncTerrainUniforms(){
       Math.max(0, Math.min(1, Number(L.strength) ?? 1.0)),
       Math.max(0.2, Math.min(20, Number(L.tiling) || 1.0)),
       L.hasTex && L.tex ? 1.0 : 0.0,
-      0.0
+      L.hasPbr && L.norTex && L.orhTex ? 1.0 : 0.0
     );
     u[`uL${i}Tex`].value = (L.hasTex && L.tex) ? L.tex : _DUMMY_1X1_TEX;
+    u[`uL${i}Nor`].value = (L.hasPbr && L.norTex) ? L.norTex : _DUMMY_NOR_TEX;
+    u[`uL${i}Orh`].value = (L.hasPbr && L.orhTex) ? L.orhTex : _DUMMY_ORH_TEX;
   }
 }
 
@@ -621,17 +686,19 @@ function rebuildTerrainMesh(){
   const uniforms = {
     uGlobalTiling: { value: TERRAIN_3D.tiling },
     uUseMultiMat: { value: TERRAIN_3D.cliffShading ? 1.0 : 0.0 },
-    uL0Col: { value: new THREE.Color() }, uL0Params: { value: new THREE.Vector4() }, uL0Extra: { value: new THREE.Vector4() }, uL0Tex: { value: _DUMMY_1X1_TEX },
-    uL1Col: { value: new THREE.Color() }, uL1Params: { value: new THREE.Vector4() }, uL1Extra: { value: new THREE.Vector4() }, uL1Tex: { value: _DUMMY_1X1_TEX },
-    uL2Col: { value: new THREE.Color() }, uL2Params: { value: new THREE.Vector4() }, uL2Extra: { value: new THREE.Vector4() }, uL2Tex: { value: _DUMMY_1X1_TEX },
-    uL3Col: { value: new THREE.Color() }, uL3Params: { value: new THREE.Vector4() }, uL3Extra: { value: new THREE.Vector4() }, uL3Tex: { value: _DUMMY_1X1_TEX },
+    uParallaxDepth: { value: TERRAIN_3D.parallaxDepth },
+    uNormalStrength: { value: TERRAIN_3D.normalStrength },
+    uL0Col: { value: new THREE.Color() }, uL0Params: { value: new THREE.Vector4() }, uL0Extra: { value: new THREE.Vector4() }, uL0Tex: { value: _DUMMY_1X1_TEX }, uL0Nor: { value: _DUMMY_NOR_TEX }, uL0Orh: { value: _DUMMY_ORH_TEX },
+    uL1Col: { value: new THREE.Color() }, uL1Params: { value: new THREE.Vector4() }, uL1Extra: { value: new THREE.Vector4() }, uL1Tex: { value: _DUMMY_1X1_TEX }, uL1Nor: { value: _DUMMY_NOR_TEX }, uL1Orh: { value: _DUMMY_ORH_TEX },
+    uL2Col: { value: new THREE.Color() }, uL2Params: { value: new THREE.Vector4() }, uL2Extra: { value: new THREE.Vector4() }, uL2Tex: { value: _DUMMY_1X1_TEX }, uL2Nor: { value: _DUMMY_NOR_TEX }, uL2Orh: { value: _DUMMY_ORH_TEX },
+    uL3Col: { value: new THREE.Color() }, uL3Params: { value: new THREE.Vector4() }, uL3Extra: { value: new THREE.Vector4() }, uL3Tex: { value: _DUMMY_1X1_TEX }, uL3Nor: { value: _DUMMY_NOR_TEX }, uL3Orh: { value: _DUMMY_ORH_TEX },
   };
   TERRAIN_3D.uniforms = uniforms;
   _syncTerrainUniforms();
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.93,
+    roughness: 1.0,
     metalness: 0.02,
     side: THREE.DoubleSide,
   });
@@ -644,13 +711,16 @@ function rebuildTerrainMesh(){
       .replace('#include <common>', `#include <common>
         uniform float uGlobalTiling;
         uniform float uUseMultiMat;
-        uniform vec3 uL0Col; uniform vec4 uL0Params; uniform vec4 uL0Extra; uniform sampler2D uL0Tex;
-        uniform vec3 uL1Col; uniform vec4 uL1Params; uniform vec4 uL1Extra; uniform sampler2D uL1Tex;
-        uniform vec3 uL2Col; uniform vec4 uL2Params; uniform vec4 uL2Extra; uniform sampler2D uL2Tex;
-        uniform vec3 uL3Col; uniform vec4 uL3Params; uniform vec4 uL3Extra; uniform sampler2D uL3Tex;
+        uniform float uParallaxDepth;
+        uniform float uNormalStrength;
+        uniform vec3 uL0Col; uniform vec4 uL0Params; uniform vec4 uL0Extra; uniform sampler2D uL0Tex; uniform sampler2D uL0Nor; uniform sampler2D uL0Orh;
+        uniform vec3 uL1Col; uniform vec4 uL1Params; uniform vec4 uL1Extra; uniform sampler2D uL1Tex; uniform sampler2D uL1Nor; uniform sampler2D uL1Orh;
+        uniform vec3 uL2Col; uniform vec4 uL2Params; uniform vec4 uL2Extra; uniform sampler2D uL2Tex; uniform sampler2D uL2Nor; uniform sampler2D uL2Orh;
+        uniform vec3 uL3Col; uniform vec4 uL3Params; uniform vec4 uL3Extra; uniform sampler2D uL3Tex; uniform sampler2D uL3Nor; uniform sampler2D uL3Orh;
         varying vec3 vRtaWorldPos;
         varying vec3 vRtaWorldNrm;
         varying vec4 vRtaMasks;
+        struct RtaSample { vec3 col; vec3 nor; float rgh; float h; };
         float rtaHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float rtaNoise(vec2 p){
           vec2 i = floor(p), f = fract(p);
@@ -661,15 +731,64 @@ function rebuildTerrainMesh(){
         float rtaFbm(vec2 p){
           return rtaNoise(p) * 0.68 + rtaNoise(p * 2.17 + 7.3) * 0.32;
         }
-        vec3 rtaSampleLayer(vec3 baseCol, float tile, float hasTex, sampler2D tex, float isCliff){
-          float sc = max(0.005, uGlobalTiling * tile * 0.025);
+        vec2 rtaParallaxUV(vec2 uv, vec2 pDir, sampler2D orhTex, float depth){
+          if(depth < 0.002) return uv;
+          const int STEPS = 4;
+          float layerStep = 1.0 / float(STEPS);
+          float curLayer = 0.0;
+          vec2 deltaUV = pDir * (depth / float(STEPS));
+          vec2 curUV = uv;
+          float curH = texture2D(orhTex, curUV).b;
+          for(int i = 0; i < STEPS; i++){
+            if(curLayer >= curH) break;
+            curUV -= deltaUV;
+            curH = texture2D(orhTex, curUV).b;
+            curLayer += layerStep;
+          }
+          vec2 prevUV = curUV + deltaUV;
+          float afterD = curH - curLayer;
+          float beforeD = texture2D(orhTex, prevUV).b - (curLayer - layerStep);
+          float w = clamp(afterD / (afterD - beforeD + 1e-4), 0.0, 1.0);
+          return mix(curUV, prevUV, w);
+        }
+        RtaSample rtaSampleLayer(vec3 baseCol, float tile, float hasTex, float hasPbr, sampler2D tex, sampler2D norTex, sampler2D orhTex, float isCliff, vec3 viewDir, float pomFade){
+          RtaSample o;
+          o.nor = vec3(0.0, 0.0, 1.0);
+          o.rgh = 0.90;
+          o.h = 0.5;
+          float sc = max(0.005, uGlobalTiling * tile * 0.028);
           vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
           if(hasTex > 0.5){
-            vec3 ty = texture2D(tex, vRtaWorldPos.xz * sc).rgb;
-            if(aw.y > 0.88) return ty * (baseCol * 1.15);
-            vec3 tx = texture2D(tex, vRtaWorldPos.zy * sc).rgb;
-            vec3 tz = texture2D(tex, vRtaWorldPos.xy * sc).rgb;
-            return (tx * aw.x + ty * aw.y + tz * aw.z) * (baseCol * 1.15);
+            float depth = (hasPbr > 0.5) ? (uParallaxDepth * pomFade) : 0.0;
+            vec2 pDirXZ = viewDir.xz / max(abs(viewDir.y), 0.38);
+            vec2 uvXZ = rtaParallaxUV(vRtaWorldPos.xz * sc, pDirXZ, orhTex, depth);
+            vec3 ty = texture2D(tex, uvXZ).rgb;
+            vec3 ny = (hasPbr > 0.5) ? (texture2D(norTex, uvXZ).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
+            vec3 orhY = (hasPbr > 0.5) ? texture2D(orhTex, uvXZ).rgb : vec3(1.0, 0.88, 0.5);
+            if(aw.y > 0.82){
+              o.col = ty * baseCol * mix(0.65, 1.0, orhY.r);
+              o.nor = ny;
+              o.rgh = clamp(orhY.g, 0.25, 0.98);
+              o.h = orhY.b;
+              return o;
+            }
+            // Dominant-axis triplanar side projection for steep cliffs (no vertical stretching, 2x faster)
+            vec2 uvSide = (aw.x > aw.z) ? (vRtaWorldPos.zy * sc) : (vRtaWorldPos.xy * sc);
+            float sideW = clamp(1.0 - aw.y, 0.0, 1.0);
+            vec3 tSide = texture2D(tex, uvSide).rgb;
+            vec3 col = mix(ty, tSide, sideW);
+            if(hasPbr > 0.5){
+              vec3 nSide = texture2D(norTex, uvSide).xyz * 2.0 - 1.0;
+              vec3 orhSide = texture2D(orhTex, uvSide).rgb;
+              vec3 orh = mix(orhY, orhSide, sideW);
+              o.nor = normalize(mix(ny, nSide, sideW));
+              o.rgh = clamp(orh.g, 0.25, 0.98);
+              o.h = orh.b;
+              o.col = col * baseCol * mix(0.62, 1.0, orh.r);
+            } else {
+              o.col = col * baseCol;
+            }
+            return o;
           }
           float tri = rtaFbm(vRtaWorldPos.xz * sc * 3.0);
           if(aw.y < 0.88){
@@ -677,7 +796,9 @@ function rebuildTerrainMesh(){
             tri = mix(side, tri, aw.y);
           }
           float strata = isCliff > 0.5 ? (0.78 + 0.22 * sin(vRtaWorldPos.y * (0.45 * tile) + tri * 4.5)) : (0.88 + 0.24 * tri);
-          return baseCol * strata * (0.88 + 0.24 * tri);
+          o.col = baseCol * strata * (0.88 + 0.24 * tri);
+          o.h = tri;
+          return o;
         }
         float rtaEvalMask(vec4 params, float strength){
           if(params.x < 0.5) return 0.0;
@@ -695,24 +816,52 @@ function rebuildTerrainMesh(){
         }
       `)
       .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 rtaBlendNor = vec3(0.0, 0.0, 1.0);
+        float rtaBlendRgh = 0.90;
         if(uUseMultiMat > 0.5){
-          vec3 col = rtaSampleLayer(uL0Col, uL0Extra.y, uL0Extra.z, uL0Tex, 0.0);
+          vec3 rtaToCam = cameraPosition - vRtaWorldPos;
+          float rtaDist = length(rtaToCam);
+          vec3 rtaViewDir = rtaToCam / max(rtaDist, 1e-4);
+          float rtaPomFade = 1.0 - smoothstep(140.0, 520.0, rtaDist);
+          RtaSample s0 = rtaSampleLayer(uL0Col, uL0Extra.y, uL0Extra.z, uL0Extra.w, uL0Tex, uL0Nor, uL0Orh, 0.0, rtaViewDir, rtaPomFade);
+          vec3 col = s0.col;
+          vec3 nrm = s0.nor;
+          float rgh = s0.rgh;
+          float hCur = s0.h;
           float w1 = rtaEvalMask(uL1Params, uL1Extra.x);
           if(w1 > 0.005){
-            vec3 c1 = rtaSampleLayer(uL1Col, uL1Extra.y, uL1Extra.z, uL1Tex, uL1Params.y > 2.5 && uL1Params.y < 3.5 ? 1.0 : 0.0);
-            col = mix(col, c1, w1);
+            RtaSample s1 = rtaSampleLayer(uL1Col, uL1Extra.y, uL1Extra.z, uL1Extra.w, uL1Tex, uL1Nor, uL1Orh, uL1Params.y > 2.5 && uL1Params.y < 3.5 ? 1.0 : 0.0, rtaViewDir, rtaPomFade);
+            float hw1 = clamp(w1 + (s1.h - hCur) * 0.35 * w1 * (1.0 - w1), 0.0, 1.0);
+            col = mix(col, s1.col, hw1); nrm = mix(nrm, s1.nor, hw1); rgh = mix(rgh, s1.rgh, hw1); hCur = mix(hCur, s1.h, hw1);
           }
           float w2 = rtaEvalMask(uL2Params, uL2Extra.x);
           if(w2 > 0.005){
-            vec3 c2 = rtaSampleLayer(uL2Col, uL2Extra.y, uL2Extra.z, uL2Tex, uL2Params.y > 2.5 && uL2Params.y < 3.5 ? 1.0 : 0.0);
-            col = mix(col, c2, w2);
+            RtaSample s2 = rtaSampleLayer(uL2Col, uL2Extra.y, uL2Extra.z, uL2Extra.w, uL2Tex, uL2Nor, uL2Orh, uL2Params.y > 2.5 && uL2Params.y < 3.5 ? 1.0 : 0.0, rtaViewDir, rtaPomFade);
+            float hw2 = clamp(w2 + (s2.h - hCur) * 0.35 * w2 * (1.0 - w2), 0.0, 1.0);
+            col = mix(col, s2.col, hw2); nrm = mix(nrm, s2.nor, hw2); rgh = mix(rgh, s2.rgh, hw2); hCur = mix(hCur, s2.h, hw2);
           }
           float w3 = rtaEvalMask(uL3Params, uL3Extra.x);
           if(w3 > 0.005){
-            vec3 c3 = rtaSampleLayer(uL3Col, uL3Extra.y, uL3Extra.z, uL3Tex, uL3Params.y > 2.5 && uL3Params.y < 3.5 ? 1.0 : 0.0);
-            col = mix(col, c3, w3);
+            RtaSample s3 = rtaSampleLayer(uL3Col, uL3Extra.y, uL3Extra.z, uL3Extra.w, uL3Tex, uL3Nor, uL3Orh, uL3Params.y > 2.5 && uL3Params.y < 3.5 ? 1.0 : 0.0, rtaViewDir, rtaPomFade);
+            float hw3 = clamp(w3 + (s3.h - hCur) * 0.35 * w3 * (1.0 - w3), 0.0, 1.0);
+            col = mix(col, s3.col, hw3); nrm = mix(nrm, s3.nor, hw3); rgh = mix(rgh, s3.rgh, hw3);
           }
           diffuseColor.rgb = col;
+          rtaBlendNor = normalize(vec3(nrm.xy * uNormalStrength, max(0.25, nrm.z)));
+          rtaBlendRgh = rgh;
+        }
+      `)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor *= rtaBlendRgh;
+      `)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if(uUseMultiMat > 0.5 && uNormalStrength > 0.001){
+          vec3 rtaN = normalize(vRtaWorldNrm);
+          vec3 rtaUp = abs(rtaN.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 rtaT = normalize(cross(rtaUp, rtaN));
+          vec3 rtaB = cross(rtaN, rtaT);
+          vec3 rtaWorldPerturbed = normalize(rtaT * rtaBlendNor.x + rtaB * rtaBlendNor.y + rtaN * rtaBlendNor.z);
+          normal = normalize((viewMatrix * vec4(rtaWorldPerturbed, 0.0)).xyz);
         }
       `);
   };
@@ -728,6 +877,7 @@ function rebuildTerrainMesh(){
   scene.add(mesh);
   TERRAIN_3D.mesh = mesh;
   if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
+  _ensureTerrainLayerPacks();
   try{ draw(); }catch(_){}
   return mesh;
 }
@@ -6313,21 +6463,55 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
     setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; _syncTerrainUniforms(); try{ draw(); }catch(_){} },
     setMaterials: (cfg = {}) => {
       if(cfg.tiling != null) TERRAIN_3D.tiling = Math.max(0.2, Math.min(30, Number(cfg.tiling) || 4.0));
+      if(cfg.parallaxDepth != null) TERRAIN_3D.parallaxDepth = Math.max(0, Math.min(0.2, Number(cfg.parallaxDepth) || 0));
+      if(cfg.normalStrength != null) TERRAIN_3D.normalStrength = Math.max(0, Math.min(3.0, Number(cfg.normalStrength) || 0));
+      let needPacks = false;
       if(Array.isArray(cfg.layers)){
         for(let i = 0; i < Math.min(4, cfg.layers.length); i++){
+          const prevMatId = TERRAIN_3D.layers[i].materialId;
           Object.assign(TERRAIN_3D.layers[i], cfg.layers[i]);
+          const nextMatId = TERRAIN_3D.layers[i].materialId;
+          if(nextMatId !== prevMatId){
+            if(!nextMatId){
+              TERRAIN_3D.layers[i].tex = null; TERRAIN_3D.layers[i].norTex = null; TERRAIN_3D.layers[i].orhTex = null;
+              TERRAIN_3D.layers[i].hasTex = false; TERRAIN_3D.layers[i].hasPbr = false; TERRAIN_3D.layers[i]._loadedPackId = '';
+            } else {
+              needPacks = true;
+            }
+          } else if(nextMatId && (!TERRAIN_3D.layers[i].hasPbr || TERRAIN_3D.layers[i]._loadedPackId !== nextMatId)){
+            needPacks = true;
+          }
         }
       }
       _syncTerrainUniforms();
+      if(needPacks) _ensureTerrainLayerPacks();
       try{ draw(); }catch(_){}
       return { ok: true };
+    },
+    setLayerPack: async (idx, packId) => {
+      const i = Math.max(0, Math.min(3, idx | 0));
+      const L = TERRAIN_3D.layers[i];
+      L.materialId = packId || '';
+      if(!L.materialId){
+        L.tex = null; L.norTex = null; L.orhTex = null; L.hasTex = false; L.hasPbr = false; L._loadedPackId = '';
+        _syncTerrainUniforms(); try{ draw(); }catch(_){}
+        return { ok: true, packId: '' };
+      }
+      const pack = await _loadTerrainPack(L.materialId);
+      if(pack){
+        L.tex = pack.diff; L.norTex = pack.nor; L.orhTex = pack.orh;
+        L.hasTex = true; L.hasPbr = true; L._loadedPackId = L.materialId;
+        _syncTerrainUniforms(); try{ draw(); }catch(_){}
+        return { ok: true, packId: L.materialId };
+      }
+      return { ok: false };
     },
     setLayerTexture: (idx, dataUrl) => new Promise((resolve) => {
       const i = Math.max(0, Math.min(3, idx | 0));
       const L = TERRAIN_3D.layers[i];
       if(!dataUrl){
-        if(L.tex && L.tex !== _DUMMY_1X1_TEX) L.tex.dispose?.();
-        L.tex = null; L.hasTex = false;
+        if(L.tex && L.tex !== _DUMMY_1X1_TEX && !L._loadedPackId) L.tex.dispose?.();
+        L.tex = null; L.norTex = null; L.orhTex = null; L.hasTex = false; L.hasPbr = false; L.materialId = ''; L._loadedPackId = '';
         _syncTerrainUniforms(); try{ draw(); }catch(_){}
         resolve({ ok: true, cleared: true });
         return;
@@ -6338,21 +6522,27 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
         tex.wrapT = THREE.RepeatWrapping;
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.needsUpdate = true;
-        if(L.tex && L.tex !== _DUMMY_1X1_TEX) L.tex.dispose?.();
-        L.tex = tex; L.hasTex = true;
+        if(L.tex && L.tex !== _DUMMY_1X1_TEX && !L._loadedPackId) L.tex.dispose?.();
+        L.tex = tex; L.norTex = null; L.orhTex = null; L.hasTex = true; L.hasPbr = false; L.materialId = ''; L._loadedPackId = '';
         _syncTerrainUniforms(); try{ draw(); }catch(_){}
         resolve({ ok: true });
       }, undefined, () => resolve({ ok: false }));
     }),
     resetMaterials: () => {
       TERRAIN_3D.tiling = 4.0;
+      TERRAIN_3D.parallaxDepth = 0.06;
+      TERRAIN_3D.normalStrength = 1.15;
       TERRAIN_3D.layers = _defaultTerrainLayers();
-      _syncTerrainUniforms(); try{ draw(); }catch(_){}
+      _syncTerrainUniforms();
+      _ensureTerrainLayerPacks();
+      try{ draw(); }catch(_){}
       return { ok: true };
     },
     getMaterials: () => ({
       tiling: TERRAIN_3D.tiling,
-      layers: TERRAIN_3D.layers.map(({ tex, ...rest }) => ({ ...rest })),
+      parallaxDepth: TERRAIN_3D.parallaxDepth,
+      normalStrength: TERRAIN_3D.normalStrength,
+      layers: TERRAIN_3D.layers.map(({ tex, norTex, orhTex, ...rest }) => ({ ...rest })),
     }),
     snapObjects: (enable) => snapObjectsToTerrain(enable),
     sampleHeight: (x, z) => sampleTerrainHeight(x, z),

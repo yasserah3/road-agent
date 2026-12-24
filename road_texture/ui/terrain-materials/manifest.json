@@ -1,0 +1,110 @@
+{
+  "license": "CC0 1.0 Universal (Public Domain)",
+  "source": "Poly Haven",
+  "materials": [
+    {
+      "id": "desert_sand",
+      "name": "Desert Sand",
+      "category": "sand",
+      "license": "CC0 1.0 Public Domain",
+      "source": "https://polyhaven.com/a/sand_01",
+      "defaultRelief": 0.045,
+      "defaultTiling": 1.0,
+      "diff": "/terrain-materials/desert_sand/diff.jpg",
+      "nor": "/terrain-materials/desert_sand/nor.jpg",
+      "orh": "/terrain-materials/desert_sand/orh.jpg",
+      "thumb": "/terrain-materials/desert_sand/thumb.jpg"
+    },
+    {
+      "id": "gravelly_sand",
+      "name": "Desert Gravel Soil",
+      "category": "soil",
+      "license": "CC0 1.0 Public Domain",
+      "source": "https://polyhaven.com/a/gravelly_sand",
+      "defaultRelief": 0.055,
+      "defaultTiling": 1.2,
+      "diff": "/terrain-materials/gravelly_sand/diff.jpg",
+      "nor": "/terrain-materials/gravelly_sand/nor.jpg",
+      "orh": "/terrain-materials/gravelly_sand/orh.jpg",
+      "thumb": "/terrain-materials/gravelly_sand/thumb.jpg"
+    },
+    {
+      "id": "cliff_rock",
+      "name": "Layered Cliff Rock",
+      "category": "cliff",
+      "license": "CC0 1.0 Public Domain",
+      "source": "https://polyhaven.com/a/rock_face_03",
+      "defaultRelief": 0.085,
+      "defaultTiling": 1.8,
+      "diff": "/terrain-materials/cliff_rock/diff.jpg",
+      "nor": "/terrain-materials/cliff_rock/nor.jpg",
+      "orh": "/terrain-materials/cliff_rock/orh.jpg",
+      "thumb": "/terrain-materials/cliff_rock/thumb.jpg"
+    },
+    {
+      "id": "wadi_riverbed",
+      "name": "Wadi Riverbed & Silt",
+      "category": "wadi",
+      "license": "CC0 1.0 Public Domain",
+      "source": "https://polyhaven.com/a/dry_riverbed_rock",
+      "defaultRelief": 0.07,
+      "defaultTiling": 1.6,
+      "diff": "/terrain-materials/wadi_riverbed/diff.jpg",
+      "nor": "/terrain-materials/wadi_riverbed/nor.jpg",
+      "orh": "/terrain-materials/wadi_riverbed/orh.jpg",
+      "thumb": "/terrain-materials/wadi_riverbed/thumb.jpg"
+    },
+    {
+      "id": "red_sandstone",
+      "name": "Sandstone Cliff",
+      "category": "cliff",
+      "license": "CC0 1.0 Public Domain",
+      "source": "https://polyhaven.com/a/sandstone_cracks",
+      "defaultRelief": 0.08,
+      "defaultTiling": 1.6,
+      "diff": "/terrain-materials/red_sandstone/diff.jpg",
+      "nor": "/terrain-materials/red_sandstone/nor.jpg",
+      "orh": "/terrain-materials/red_sandstone/orh.jpg",
+      "thumb": "/terrain-materials/red_sandstone/thumb.jpg"
+    },
+    {
+      "id": "basalt_rock",
+      "name": "Basalt Mountain Rock",
+      "category": "rock",
+      "license": "CC0 1.0 Public Domain",
+      "source": "https://polyhaven.com/a/rock_boulder_dry",
+      "defaultRelief": 0.08,
+      "defaultTiling": 1.7,
+      "diff": "/terrain-materials/basalt_rock/diff.jpg",
+      "nor": "/terrain-materials/basalt_rock/nor.jpg",
+      "orh": "/terrain-materials/basalt_rock/orh.jpg",
+      "thumb": "/terrain-materials/basalt_rock/thumb.jpg"
+    },
+    {
+      "id": "highland_grass",
+      "name": "Highland Grass Rock",
+      "category": "grass",
+      "license": "CC0 1.0 Public Domain",
+      "source": "https://polyhaven.com/a/aerial_grass_rock",
+      "defaultRelief": 0.055,
+      "defaultTiling": 1.3,
+      "diff": "/terrain-materials/highland_grass/diff.jpg",
+      "nor": "/terrain-materials/highland_grass/nor.jpg",
+      "orh": "/terrain-materials/highland_grass/orh.jpg",
+      "thumb": "/terrain-materials/highland_grass/thumb.jpg"
+    },
+    {
+      "id": "alpine_snow",
+      "name": "Alpine Snow",
+      "category": "snow",
+      "license": "CC0 1.0 Public Domain",
+      "source": "https://polyhaven.com/a/snow_02",
+      "defaultRelief": 0.04,
+      "defaultTiling": 1.1,
+      "diff": "/terrain-materials/alpine_snow/diff.jpg",
+      "nor": "/terrain-materials/alpine_snow/nor.jpg",
+      "orh": "/terrain-materials/alpine_snow/orh.jpg",
+      "thumb": "/terrain-materials/alpine_snow/thumb.jpg"
+    }
+  ]
+}
