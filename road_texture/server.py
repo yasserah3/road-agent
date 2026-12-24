@@ -2194,6 +2194,158 @@ async def datacenter_link_sync(req: Request):
     return await asyncio.to_thread(_push_server)
 
 
+# --- Real Terrain & Elevation Pipeline (AWS Terrarium + Custom GeoTIFF/DEM) ---
+def _terrain_active_dir() -> Path:
+    d = WORK / "terrain" / "active"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _latest_road_mask_path() -> Path | None:
+    try:
+        # Prefer the most recent uploaded/generated road mask if available
+        if COORDS.is_dir():
+            cands = sorted(COORDS.glob("*/alpha.png"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if cands:
+                return cands[0]
+        if UPLOADS.is_dir():
+            cands = sorted([p for p in UPLOADS.iterdir() if p.is_file() and p.suffix.lower() == ".png"], key=lambda p: p.stat().st_mtime, reverse=True)
+            if cands:
+                return cands[0]
+    except Exception:
+        pass
+    return None
+
+
+@app.get("/api/terrain/active")
+def terrain_get_active():
+    sf = _terrain_active_dir() / "summary.json"
+    if not sf.is_file():
+        return {"ok": True, "active": False, "terrain": None}
+    try:
+        return {"ok": True, "active": True, "terrain": json.loads(sf.read_text(encoding="utf-8"))}
+    except Exception:
+        return {"ok": True, "active": False, "terrain": None}
+
+
+@app.get("/api/terrain/active/preview/{kind}")
+def terrain_get_preview(kind: str):
+    fname = "heightmap.png" if kind == "heightmap" else ("slope_cliffs.png" if kind == "slope_cliffs" else "")
+    if not fname:
+        raise HTTPException(404, "Unknown terrain preview kind")
+    p = _terrain_active_dir() / fname
+    if not p.is_file():
+        raise HTTPException(404, "Terrain preview not generated yet")
+    return FileResponse(p, media_type="image/png")
+
+
+@app.get("/api/terrain/active/grid")
+def terrain_get_grid():
+    p = _terrain_active_dir() / "grid.json"
+    if not p.is_file():
+        raise HTTPException(404, "No active terrain heightgrid")
+    return FileResponse(p, media_type="application/json")
+
+
+@app.delete("/api/terrain/active")
+def terrain_clear_active():
+    d = _terrain_active_dir()
+    for fn in ("summary.json", "grid.json", "heightmap.png", "slope_cliffs.png"):
+        (d / fn).unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.post("/api/terrain/fetch-aws")
+async def terrain_fetch_aws(req: Request):
+    import asyncio
+    from app import terrain as TR
+    body = await req.json()
+    bounds = body.get("bounds")
+    if not isinstance(bounds, list) or len(bounds) != 4:
+        raise HTTPException(400, "Provide bounds as [west, east, north, south]")
+    try:
+        b_tuple = tuple(float(v) for v in bounds)
+    except Exception:
+        raise HTTPException(400, "Bounds must be 4 numeric values [west, east, north, south]")
+    zoom = int(body.get("zoom") or 14)
+    smooth = float(body.get("smooth") if body.get("smooth") is not None else 1.4)
+    exaggerate = float(body.get("exaggerate") if body.get("exaggerate") is not None else 1.0)
+    carve_roads = bool(body.get("carveRoads", True))
+    grid_res = max(48, min(256, int(body.get("gridRes") or 160)))
+    width_override = body.get("widthM")
+    depth_override = body.get("depthM")
+    road_mask = _latest_road_mask_path() if carve_roads else None
+
+    def _run():
+        h_m, meta = TR.fetch_terrarium_dem(b_tuple, zoom=zoom, cache_dir=WORK / "terrain" / "tile_cache")
+        if width_override and float(width_override) > 0:
+            meta["widthM"] = round(float(width_override), 2)
+        if depth_override and float(depth_override) > 0:
+            meta["depthM"] = round(float(depth_override), 2)
+        return TR.process_and_save_terrain(
+            h_m, meta, _terrain_active_dir(),
+            grid_res=grid_res, smooth_sigma=smooth, exaggerate=exaggerate,
+            road_mask_path=road_mask, carve_roads=carve_roads,
+        )
+
+    try:
+        summary = await asyncio.to_thread(_run)
+        return {"ok": True, "terrain": summary}
+    except Exception as e:
+        raise HTTPException(400, f"AWS Terrarium fetch failed: {e}")
+
+
+@app.post("/api/terrain/upload-dem")
+async def terrain_upload_dem(
+    file: UploadFile = File(...),
+    min_elev_m: str = Form(""),
+    max_elev_m: str = Form(""),
+    width_m: str = Form(""),
+    depth_m: str = Form(""),
+    smooth: str = Form("1.2"),
+    exaggerate: str = Form("1.0"),
+    carve_roads: str = Form("true"),
+):
+    import asyncio
+    from app import terrain as TR
+    orig_name = Path(file.filename or "dem.tif").name
+    ext = Path(orig_name).suffix.lower()
+    if ext not in (".tif", ".tiff", ".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(400, "Upload a GeoTIFF (.tif/.tiff) or 16-bit/8-bit PNG heightmap.")
+
+    up_dir = WORK / "terrain" / "uploads"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    saved = up_dir / f"{uuid.uuid4().hex[:8]}_{re.sub(r'[^a-zA-Z0-9._-]', '_', orig_name)}"
+    saved.write_bytes(await file.read())
+
+    def _opt_float(s: str):
+        s = (s or "").strip()
+        return float(s) if s else None
+
+    min_v = _opt_float(min_elev_m)
+    max_v = _opt_float(max_elev_m)
+    w_v = _opt_float(width_m)
+    d_v = _opt_float(depth_m)
+    sm_v = _opt_float(smooth)
+    ex_v = _opt_float(exaggerate) or 1.0
+    carve = str(carve_roads).lower() not in ("0", "false", "no", "off")
+    road_mask = _latest_road_mask_path() if carve else None
+
+    def _run():
+        h_m, meta = TR.load_custom_dem(saved, min_elev_m=min_v, max_elev_m=max_v, width_m=w_v, depth_m=d_v)
+        return TR.process_and_save_terrain(
+            h_m, meta, _terrain_active_dir(),
+            grid_res=160, smooth_sigma=sm_v if sm_v is not None else 1.2,
+            exaggerate=ex_v, road_mask_path=road_mask, carve_roads=carve,
+        )
+
+    try:
+        summary = await asyncio.to_thread(_run)
+        return {"ok": True, "terrain": summary}
+    except Exception as e:
+        raise HTTPException(400, f"Custom DEM processing failed: {e}")
+
+
 @app.delete("/api/objects/{oid}")
 def delete_object(oid: str):
     import uuid

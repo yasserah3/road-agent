@@ -396,6 +396,7 @@ function init(){
   ground.receiveShadow = true;
   ground.name = 'ground';
   scene.add(ground);
+  if(TERRAIN_3D.grid) rebuildTerrainMesh();
   // Sea level plane, detected-map sea mask plane, and sea-assigned island meshes
   try{ initSeaObjects(); }catch(e){ console.error('Sea init:', e); }
   const grid = new THREE.GridHelper(500, 50, 0x6a7280, 0x353b45);    // until a scene is built: 10 m squares
@@ -472,6 +473,156 @@ function getSeaExportObjects(){
     seaMaskMesh && seaMaskMesh.visible ? seaMaskMesh : null,
     seaIslandsContainer && seaIslandsContainer.children.length ? seaIslandsContainer : null,
   ].filter(Boolean);
+}
+
+// --- Real Terrain & Elevation 3D Mesh Engine (AWS Terrarium + Custom GeoTIFF/DEM) ---
+const TERRAIN_3D = {
+  grid: null,
+  mesh: null,
+  visible: true,
+  scale: 1.0,
+  cliffShading: true,
+  snapped: false,
+  offsetX: 0,
+  offsetZ: 0,
+};
+
+function getTerrainExportObjects(){
+  return TERRAIN_3D.mesh && TERRAIN_3D.mesh.visible ? [TERRAIN_3D.mesh] : [];
+}
+
+function sampleTerrainHeight(x, z){
+  const g = TERRAIN_3D.grid;
+  if(!g || !g.heights?.length) return 0;
+  const w = Math.max(1, Number(g.widthM) || 500);
+  const d = Math.max(1, Number(g.depthM) || 500);
+  const cols = g.cols | 0, rows = g.rows | 0;
+  const u = ((x - TERRAIN_3D.offsetX) / w + 0.5) * (cols - 1);
+  const v = ((z - TERRAIN_3D.offsetZ) / d + 0.5) * (rows - 1);
+  const x0 = Math.max(0, Math.min(cols - 1, Math.floor(u)));
+  const y0 = Math.max(0, Math.min(rows - 1, Math.floor(v)));
+  const x1 = Math.min(cols - 1, x0 + 1);
+  const y1 = Math.min(rows - 1, y0 + 1);
+  const fx = Math.max(0, Math.min(1, u - x0));
+  const fy = Math.max(0, Math.min(1, v - y0));
+  const h00 = g.heights[y0 * cols + x0] || 0;
+  const h10 = g.heights[y0 * cols + x1] || 0;
+  const h01 = g.heights[y1 * cols + x0] || 0;
+  const h11 = g.heights[y1 * cols + x1] || 0;
+  const h0 = h00 + (h10 - h00) * fx;
+  const h1 = h01 + (h11 - h01) * fx;
+  return (h0 + (h1 - h0) * fy) * TERRAIN_3D.scale;
+}
+
+function rebuildTerrainMesh(){
+  if(!scene) return null;
+  if(TERRAIN_3D.mesh){
+    scene.remove(TERRAIN_3D.mesh);
+    TERRAIN_3D.mesh.geometry?.dispose?.();
+    TERRAIN_3D.mesh.material?.dispose?.();
+    TERRAIN_3D.mesh = null;
+  }
+  const g = TERRAIN_3D.grid;
+  if(!g || !g.heights?.length) { draw(); return null; }
+  const cols = g.cols | 0, rows = g.rows | 0;
+  const w = Math.max(10, Number(g.widthM) || 500);
+  const d = Math.max(10, Number(g.depthM) || 500);
+
+  // Align terrain center to existing world center if a scene is loaded
+  TERRAIN_3D.offsetX = 0;
+  TERRAIN_3D.offsetZ = 0;
+  if(world){
+    const box = new THREE.Box3().setFromObject(world);
+    if(!box.isEmpty()){
+      const mid = new THREE.Vector3();
+      box.getCenter(mid);
+      TERRAIN_3D.offsetX = mid.x;
+      TERRAIN_3D.offsetZ = mid.z;
+    }
+  }
+
+  const geom = new THREE.PlaneGeometry(w, d, cols - 1, rows - 1);
+  geom.rotateX(-Math.PI / 2);
+  const pos = geom.attributes.position;
+  const count = pos.count;
+  const colors = new Float32Array(count * 3);
+  const maxRel = Math.max(1, Number(g.reliefM) || 1);
+  const useCliff = TERRAIN_3D.cliffShading;
+
+  for(let i = 0; i < count; i++){
+    const rawH = g.heights[i] || 0;
+    const h = rawH * TERRAIN_3D.scale;
+    pos.setY(i, h - 0.04);
+    const slope = (g.slopes && g.slopes[i] != null) ? g.slopes[i] : 0;
+    const elevT = Math.max(0, Math.min(1, rawH / maxRel));
+    let r = 0.72, gr = 0.67, b = 0.56; // warm desert/sand default
+    if(useCliff){
+      if(slope >= 45){
+        // Steep cliff escarpment: dramatic dark sandstone/basalt strata
+        const strata = 0.88 + 0.12 * Math.sin(h * 1.4);
+        r = 0.36 * strata; gr = 0.31 * strata; b = 0.28 * strata;
+      } else if(slope >= 25){
+        // Mountain rock face
+        const t = (slope - 25) / 20;
+        r = 0.62 - 0.22 * t; gr = 0.52 - 0.19 * t; b = 0.42 - 0.14 * t;
+      } else if(slope >= 8){
+        // Hills / terraced limestone slopes
+        const t = (slope - 8) / 17;
+        r = 0.74 - 0.12 * t; gr = 0.67 - 0.15 * t; b = 0.54 - 0.12 * t;
+      } else {
+        // Flat valley / plateau: subtle elevation tint
+        r = 0.76 - 0.06 * elevT; gr = 0.71 - 0.07 * elevT; b = 0.59 - 0.05 * elevT;
+      }
+    }
+    colors[i * 3] = r; colors[i * 3 + 1] = gr; colors[i * 3 + 2] = b;
+  }
+  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geom.computeVertexNormals();
+
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.name = 'RealTerrainMesh';
+  mesh.position.set(TERRAIN_3D.offsetX, 0, TERRAIN_3D.offsetZ);
+  mesh.receiveShadow = true;
+  mesh.castShadow = true;
+  mesh.visible = TERRAIN_3D.visible;
+  mesh.userData.part = 'terrain';
+  mesh.userData.rtaTerrain = true;
+  scene.add(mesh);
+  TERRAIN_3D.mesh = mesh;
+  if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
+  draw();
+  return mesh;
+}
+
+function snapObjectsToTerrain(enable){
+  TERRAIN_3D.snapped = !!enable;
+  if(!world) return 0;
+  let count = 0;
+  for(const child of world.children){
+    if(!child || child.userData?.rtaTerrain) continue;
+    if(TERRAIN_3D.snapped && TERRAIN_3D.grid){
+      if(child.userData._preTerrainY === undefined) child.userData._preTerrainY = child.position.y;
+      const box = new THREE.Box3().setFromObject(child);
+      const mid = new THREE.Vector3();
+      if(!box.isEmpty()) box.getCenter(mid);
+      else mid.copy(child.position);
+      const h = sampleTerrainHeight(mid.x, mid.z);
+      child.position.y = child.userData._preTerrainY + h;
+      count++;
+    } else if(child.userData._preTerrainY !== undefined){
+      child.position.y = child.userData._preTerrainY;
+      delete child.userData._preTerrainY;
+      count++;
+    }
+  }
+  draw();
+  return count;
 }
 
 function getSeaMaskPlacement(){
@@ -4810,7 +4961,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     }
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
-      extra: [exportGround, ...getSeaExportObjects(), exportLamps, exportMaterialPackages, decals3D?.group?.children?.length ? decals3D.group : null, stars && stars.parent === scene ? stars : null]});
+      extra: [exportGround, ...getSeaExportObjects(), ...getTerrainExportObjects(), exportLamps, exportMaterialPackages, decals3D?.group?.children?.length ? decals3D.group : null, stars && stars.parent === scene ? stars : null]});
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
     state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)
@@ -5913,6 +6064,32 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
     };
   },
   getCameraState: () => camera && controls ? { pos: camera.position.toArray(), target: controls.target.toArray() } : null,
+  terrain: {
+    setGrid: (grid, opts = {}) => {
+      TERRAIN_3D.grid = grid;
+      if(opts.visible != null) TERRAIN_3D.visible = !!opts.visible;
+      if(opts.scale != null) TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(opts.scale) || 1));
+      if(opts.cliffShading != null) TERRAIN_3D.cliffShading = !!opts.cliffShading;
+      rebuildTerrainMesh();
+      return { ok: true, active: !!TERRAIN_3D.mesh };
+    },
+    setVisible: (v) => { TERRAIN_3D.visible = !!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible = TERRAIN_3D.visible; draw(); },
+    setScale: (s) => { TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(s) || 1)); if(TERRAIN_3D.grid) rebuildTerrainMesh(); },
+    setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; if(TERRAIN_3D.grid) rebuildTerrainMesh(); },
+    snapObjects: (enable) => snapObjectsToTerrain(enable),
+    sampleHeight: (x, z) => sampleTerrainHeight(x, z),
+    frame: () => {
+      if(!TERRAIN_3D.mesh) return;
+      const b = new THREE.Box3().setFromObject(TERRAIN_3D.mesh);
+      if(!b.isEmpty()) frame(b.getCenter(new THREE.Vector3()), Math.max(20, b.getSize(new THREE.Vector3()).length() * 0.45));
+    },
+    clear: () => {
+      if(TERRAIN_3D.snapped) snapObjectsToTerrain(false);
+      TERRAIN_3D.grid = null;
+      rebuildTerrainMesh();
+    },
+    getState: () => ({ active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible, scale: TERRAIN_3D.scale, cliffShading: TERRAIN_3D.cliffShading, snapped: TERRAIN_3D.snapped }),
+  },
   getGpuRenderer: (() => {
     let cached = null;
     return () => {
@@ -6272,7 +6449,7 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,...getSeaExportObjects(),lamps?.group,decals3D?.group?.children?.length?decals3D.group:null]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;state.dataCenter=window.rtaDataCenter?.getExportPayload?.()||null;
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,...getSeaExportObjects(),...getTerrainExportObjects(),lamps?.group,decals3D?.group?.children?.length?decals3D.group:null]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;state.dataCenter=window.rtaDataCenter?.getExportPayload?.()||null;
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
     state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)
