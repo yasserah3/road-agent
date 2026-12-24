@@ -475,7 +475,24 @@ function getSeaExportObjects(){
   ].filter(Boolean);
 }
 
-// --- Real Terrain & Elevation 3D Mesh Engine (AWS Terrarium + Custom GeoTIFF/DEM) ---
+// --- Real Terrain & Elevation 3D Mesh Engine (AWS Terrarium + Custom GeoTIFF/DEM + World Creator / Gaea Materials) ---
+function _defaultTerrainLayers(){
+  return [
+    { enabled: true, name: 'Desert Sand', mask: 'base', color: '#c4b496', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0, tex: null, hasTex: false },
+    { enabled: true, name: 'Ochre Hills', mask: 'slope', color: '#ad8962', min: 0.10, max: 0.42, strength: 0.85, tiling: 1.4, tex: null, hasTex: false },
+    { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', color: '#5b4c40', min: 0.30, max: 0.72, strength: 0.95, tiling: 2.0, tex: null, hasTex: false },
+    { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', color: '#7a6a55', min: 0.14, max: 0.80, strength: 0.90, tiling: 2.6, tex: null, hasTex: false },
+  ];
+}
+
+const _MASK_MODE_ID = { base: 0, height: 1, slope: 2, cliff: 3, flow: 4, sediment: 5, erosion: 6 };
+const _DUMMY_1X1_TEX = (() => {
+  const d = new Uint8Array([255, 255, 255, 255]);
+  const t = new THREE.DataTexture(d, 1, 1);
+  t.needsUpdate = true;
+  return t;
+})();
+
 const TERRAIN_3D = {
   grid: null,
   mesh: null,
@@ -485,7 +502,34 @@ const TERRAIN_3D = {
   snapped: false,
   offsetX: 0,
   offsetZ: 0,
+  tiling: 4.0,
+  layers: _defaultTerrainLayers(),
+  uniforms: null,
 };
+
+function _syncTerrainUniforms(){
+  const u = TERRAIN_3D.uniforms;
+  if(!u) return;
+  u.uGlobalTiling.value = Math.max(0.2, Math.min(30, Number(TERRAIN_3D.tiling) || 4.0));
+  u.uUseMultiMat.value = TERRAIN_3D.cliffShading ? 1.0 : 0.0;
+  for(let i = 0; i < 4; i++){
+    const L = TERRAIN_3D.layers[i] || TERRAIN_3D.layers[0];
+    u[`uL${i}Col`].value.set(L.color || '#c4b496');
+    u[`uL${i}Params`].value.set(
+      L.enabled ? 1.0 : 0.0,
+      _MASK_MODE_ID[L.mask] ?? 0,
+      Number(L.min) || 0.0,
+      Math.max((Number(L.min) || 0) + 0.02, Number(L.max) || 1.0)
+    );
+    u[`uL${i}Extra`].value.set(
+      Math.max(0, Math.min(1, Number(L.strength) ?? 1.0)),
+      Math.max(0.2, Math.min(20, Number(L.tiling) || 1.0)),
+      L.hasTex && L.tex ? 1.0 : 0.0,
+      0.0
+    );
+    u[`uL${i}Tex`].value = (L.hasTex && L.tex) ? L.tex : _DUMMY_1X1_TEX;
+  }
+}
 
 function getTerrainExportObjects(){
   return TERRAIN_3D.mesh && TERRAIN_3D.mesh.visible ? [TERRAIN_3D.mesh] : [];
@@ -521,14 +565,14 @@ function rebuildTerrainMesh(){
     TERRAIN_3D.mesh.geometry?.dispose?.();
     TERRAIN_3D.mesh.material?.dispose?.();
     TERRAIN_3D.mesh = null;
+    TERRAIN_3D.uniforms = null;
   }
   const g = TERRAIN_3D.grid;
-  if(!g || !g.heights?.length) { draw(); return null; }
+  if(!g || !g.heights?.length) { try{ draw(); }catch(_){} return null; }
   const cols = g.cols | 0, rows = g.rows | 0;
   const w = Math.max(10, Number(g.widthM) || 500);
   const d = Math.max(10, Number(g.depthM) || 500);
 
-  // Align terrain center to existing world center if a scene is loaded
   TERRAIN_3D.offsetX = 0;
   TERRAIN_3D.offsetZ = 0;
   if(world){
@@ -546,69 +590,133 @@ function rebuildTerrainMesh(){
   const pos = geom.attributes.position;
   const count = pos.count;
   const colors = new Float32Array(count * 3);
+  const masks = new Float32Array(count * 4); // (elevNorm, slopeNorm, flowMask, sedimentMask)
   const maxRel = Math.max(1, Number(g.reliefM) || 1);
-  const useCliff = TERRAIN_3D.cliffShading;
+  const baseCol = new THREE.Color(TERRAIN_3D.layers[0]?.color || '#c4b496');
 
   for(let i = 0; i < count; i++){
     const rawH = g.heights[i] || 0;
     const h = rawH * TERRAIN_3D.scale;
     pos.setY(i, h - 0.04);
-    const slope = (g.slopes && g.slopes[i] != null) ? g.slopes[i] : 0;
+    const slopeDeg = (g.slopes && g.slopes[i] != null) ? g.slopes[i] : 0;
     const elevT = Math.max(0, Math.min(1, rawH / maxRel));
-    let r = 0.72, gr = 0.67, b = 0.56; // warm desert/sand default
-    if(useCliff){
-      if(slope >= 45){
-        // Steep cliff escarpment: dramatic dark sandstone/basalt strata
-        const strata = 0.88 + 0.12 * Math.sin(h * 1.4);
-        r = 0.36 * strata; gr = 0.31 * strata; b = 0.28 * strata;
-      } else if(slope >= 25){
-        // Mountain rock face
-        const t = (slope - 25) / 20;
-        r = 0.62 - 0.22 * t; gr = 0.52 - 0.19 * t; b = 0.42 - 0.14 * t;
-      } else if(slope >= 8){
-        // Hills / terraced limestone slopes
-        const t = (slope - 8) / 17;
-        r = 0.74 - 0.12 * t; gr = 0.67 - 0.15 * t; b = 0.54 - 0.12 * t;
-      } else {
-        // Flat valley / plateau: subtle elevation tint
-        r = 0.76 - 0.06 * elevT; gr = 0.71 - 0.07 * elevT; b = 0.59 - 0.05 * elevT;
-      }
-    }
-    colors[i * 3] = r; colors[i * 3 + 1] = gr; colors[i * 3 + 2] = b;
+    const slopeT = Math.max(0, Math.min(1, slopeDeg / 90.0));
+    const flowT = (g.flow && g.flow[i] != null) ? Math.max(0, Math.min(1, g.flow[i])) : 0;
+    const sedT = (g.sediment && g.sediment[i] != null) ? Math.max(0, Math.min(1, g.sediment[i])) : 0;
+
+    masks[i * 4] = elevT;
+    masks[i * 4 + 1] = slopeT;
+    masks[i * 4 + 2] = flowT;
+    masks[i * 4 + 3] = sedT;
+
+    // Fallback vertex colors (for HTML export / non-custom-shader preview)
+    colors[i * 3] = baseCol.r;
+    colors[i * 3 + 1] = baseCol.g;
+    colors[i * 3 + 2] = baseCol.b;
   }
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geom.setAttribute('aTerrainMasks', new THREE.BufferAttribute(masks, 4));
   geom.computeVertexNormals();
+
+  const uniforms = {
+    uGlobalTiling: { value: TERRAIN_3D.tiling },
+    uUseMultiMat: { value: TERRAIN_3D.cliffShading ? 1.0 : 0.0 },
+    uL0Col: { value: new THREE.Color() }, uL0Params: { value: new THREE.Vector4() }, uL0Extra: { value: new THREE.Vector4() }, uL0Tex: { value: _DUMMY_1X1_TEX },
+    uL1Col: { value: new THREE.Color() }, uL1Params: { value: new THREE.Vector4() }, uL1Extra: { value: new THREE.Vector4() }, uL1Tex: { value: _DUMMY_1X1_TEX },
+    uL2Col: { value: new THREE.Color() }, uL2Params: { value: new THREE.Vector4() }, uL2Extra: { value: new THREE.Vector4() }, uL2Tex: { value: _DUMMY_1X1_TEX },
+    uL3Col: { value: new THREE.Color() }, uL3Params: { value: new THREE.Vector4() }, uL3Extra: { value: new THREE.Vector4() }, uL3Tex: { value: _DUMMY_1X1_TEX },
+  };
+  TERRAIN_3D.uniforms = uniforms;
+  _syncTerrainUniforms();
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.94,
+    roughness: 0.93,
     metalness: 0.02,
     side: THREE.DoubleSide,
   });
-  if(useCliff){
-    // Procedural triplanar rock/cliff strata shading on steep slopes (zero UV stretching on vertical cliffs)
-    mat.onBeforeCompile = (shader) => {
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vRtaWorldPos;\nvarying vec3 vRtaWorldNrm;')
-        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRtaWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRtaWorldNrm = normalize(mat3(modelMatrix) * objectNormal);');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vRtaWorldPos;\nvarying vec3 vRtaWorldNrm;\nfloat rtaTriHash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }\nfloat rtaTriNoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(rtaTriHash(i),rtaTriHash(i+vec2(1,0)),f.x), mix(rtaTriHash(i+vec2(0,1)),rtaTriHash(i+vec2(1,1)),f.x), f.y); }')
-        .replace('#include <color_fragment>', `#include <color_fragment>
-          float rtaSlope = 1.0 - clamp(abs(vRtaWorldNrm.y), 0.0, 1.0);
-          float rtaCliffW = smoothstep(0.28, 0.65, rtaSlope);
-          if(rtaCliffW > 0.01){
-            vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
-            float nXY = rtaTriNoise(vRtaWorldPos.xy * vec2(0.12, 0.45));
-            float nZY = rtaTriNoise(vRtaWorldPos.zy * vec2(0.12, 0.45));
-            float nXZ = rtaTriNoise(vRtaWorldPos.xz * 0.14);
-            float tri = nXY * aw.z + nZY * aw.x + nXZ * aw.y;
-            float strata = 0.82 + 0.18 * sin(vRtaWorldPos.y * 0.85 + tri * 4.2);
-            vec3 rockCol = vec3(0.38, 0.32, 0.27) * strata * (0.86 + 0.28 * tri);
-            diffuseColor.rgb = mix(diffuseColor.rgb, rockCol, rtaCliffW * 0.72);
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aTerrainMasks;\nvarying vec3 vRtaWorldPos;\nvarying vec3 vRtaWorldNrm;\nvarying vec4 vRtaMasks;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRtaWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRtaWorldNrm = normalize(mat3(modelMatrix) * objectNormal);\nvRtaMasks = aTerrainMasks;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uGlobalTiling;
+        uniform float uUseMultiMat;
+        uniform vec3 uL0Col; uniform vec4 uL0Params; uniform vec4 uL0Extra; uniform sampler2D uL0Tex;
+        uniform vec3 uL1Col; uniform vec4 uL1Params; uniform vec4 uL1Extra; uniform sampler2D uL1Tex;
+        uniform vec3 uL2Col; uniform vec4 uL2Params; uniform vec4 uL2Extra; uniform sampler2D uL2Tex;
+        uniform vec3 uL3Col; uniform vec4 uL3Params; uniform vec4 uL3Extra; uniform sampler2D uL3Tex;
+        varying vec3 vRtaWorldPos;
+        varying vec3 vRtaWorldNrm;
+        varying vec4 vRtaMasks;
+        float rtaHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float rtaNoise(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(rtaHash(i), rtaHash(i + vec2(1.0, 0.0)), f.x),
+                     mix(rtaHash(i + vec2(0.0, 1.0)), rtaHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
+        float rtaFbm(vec2 p){
+          return rtaNoise(p) * 0.68 + rtaNoise(p * 2.17 + 7.3) * 0.32;
+        }
+        vec3 rtaSampleLayer(vec3 baseCol, float tile, float hasTex, sampler2D tex, float isCliff){
+          float sc = max(0.005, uGlobalTiling * tile * 0.025);
+          vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
+          if(hasTex > 0.5){
+            vec3 ty = texture2D(tex, vRtaWorldPos.xz * sc).rgb;
+            if(aw.y > 0.88) return ty * (baseCol * 1.15);
+            vec3 tx = texture2D(tex, vRtaWorldPos.zy * sc).rgb;
+            vec3 tz = texture2D(tex, vRtaWorldPos.xy * sc).rgb;
+            return (tx * aw.x + ty * aw.y + tz * aw.z) * (baseCol * 1.15);
           }
-        `);
-    };
-  }
+          float tri = rtaFbm(vRtaWorldPos.xz * sc * 3.0);
+          if(aw.y < 0.88){
+            float side = rtaNoise(vec2(vRtaWorldPos.x + vRtaWorldPos.z, vRtaWorldPos.y * 2.8) * sc * 2.6);
+            tri = mix(side, tri, aw.y);
+          }
+          float strata = isCliff > 0.5 ? (0.78 + 0.22 * sin(vRtaWorldPos.y * (0.45 * tile) + tri * 4.5)) : (0.88 + 0.24 * tri);
+          return baseCol * strata * (0.88 + 0.24 * tri);
+        }
+        float rtaEvalMask(vec4 params, float strength){
+          if(params.x < 0.5) return 0.0;
+          int m = int(params.y + 0.5);
+          if(m == 0) return strength;
+          float v = 0.0;
+          float liveSlope = 1.0 - clamp(abs(vRtaWorldNrm.y), 0.0, 1.0);
+          if(m == 1) v = vRtaMasks.x;
+          else if(m == 2) v = max(vRtaMasks.y, liveSlope);
+          else if(m == 3) v = max(vRtaMasks.y, liveSlope);
+          else if(m == 4) v = vRtaMasks.z;
+          else if(m == 5) v = vRtaMasks.w;
+          else v = max(vRtaMasks.z, vRtaMasks.w);
+          return smoothstep(params.z, params.w, v) * strength;
+        }
+      `)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if(uUseMultiMat > 0.5){
+          vec3 col = rtaSampleLayer(uL0Col, uL0Extra.y, uL0Extra.z, uL0Tex, 0.0);
+          float w1 = rtaEvalMask(uL1Params, uL1Extra.x);
+          if(w1 > 0.005){
+            vec3 c1 = rtaSampleLayer(uL1Col, uL1Extra.y, uL1Extra.z, uL1Tex, uL1Params.y > 2.5 && uL1Params.y < 3.5 ? 1.0 : 0.0);
+            col = mix(col, c1, w1);
+          }
+          float w2 = rtaEvalMask(uL2Params, uL2Extra.x);
+          if(w2 > 0.005){
+            vec3 c2 = rtaSampleLayer(uL2Col, uL2Extra.y, uL2Extra.z, uL2Tex, uL2Params.y > 2.5 && uL2Params.y < 3.5 ? 1.0 : 0.0);
+            col = mix(col, c2, w2);
+          }
+          float w3 = rtaEvalMask(uL3Params, uL3Extra.x);
+          if(w3 > 0.005){
+            vec3 c3 = rtaSampleLayer(uL3Col, uL3Extra.y, uL3Extra.z, uL3Tex, uL3Params.y > 2.5 && uL3Params.y < 3.5 ? 1.0 : 0.0);
+            col = mix(col, c3, w3);
+          }
+          diffuseColor.rgb = col;
+        }
+      `);
+  };
+
   const mesh = new THREE.Mesh(geom, mat);
   mesh.name = 'RealTerrainMesh';
   mesh.position.set(TERRAIN_3D.offsetX, 0, TERRAIN_3D.offsetZ);
@@ -6202,7 +6310,50 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
     },
     setVisible: (v) => { TERRAIN_3D.visible = !!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible = TERRAIN_3D.visible; draw(); },
     setScale: (s) => { TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(s) || 1)); if(TERRAIN_3D.grid) rebuildTerrainMesh(); },
-    setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; if(TERRAIN_3D.grid) rebuildTerrainMesh(); },
+    setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; _syncTerrainUniforms(); try{ draw(); }catch(_){} },
+    setMaterials: (cfg = {}) => {
+      if(cfg.tiling != null) TERRAIN_3D.tiling = Math.max(0.2, Math.min(30, Number(cfg.tiling) || 4.0));
+      if(Array.isArray(cfg.layers)){
+        for(let i = 0; i < Math.min(4, cfg.layers.length); i++){
+          Object.assign(TERRAIN_3D.layers[i], cfg.layers[i]);
+        }
+      }
+      _syncTerrainUniforms();
+      try{ draw(); }catch(_){}
+      return { ok: true };
+    },
+    setLayerTexture: (idx, dataUrl) => new Promise((resolve) => {
+      const i = Math.max(0, Math.min(3, idx | 0));
+      const L = TERRAIN_3D.layers[i];
+      if(!dataUrl){
+        if(L.tex && L.tex !== _DUMMY_1X1_TEX) L.tex.dispose?.();
+        L.tex = null; L.hasTex = false;
+        _syncTerrainUniforms(); try{ draw(); }catch(_){}
+        resolve({ ok: true, cleared: true });
+        return;
+      }
+      const loader = new THREE.TextureLoader();
+      loader.load(dataUrl, (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        if(L.tex && L.tex !== _DUMMY_1X1_TEX) L.tex.dispose?.();
+        L.tex = tex; L.hasTex = true;
+        _syncTerrainUniforms(); try{ draw(); }catch(_){}
+        resolve({ ok: true });
+      }, undefined, () => resolve({ ok: false }));
+    }),
+    resetMaterials: () => {
+      TERRAIN_3D.tiling = 4.0;
+      TERRAIN_3D.layers = _defaultTerrainLayers();
+      _syncTerrainUniforms(); try{ draw(); }catch(_){}
+      return { ok: true };
+    },
+    getMaterials: () => ({
+      tiling: TERRAIN_3D.tiling,
+      layers: TERRAIN_3D.layers.map(({ tex, ...rest }) => ({ ...rest })),
+    }),
     snapObjects: (enable) => snapObjectsToTerrain(enable),
     sampleHeight: (x, z) => sampleTerrainHeight(x, z),
     frame: () => {
@@ -6215,7 +6366,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       TERRAIN_3D.grid = null;
       rebuildTerrainMesh();
     },
-    getState: () => ({ active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible, scale: TERRAIN_3D.scale, cliffShading: TERRAIN_3D.cliffShading, snapped: TERRAIN_3D.snapped }),
+    getState: () => ({ active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible, scale: TERRAIN_3D.scale, cliffShading: TERRAIN_3D.cliffShading, snapped: TERRAIN_3D.snapped, tiling: TERRAIN_3D.tiling }),
   },
   getGpuRenderer: (() => {
     let cached = null;

@@ -2230,7 +2230,11 @@ def terrain_get_active():
 
 @app.get("/api/terrain/active/preview/{kind}")
 def terrain_get_preview(kind: str):
-    fname = "heightmap.png" if kind == "heightmap" else ("slope_cliffs.png" if kind == "slope_cliffs" else "")
+    fname = (
+        "heightmap.png" if kind == "heightmap"
+        else ("slope_cliffs.png" if kind == "slope_cliffs"
+              else ("erosion_flow.png" if kind == "erosion" else ""))
+    )
     if not fname:
         raise HTTPException(404, "Unknown terrain preview kind")
     p = _terrain_active_dir() / fname
@@ -2250,9 +2254,62 @@ def terrain_get_grid():
 @app.delete("/api/terrain/active")
 def terrain_clear_active():
     d = _terrain_active_dir()
-    for fn in ("summary.json", "grid.json", "heightmap.png", "slope_cliffs.png", "elevation.npy", "slope_deg.npy"):
+    for fn in (
+        "summary.json", "grid.json", "heightmap.png", "slope_cliffs.png",
+        "erosion_flow.png", "elevation.npy", "slope_deg.npy",
+        "flow_mask.npy", "sediment_mask.npy", "raw_height.npy", "raw_meta.json",
+    ):
         (d / fn).unlink(missing_ok=True)
     return {"ok": True}
+
+
+@app.post("/api/terrain/sculpt")
+async def terrain_sculpt(req: Request):
+    """Non-destructively re-smooth and apply Hydraulic + Thermal Erosion to the active terrain."""
+    import asyncio
+    from app import terrain as TR
+    body = await req.json()
+    d = _terrain_active_dir()
+    raw_p = d / "raw_height.npy"
+    meta_p = d / "raw_meta.json"
+    if not raw_p.is_file():
+        # Fall back to elevation.npy if raw_height.npy wasn't saved yet
+        raw_p = d / "elevation.npy"
+    if not raw_p.is_file():
+        raise HTTPException(404, "No active terrain loaded to sculpt or erode.")
+
+    smooth = float(body.get("smooth") if body.get("smooth") is not None else 1.4)
+    hydraulic_iters = max(0, min(120, int(body.get("hydraulicIters") or 0)))
+    hydraulic_strength = float(body.get("hydraulicStrength") if body.get("hydraulicStrength") is not None else 0.6)
+    thermal_iters = max(0, min(100, int(body.get("thermalIters") or 0)))
+    thermal_talus_deg = float(body.get("thermalTalusDeg") if body.get("thermalTalusDeg") is not None else 40.0)
+    thermal_strength = float(body.get("thermalStrength") if body.get("thermalStrength") is not None else 0.5)
+    carve_roads = bool(body.get("carveRoads", True))
+    road_mask = _latest_road_mask_path() if carve_roads else None
+
+    def _run():
+        raw_h = np.load(raw_p)
+        meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {"source": "active", "sourceLabel": "Active Terrain"}
+        return TR.process_and_save_terrain(
+            raw_h, meta, d,
+            grid_res=160,
+            smooth_sigma=smooth,
+            exaggerate=1.0,
+            road_mask_path=road_mask,
+            carve_roads=carve_roads,
+            hydraulic_iters=hydraulic_iters,
+            hydraulic_strength=hydraulic_strength,
+            thermal_iters=thermal_iters,
+            thermal_talus_deg=thermal_talus_deg,
+            thermal_strength=thermal_strength,
+            save_raw=False,
+        )
+
+    try:
+        summary = await asyncio.to_thread(_run)
+        return {"ok": True, "terrain": summary}
+    except Exception as e:
+        raise HTTPException(400, f"Terrain sculpt/erosion failed: {e}")
 
 
 @app.post("/api/terrain/fetch-aws")

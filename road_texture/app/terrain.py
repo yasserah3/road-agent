@@ -376,6 +376,162 @@ def is_cliff(slope_map: np.ndarray | None, u: float, v: float, cliff_deg: float 
     return float(slope_map[iy, ix]) >= float(cliff_deg)
 
 
+def hydraulic_erosion(
+    h: np.ndarray,
+    iterations: int = 24,
+    strength: float = 0.5,
+    rain: float = 0.02,
+    evap: float = 0.25,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Fast vectorized multi-flow hydraulic erosion (Gaea / World Creator style).
+
+    Returns (eroded_height_m, flow_mask_0_1, sediment_mask_0_1).
+    """
+    iters = max(0, min(120, int(iterations)))
+    st = max(0.0, min(2.0, float(strength)))
+    arr = h.astype(np.float32, copy=True)
+    if iters == 0 or st <= 1e-4:
+        z = np.zeros_like(arr, dtype=np.float32)
+        return arr, z, z
+
+    water = np.zeros_like(arr, dtype=np.float32)
+    sediment = np.zeros_like(arr, dtype=np.float32)
+    flow_accum = np.zeros_like(arr, dtype=np.float32)
+    dep_accum = np.zeros_like(arr, dtype=np.float32)
+    span = max(1.0, float(arr.max() - arr.min()))
+    k_erode = 0.045 * st * (span / 120.0 + 0.35)
+    k_deposit = 0.040 * st
+
+    # 4 cardinal + 4 diagonal neighbor offsets
+    nbrs = [(-1, 0, 1.0), (1, 0, 1.0), (0, -1, 1.0), (0, 1, 1.0),
+            (-1, -1, 0.707), (-1, 1, 0.707), (1, -1, 0.707), (1, 1, 0.707)]
+    rows, cols = arr.shape
+
+    for _ in range(iters):
+        water += rain
+        surf = arr + water
+        pad_s = np.pad(surf, 1, mode="edge")
+        pad_w = np.pad(water, 1, mode="edge")
+        pad_sed = np.pad(sediment, 1, mode="edge")
+
+        # Outflow proportional to positive height drop to lower neighbors
+        diffs = []
+        total_pos = np.zeros_like(arr, dtype=np.float32)
+        for dy, dx, dist_w in nbrs:
+            nb_s = pad_s[1 + dy : 1 + dy + rows, 1 + dx : 1 + dx + cols]
+            d = np.maximum(0.0, surf - nb_s) * dist_w
+            diffs.append((dy, dx, d))
+            total_pos += d
+
+        has_out = total_pos > 1e-6
+        out_water = np.where(has_out, np.minimum(water, total_pos * 0.45), 0.0)
+        flow_accum += out_water
+
+        # Transport water & sediment to neighbors (pull from higher neighbors)
+        new_water = water - out_water
+        new_sed = sediment * np.where(water > 1e-6, (water - out_water) / np.maximum(water, 1e-6), 1.0)
+        # Re-pad out ratios to gather inflows
+        out_ratio = np.where(has_out, out_water / np.maximum(total_pos, 1e-6), 0.0)
+        sed_out_ratio = np.where(has_out, (sediment - new_sed) / np.maximum(total_pos, 1e-6), 0.0)
+        pad_or = np.pad(out_ratio, 1, mode="constant")
+        pad_sor = np.pad(sed_out_ratio, 1, mode="constant")
+        for dy, dx, dist_w in nbrs:
+            # Neighbor at (-dy, -dx) flows into us if its surface > our surface
+            nb_s = pad_s[1 - dy : 1 - dy + rows, 1 - dx : 1 - dx + cols]
+            in_d = np.maximum(0.0, nb_s - surf) * dist_w
+            nb_or = pad_or[1 - dy : 1 - dy + rows, 1 - dx : 1 - dx + cols]
+            nb_sor = pad_sor[1 - dy : 1 - dy + rows, 1 - dx : 1 - dx + cols]
+            new_water += in_d * nb_or
+            new_sed += in_d * nb_sor
+
+        water = new_water
+        sediment = new_sed
+
+        # Local slope drives transport capacity
+        gy, gx = np.gradient(arr)
+        slope = np.hypot(gx, gy)
+        cap = np.maximum(0.01, slope * water * 2.2)
+
+        erode_mask = sediment < cap
+        erode_amt = np.where(erode_mask, np.minimum((cap - sediment) * k_erode, 0.35 * st), 0.0)
+        deposit_amt = np.where(~erode_mask, (sediment - cap) * k_deposit, 0.0)
+
+        arr -= erode_amt
+        arr += deposit_amt
+        sediment = np.maximum(0.0, sediment + erode_amt - deposit_amt)
+        dep_accum += deposit_amt
+        water *= (1.0 - evap)
+
+    # Normalize flow & sediment masks cleanly to 0..1 using 98th percentile for strong visual contrast
+    f_p98 = float(np.percentile(flow_accum, 98.5)) if flow_accum.max() > 0 else 1.0
+    s_p98 = float(np.percentile(dep_accum, 98.5)) if dep_accum.max() > 0 else 1.0
+    flow_norm = np.clip(flow_accum / max(1e-6, f_p98), 0.0, 1.0).astype(np.float32)
+    sed_norm = np.clip(dep_accum / max(1e-6, s_p98), 0.0, 1.0).astype(np.float32)
+    return arr.astype(np.float32), flow_norm, sed_norm
+
+
+def thermal_erosion(
+    h: np.ndarray,
+    dx_m: float,
+    dz_m: float,
+    iterations: int = 16,
+    talus_deg: float = 40.0,
+    strength: float = 0.5,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Thermal talus erosion: relaxes unstable steep cliffs above talus_deg and deposits scree fans."""
+    iters = max(0, min(100, int(iterations)))
+    st = max(0.0, min(2.0, float(strength)))
+    arr = h.astype(np.float32, copy=True)
+    if iters == 0 or st <= 1e-4:
+        return arr, np.zeros_like(arr, dtype=np.float32)
+
+    cell_m = max(0.5, (dx_m + dz_m) * 0.5)
+    talus_h = math.tan(math.radians(max(15.0, min(75.0, float(talus_deg))))) * cell_m
+    talus_accum = np.zeros_like(arr, dtype=np.float32)
+    rows, cols = arr.shape
+    nbrs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+    for _ in range(iters):
+        pad = np.pad(arr, 1, mode="edge")
+        delta = np.zeros_like(arr, dtype=np.float32)
+        for dy, dx in nbrs:
+            nb = pad[1 + dy : 1 + dy + rows, 1 + dx : 1 + dx + cols]
+            diff = arr - nb
+            excess_out = np.maximum(0.0, diff - talus_h) * (0.12 * st)
+            excess_in = np.maximum(0.0, (-diff) - talus_h) * (0.12 * st)
+            delta -= excess_out
+            delta += excess_in
+            talus_accum += excess_in
+        arr += delta
+
+    t_p98 = float(np.percentile(talus_accum, 98.5)) if talus_accum.max() > 0 else 1.0
+    talus_norm = np.clip(talus_accum / max(1e-6, t_p98), 0.0, 1.0).astype(np.float32)
+    return arr.astype(np.float32), talus_norm
+
+
+def _render_erosion_preview(height_m: np.ndarray, flow_mask: np.ndarray, sed_mask: np.ndarray, out_dir: Path) -> Path:
+    """Render Gaea/World-Creator style Erosion Flow (cyan) & Sediment/Talus (warm gold) map."""
+    h_min, h_max = float(height_m.min()), float(height_m.max())
+    span = max(1e-3, h_max - h_min)
+    dy, dx = np.gradient(height_m)
+    scale = max(0.2, span / max(1.0, min(height_m.shape)) * 6.0)
+    nx, ny, nz = -dx / scale, -dy / scale, np.ones_like(dx)
+    nlen = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6
+    shade = np.clip((nx * -0.55 + ny * -0.55 + nz * 0.63) / nlen, 0.25, 1.0)
+
+    base = np.stack([shade * 58, shade * 64, shade * 74], axis=-1).astype(np.float32)
+    # Warm gold/sand for sediment deposits
+    sed_c = np.array([235, 178, 72], dtype=np.float32)
+    base = base * (1.0 - sed_mask[..., None] * 0.78) + sed_c * (sed_mask[..., None] * 0.78)
+    # Electric cyan/blue for hydraulic flow channels
+    flow_c = np.array([52, 228, 245], dtype=np.float32)
+    base = base * (1.0 - flow_mask[..., None] * 0.85) + flow_c * (flow_mask[..., None] * 0.85)
+
+    out_p = out_dir / "erosion_flow.png"
+    Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), mode="RGB").resize((512, 512), Image.Resampling.BILINEAR).save(out_p)
+    return out_p
+
+
 def process_and_save_terrain(
     raw_height_m: np.ndarray,
     meta: dict,
@@ -385,11 +541,21 @@ def process_and_save_terrain(
     exaggerate: float = 1.0,
     road_mask_path: Path | None = None,
     carve_roads: bool = True,
+    hydraulic_iters: int = 0,
+    hydraulic_strength: float = 0.5,
+    thermal_iters: int = 0,
+    thermal_talus_deg: float = 40.0,
+    thermal_strength: float = 0.5,
+    save_raw: bool = True,
 ) -> dict:
-    """Bilateral-smooth, optionally carve roads, classify mountains/cliffs, render previews, and save active terrain."""
+    """Bilateral-smooth, erode (hydraulic + thermal), carve roads, classify cliffs, and save active terrain."""
     out_dir.mkdir(parents=True, exist_ok=True)
     width_m = max(10.0, float(meta.get("widthM") or 500.0))
     depth_m = max(10.0, float(meta.get("depthM") or 500.0))
+
+    if save_raw:
+        np.save(out_dir / "raw_height.npy", raw_height_m.astype(np.float32))
+        (out_dir / "raw_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     # Resample to working grid (keep aspect ratio up to grid_res on longest side)
     if width_m >= depth_m:
@@ -402,6 +568,18 @@ def process_and_save_terrain(
     h = _resample_2d(raw_height_m, cols, rows)
     if smooth_sigma and float(smooth_sigma) > 0:
         h = bilateral_smooth(h, sigma_spatial=float(smooth_sigma))
+
+    dx_m = width_m / max(1, cols - 1)
+    dz_m = depth_m / max(1, rows - 1)
+
+    flow_mask = np.zeros_like(h, dtype=np.float32)
+    sed_mask = np.zeros_like(h, dtype=np.float32)
+    if hydraulic_iters and int(hydraulic_iters) > 0:
+        h, flow_mask, hyd_sed = hydraulic_erosion(h, iterations=int(hydraulic_iters), strength=float(hydraulic_strength))
+        sed_mask = np.maximum(sed_mask, hyd_sed)
+    if thermal_iters and int(thermal_iters) > 0:
+        h, talus_sed = thermal_erosion(h, dx_m, dz_m, iterations=int(thermal_iters), talus_deg=float(thermal_talus_deg), strength=float(thermal_strength))
+        sed_mask = np.maximum(sed_mask, talus_sed)
 
     carved = False
     if carve_roads and road_mask_path and road_mask_path.is_file():
@@ -417,20 +595,22 @@ def process_and_save_terrain(
     h_rel = (h - h_min) * exag
 
     # Slope in degrees using real meter spacing
-    dx_m = width_m / max(1, cols - 1)
-    dz_m = depth_m / max(1, rows - 1)
     gy, gx = np.gradient(h_rel, dz_m, dx_m)
     slope_deg = np.degrees(np.arctan(np.hypot(gx, gy))).astype(np.float32)
 
-    # Persist float32 elevation & slope maps for auto-placement cliff exclusion and reuse
+    # Persist float32 elevation, slope & erosion maps for auto-placement cliff exclusion and sculpting
     np.save(out_dir / "elevation.npy", h.astype(np.float32))
     np.save(out_dir / "slope_deg.npy", slope_deg)
+    np.save(out_dir / "flow_mask.npy", flow_mask)
+    np.save(out_dir / "sediment_mask.npy", sed_mask)
 
     total_px = float(slope_deg.size) or 1.0
     pct_flat = round(float(np.sum(slope_deg < 8.0)) / total_px * 100.0, 1)
     pct_hills = round(float(np.sum((slope_deg >= 8.0) & (slope_deg < 25.0))) / total_px * 100.0, 1)
     pct_mtn = round(float(np.sum((slope_deg >= 25.0) & (slope_deg < 45.0))) / total_px * 100.0, 1)
     pct_cliff = round(float(np.sum(slope_deg >= 45.0)) / total_px * 100.0, 1)
+    pct_flow = round(float(np.sum(flow_mask >= 0.25)) / total_px * 100.0, 1)
+    pct_sed = round(float(np.sum(sed_mask >= 0.25)) / total_px * 100.0, 1)
 
     # Auto-detected elevation bands (levels)
     levels = []
@@ -448,8 +628,9 @@ def process_and_save_terrain(
             })
 
     _render_previews(h_rel, slope_deg, out_dir)
+    _render_erosion_preview(h_rel, flow_mask, sed_mask, out_dir)
 
-    # Save heightgrid JSON for fast Three.js terrain mesh + object snapping
+    # Save heightgrid JSON for fast Three.js terrain mesh + multi-layer mask shader + object snapping
     grid_doc = {
         "cols": cols,
         "rows": rows,
@@ -461,6 +642,8 @@ def process_and_save_terrain(
         "exaggerate": exag,
         "heights": [round(float(v), 2) for v in h_rel.ravel()],
         "slopes": [round(float(v), 1) for v in slope_deg.ravel()],
+        "flow": [round(float(v), 3) for v in flow_mask.ravel()],
+        "sediment": [round(float(v), 3) for v in sed_mask.ravel()],
     }
     (out_dir / "grid.json").write_text(json.dumps(grid_doc), encoding="utf-8")
 
@@ -473,6 +656,13 @@ def process_and_save_terrain(
         "smoothSigma": float(smooth_sigma),
         "exaggerate": exag,
         "roadsCarved": carved,
+        "erosion": {
+            "hydraulicIters": int(hydraulic_iters or 0),
+            "hydraulicStrength": float(hydraulic_strength),
+            "thermalIters": int(thermal_iters or 0),
+            "thermalTalusDeg": float(thermal_talus_deg),
+            "thermalStrength": float(thermal_strength),
+        },
         "stats": {
             "minElevM": round(h_min, 2),
             "maxElevM": round(h_max, 2),
@@ -483,11 +673,14 @@ def process_and_save_terrain(
             "hillsPct": pct_hills,
             "mountainPct": pct_mtn,
             "cliffPct": pct_cliff,
+            "flowPct": pct_flow,
+            "sedimentPct": pct_sed,
         },
         "levels": levels,
         "previews": {
             "heightmap": f"/api/terrain/active/preview/heightmap?v={ts}",
             "slopeCliffs": f"/api/terrain/active/preview/slope_cliffs?v={ts}",
+            "erosion": f"/api/terrain/active/preview/erosion?v={ts}",
         },
         "gridUrl": f"/api/terrain/active/grid?v={ts}",
     }
