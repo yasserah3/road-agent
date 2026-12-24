@@ -22,7 +22,7 @@
     'pane-view3d': {left: [
       ['Scene', [/^Project workspace/, /^Independent imported scene/, /^3D scene/, /^Assets/, /^Scene assets/, /^Linked HTML/, /^Layout surfaces/, /^Plants/, /^Parallax/, /^Decals/, /^Traffic/, /^Project levels/]],
       ['Light & sky', [/^Sky/, /^Time of day/, /^Weather/, /^Light/, /^Baked light/, /^Baked ERT/, /^Reflection/, /^Look/]],
-      ['View & render', [/^View/, /^Ground plane/, /^Render/, /^Photo render/]],
+      ['View & render', [/^View/, /^Terrain/, /^Ground plane/, /^Render/, /^Photo render/]],
       ['Export', [/^Export$/]]]},
     'pane-memory': {left: [['Memory', [/^Libraries/, /^Memory/]]]},
   };

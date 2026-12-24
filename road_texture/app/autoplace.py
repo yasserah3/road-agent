@@ -360,7 +360,8 @@ class Superseded(Exception):
     """Asked again with other settings before this one was done: its answer is not wanted."""
 
 
-def lay(doc, ids, kinds, weight, setback=SETBACK_M, gap=GAP_M, seed=1, cache=None, progress=None, cancel=None):
+def lay(doc, ids, kinds, weight, setback=SETBACK_M, gap=GAP_M, seed=1, cache=None, progress=None, cancel=None,
+        slope_map=None, max_slope_deg=45.0):
     """
     The objects for an automatic placement, on the islands of a generation.
 
@@ -378,6 +379,7 @@ def lay(doc, ids, kinds, weight, setback=SETBACK_M, gap=GAP_M, seed=1, cache=Non
     cache: {island id: its spots} for these sizes and settings, used and filled (the spots
     do not depend on the islands asked for, the mix, or the seed); progress(fraction) is
     told as it goes; cancel() true stops it (Superseded).
+    slope_map: optional 2D float32 slope_deg array; spots with slope >= max_slope_deg are skipped.
     """
     mpp = float(doc["mpp"])
     W, H = doc.get("size", (0, 0))
@@ -389,7 +391,8 @@ def lay(doc, ids, kinds, weight, setback=SETBACK_M, gap=GAP_M, seed=1, cache=Non
         weights = np.ones(len(kinds))
     p_kind = weights / weights.sum()
     want = None if ids is None else set(int(i) for i in ids)
-    items, n_isl, n_with = [], 0, 0
+    items, n_isl, n_with, n_cliff = [], 0, 0, 0
+    s_rows, s_cols = (slope_map.shape[0], slope_map.shape[1]) if (slope_map is not None and getattr(slope_map, "ndim", 0) == 2 and slope_map.size > 0) else (0, 0)
     todo = [isl for isl in doc["islands"] if want is None or int(isl["id"]) in want]
     for n_done, isl in enumerate(todo):
         if n_done % 16 == 0:
@@ -422,6 +425,17 @@ def lay(doc, ids, kinds, weight, setback=SETBACK_M, gap=GAP_M, seed=1, cache=Non
             a = math.radians(sp["angle"])
             face = np.array([math.sin(a), -math.cos(a)])
             c = np.array(sp["front"]) - face * (dk / 2)
-            items.append({"id": f"{isl['id']}-{n}", "x": round(float(c[0]) / mpp, 3), "y": round(float(c[1]) / mpp, 3),
+            x_px = float(c[0]) / mpp
+            y_px = float(c[1]) / mpp
+            if s_rows and s_cols and W > 0 and H > 0:
+                ix = max(0, min(s_cols - 1, int(round((x_px / W) * (s_cols - 1)))))
+                iy = max(0, min(s_rows - 1, int(round((y_px / H) * (s_rows - 1)))))
+                if float(slope_map[iy, ix]) >= float(max_slope_deg):
+                    n_cliff += 1
+                    continue
+            items.append({"id": f"{isl['id']}-{n}", "x": round(x_px, 3), "y": round(y_px, 3),
                           "a": round(float(sp["angle"]), 3), "object": oid})
-    return items, {"islands": n_isl, "with": n_with, "objects": len(items)}
+    note = {"islands": n_isl, "with": n_with, "objects": len(items)}
+    if n_cliff:
+        note["skipped_cliffs"] = n_cliff
+    return items, note
