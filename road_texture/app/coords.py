@@ -1673,11 +1673,16 @@ def build_area(est, settings, root, register, job=None):
             t_meta["depthM"] = round(size[1] * mpp, 2)
             np.save(elev_npy, h_m.astype(np.float32))
             say(f"AWS Terrarium elevation fetched ({t_meta.get('tilesFetched', 0)} tiles) in {time.perf_counter() - t_elev:.2f} s")
+        active_tr_dir = root.parent / "terrain" / "active"
         t_summary = TR.process_and_save_terrain(
-            h_m, t_meta, root.parent / "terrain" / "active",
+            h_m, t_meta, active_tr_dir,
             grid_res=160, smooth_sigma=1.4, exaggerate=1.0,
             road_mask_path=alpha_path, carve_roads=True,
         )
+        if (active_tr_dir / "heightmap.png").is_file():
+            shutil.copy2(active_tr_dir / "heightmap.png", folder / "terrain_preview.png")
+        if (active_tr_dir / "slope_cliffs.png").is_file():
+            shutil.copy2(active_tr_dir / "slope_cliffs.png", folder / "cliffs_preview.png")
         area["terrain_meta"] = t_meta
         area["terrain"] = t_summary.get("stats")
     except Exception as e:

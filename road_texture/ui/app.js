@@ -1035,8 +1035,10 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const v = Date.now().toString(36);
     const a = area.alpha || {};
     const low = a.streets_from != null && a.streets_from !== area.zoom;
+    const hasTerrain = !!(area.terrain && typeof area.terrain === 'object');
     $$('#coThumbs figure').forEach(f => {
       if(f.dataset.k === 'street_low'){ f.hidden = !low; if(!low) return; $('figcaption', f).textContent = `Zoom ${a.streets_from}`; }
+      if(f.dataset.k === 'terrain' || f.dataset.k === 'cliffs'){ f.hidden = !hasTerrain; if(!hasTerrain) return; }
       const img = new Image(); img.src = `${API}/api/coords/area/${area.key}/${f.dataset.k}?v=${v}`;
       img.alt = f.dataset.k; $('.thumb', f).innerHTML = ''; $('.thumb', f).appendChild(img);
     });
@@ -1045,18 +1047,29 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     if(low) bits.push(`streets from the street map at zoom ${a.streets_from} (no buildings over them), ${Math.round((a.streets_agree || 0) * 100)}% the same as zoom ${area.zoom}'s`
       + (a.streets_from_area_m2 ? `; ${fmt(Math.round(a.streets_from_area_m2))} m² of small streets only zoom ${area.zoom} shows added` : ''));
     if(area.osm_roads != null) bits.push(`${fmt(area.osm_roads)} OSM road ways, ${Math.round((area.osm_on_road || 0) * 100)}% of them on the alpha's roads`);
-    if(a.far_from_osm) bits.push(`${a.far_from_osm} white area(s) with no OSM road near left out (${fmt(Math.round(a.far_from_osm_m2))} m²)`);
+    if(a.far_from_osm) bits.push(`${a.far_from_osm} white area(s) with no OSM road near left out (${fmt(Math.round(a.far_from_area_m2))} m²)`);
     if(a.thin_lines) bits.push(`${a.thin_lines} thin line(s) left out: footpaths, parking lanes, service passages under 2 m wide (${fmt(Math.round(a.thin_m2))} m²)`);
     if(a.under_buildings) bits.push(`${a.under_buildings} place(s) where Google draws a building over a street: the street filled back under it (${fmt(Math.round(a.under_buildings_m2))} m²)`);
     if(a.straightened_m2 >= 0.5) bits.push(`street edges straightened: ${fmt(Math.round(a.straightened_m2))} m² of Google's steps (caps, notches) evened out`);
+    if(hasTerrain) bits.push(`terrain: ${area.terrain.minElevM}–${area.terrain.maxElevM} m (Δ ${area.terrain.reliefM} m, cliffs ${area.terrain.cliffPct}%)`);
     if(area.missing_tiles) bits.push(`${area.missing_tiles} satellite tile(s) missing`);
     $('#coNote').className = area.missing_tiles ? 'note bad' : 'note';
     $('#coNote').textContent = bits.join('; ') + '. Check: the alpha\'s edge (amber) and the OSM roads (cyan) over the satellite.';
+    if(hasTerrain) window.dispatchEvent(new CustomEvent('rta:terrain-updated', { detail: area }));
   }
+  window.rtaShowCoordsArea = coShowArea;
   $$('#coThumbs figure').forEach(f => f.addEventListener('click', async () => {
     if(!CO.area) return;
     const img = await loadImage(`${API}/api/coords/area/${CO.area.key}/${f.dataset.k}?v=${Date.now().toString(36)}`);
-    genVp.show(img, { satellite: 'Satellite', street: 'Street map', street_low: 'Street map at zoom 16 (the streets)', alpha: 'Alpha', check: 'Check: the alpha\'s edge and the OSM roads over the satellite' }[f.dataset.k]);
+    genVp.show(img, {
+      satellite: 'Satellite',
+      street: 'Street map',
+      street_low: 'Street map at zoom 16 (the streets)',
+      alpha: 'Alpha',
+      check: 'Check: the alpha\'s edge and the OSM roads over the satellite',
+      terrain: 'Terrain: AWS Terrarium elevation & contours',
+      cliffs: 'Cliffs & Slopes: Flat (green), Hills (amber), Mountain (orange), Cliffs >45° (red)',
+    }[f.dataset.k]);
   }));
   async function coStart(){
     if(CO.running) return;

@@ -620,7 +620,7 @@ function rebuildTerrainMesh(){
   scene.add(mesh);
   TERRAIN_3D.mesh = mesh;
   if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
-  draw();
+  try{ draw(); }catch(_){}
   return mesh;
 }
 
@@ -748,7 +748,7 @@ function snapObjectsToTerrain(enable){
       count++;
     }
   }
-  draw();
+  try{ draw(); }catch(_){}
   return count;
 }
 

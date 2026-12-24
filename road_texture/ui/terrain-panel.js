@@ -132,6 +132,7 @@ function initTerrainPanel() {
 
         <label class="tr-chk"><input type="checkbox" id="trShow3d" checked> Show 3D Terrain Mesh</label>
         <label class="tr-chk"><input type="checkbox" id="trCliffShade" checked> Cliff &amp; Mountain Rock Shading</label>
+        <label class="tr-chk"><input type="checkbox" id="trAutoApply" checked> Auto-drape on Generate 3D scene</label>
         <div class="field" style="margin-top:4px">
           <label for="trScale">Height Scale <span id="trScaleVal" class="mono">1.0×</span></label>
           <input type="range" id="trScale" min="0.2" max="3.0" step="0.1" value="1.0">
@@ -215,14 +216,15 @@ function initTerrainPanel() {
     const box = panel.querySelector('#trActiveBox');
     const badge = panel.querySelector('#trBadge');
     if (!summary) {
-      box.hidden = true;
-      badge.textContent = 'Flat';
+      if (box) box.hidden = true;
+      if (badge) badge.textContent = 'Flat';
       return;
     }
-    box.hidden = false;
+    if (box) box.hidden = false;
     const st = summary.stats || {};
-    badge.textContent = `Δ ${st.reliefM ?? 0} m`;
-    panel.querySelector('#trSourceLabel').textContent = summary.sourceLabel || 'Active Terrain';
+    if (badge) badge.textContent = `Δ ${st.reliefM ?? 0} m`;
+    const srcEl = panel.querySelector('#trSourceLabel');
+    if (srcEl) srcEl.textContent = summary.sourceLabel || 'Active Terrain';
 
     panel.querySelector('#trStatsGrid').innerHTML = `
       <div class="tr-stat"><small>Elevation Range</small><b>${st.minElevM ?? 0} → ${st.maxElevM ?? 0} m</b></div>
@@ -253,7 +255,9 @@ function initTerrainPanel() {
             cliffShading: panel.querySelector('#trCliffShade').checked,
           });
         }
-      } catch {}
+      } catch (e) {
+        console.error('[Terrain] 3D grid load failed:', e);
+      }
     }
   };
 
@@ -361,30 +365,60 @@ function initTerrainPanel() {
     setStatus('Cleared active terrain (back to flat ground).');
   };
 
-  // Load any previously active terrain when entering 3D tab
-  let loadedOnce = false;
-  window.addEventListener('view3d', async (e) => {
-    if (!e.detail || loadedOnce) return;
-    loadedOnce = true;
+  // Sync active terrain from server whenever updatedAt changes
+  let lastSyncedAt = '';
+  const syncActiveTerrain = async (force = false) => {
     pullCoordsBounds(true);
     try {
-      const r = await fetch('/api/terrain/active');
-      if (r.ok) {
-        const d = await r.json();
-        if (d.active && d.terrain) await renderActiveTerrain(d.terrain, true);
+      const r = await fetch('/api/terrain/active', { cache: 'no-store' });
+      if (!r.ok) return null;
+      const d = await r.json();
+      if (d.active && d.terrain) {
+        const stamp = d.terrain.updatedAt || '1';
+        if (force || stamp !== lastSyncedAt) {
+          lastSyncedAt = stamp;
+          await renderActiveTerrain(d.terrain, true);
+        }
+        return d.terrain;
+      } else if (force) {
+        lastSyncedAt = '';
+        await renderActiveTerrain(null, false);
       }
-    } catch {}
+    } catch (e) {
+      console.error('[Terrain] syncActiveTerrain failed:', e);
+    }
+    return null;
+  };
+
+  window.addEventListener('view3d', async (e) => {
+    if (!e.detail) return;
+    await syncActiveTerrain(false);
+  });
+
+  // Automatically sync when Generate -> Coordinates finishes downloading an area with terrain
+  window.addEventListener('rta:terrain-updated', async () => {
+    await syncActiveTerrain(true);
+  });
+
+  // Automatically align terrain & drape generated 3D roads/sidewalks/kerbs/buildings on Generate 3D scene
+  window.addEventListener('scene3d', async () => {
+    const autoChk = panel.querySelector('#trAutoApply');
+    if (autoChk && !autoChk.checked) return;
+    const tr = await syncActiveTerrain(true);
+    if (!tr || !window.view3dControl?.terrain) return;
+    objectsSnapped = true;
+    const snapBtn = panel.querySelector('#trSnapObjs');
+    if (snapBtn) {
+      snapBtn.setAttribute('aria-pressed', 'true');
+      snapBtn.textContent = 'Restore Flat Y';
+    }
+    const n = window.view3dControl.terrain.snapObjects(true) ?? 0;
+    setStatus(`Auto-applied terrain & draped ${n} road/scene item(s) onto ${tr.sourceLabel}.`, 'ok');
   });
 
   window.rtaTerrain = {
     getActive: () => activeTerrain,
-    refresh: async () => {
-      const r = await fetch('/api/terrain/active');
-      if (r.ok) {
-        const d = await r.json();
-        await renderActiveTerrain(d.active ? d.terrain : null, true);
-      }
-    },
+    refresh: () => syncActiveTerrain(true),
   };
 }
 

@@ -6074,6 +6074,7 @@ def coords_file(key: str, name: str):
              "street_low": "street_low_preview.png",
              "check": "check_preview.jpg", "overlay": "overlay.png", "satellite_full": "satellite.png",
              "street_full": "street.png", "alpha_full": "alpha.png", "buildings": "buildings_preview.png",
+             "terrain": "terrain_preview.png", "cliffs": "cliffs_preview.png",
              "findings": "analysis/findings_preview.jpg", "confidence": "analysis/confidence_preview.jpg"}
     if not re.fullmatch(r"[0-9a-f]{12}", key) or name not in files:
         raise HTTPException(404, "unknown file")
