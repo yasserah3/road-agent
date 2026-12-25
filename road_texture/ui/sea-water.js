@@ -504,22 +504,23 @@ export function createSeaTextures(THREE, { maxAnisotropy = 4 } = {}) {
   const nSize = 512;
   const swellWaves = [
     ...makeWaveSpectrum(101, 10, 2, 7, 1.0),
-    ...makeWaveSpectrum(202, 12, 8, 22, 0.72),
-    ...makeWaveSpectrum(303, 14, 24, 52, 0.45),
+    ...makeWaveSpectrum(202, 14, 8, 22, 0.78),
+    ...makeWaveSpectrum(303, 18, 24, 58, 0.52),
   ];
-  const hPrimary = buildWaveField(nSize, swellWaves, 1.75);
-  const nDataPrimary = buildNormalDataFromHeight(hPrimary, nSize, 13.5);
+  const hPrimary = buildWaveField(nSize, swellWaves, 1.85);
+  const nDataPrimary = buildNormalDataFromHeight(hPrimary, nSize, 14.5);
   const normalMap = rgbaToExportableTexture(THREE, nDataPrimary, nSize, nSize, {
     colorSpace: THREE.NoColorSpace, wrap: THREE.RepeatWrapping, flipY: false, maxAnisotropy,
   });
 
-  const cSize = 256;
+  const cSize = 512;
   const rippleWaves = [
-    ...makeWaveSpectrum(404, 10, 3, 12, 0.85),
-    ...makeWaveSpectrum(505, 12, 14, 34, 0.55),
+    ...makeWaveSpectrum(404, 12, 4, 14, 0.90),
+    ...makeWaveSpectrum(505, 16, 16, 44, 0.65),
+    ...makeWaveSpectrum(606, 14, 46, 92, 0.36),
   ];
-  const hRipples = buildWaveField(cSize, rippleWaves, 1.45);
-  const nDataRipples = buildNormalDataFromHeight(hRipples, cSize, 9.5);
+  const hRipples = buildWaveField(cSize, rippleWaves, 1.55);
+  const nDataRipples = buildNormalDataFromHeight(hRipples, cSize, 12.0);
   const rippleNormalMap = rgbaToExportableTexture(THREE, nDataRipples, cSize, cSize, {
     colorSpace: THREE.NoColorSpace, wrap: THREE.RepeatWrapping, flipY: false, maxAnisotropy,
   });
@@ -540,25 +541,24 @@ export function createSeaTextures(THREE, { maxAnisotropy = 4 } = {}) {
     colorSpace: THREE.NoColorSpace, wrap: THREE.RepeatWrapping, flipY: false, maxAnisotropy,
   });
 
-  const fSize = 256;
-  const f1 = buildPeriodicNoise(fSize, 6, 701);
-  const f2 = buildPeriodicNoise(fSize, 14, 702);
-  const f3 = buildPeriodicNoise(fSize, 28, 703);
+  const fSize = 512;
+  const f1 = buildPeriodicNoise(fSize, 8, 701);
+  const f2 = buildPeriodicNoise(fSize, 18, 702);
+  const f3 = buildPeriodicNoise(fSize, 38, 703);
   const fData = new Uint8Array(fSize * fSize * 4);
   for (let i = 0; i < fSize * fSize; i++) {
     const ridge1 = 1 - Math.abs(f1[i] * 2 - 1);
     const ridge2 = 1 - Math.abs(f2[i] * 2 - 1);
-    const caustic = Math.pow(ridge1 * 0.62 + ridge2 * 0.38, 3.2);
-    const shade = clamp(0.72 + f3[i] * 0.22 + caustic * 0.35, 0.55, 1.0);
+    const caustic = Math.pow(ridge1 * 0.58 + ridge2 * 0.42, 3.6);
+    const fineFoam = Math.pow(clamp(f3[i] * 1.15 - 0.15, 0, 1), 2.2);
     const p = i * 4;
-    const c = Math.round(shade * 255);
-    fData[p] = c;
-    fData[p + 1] = c;
-    fData[p + 2] = c;
+    fData[p] = clamp(Math.round(caustic * 255), 0, 255);       // R = crisp caustic veins
+    fData[p + 1] = clamp(Math.round(fineFoam * 255), 0, 255);  // G = cellular whitecap foam
+    fData[p + 2] = clamp(Math.round((0.76 + f3[i] * 0.24) * 255), 0, 255); // B = subtle tonal variation
     fData[p + 3] = 255;
   }
   const foamMap = rgbaToExportableTexture(THREE, fData, fSize, fSize, {
-    colorSpace: THREE.SRGBColorSpace, wrap: THREE.RepeatWrapping, flipY: false, maxAnisotropy,
+    colorSpace: THREE.NoColorSpace, wrap: THREE.RepeatWrapping, flipY: false, maxAnisotropy,
   });
 
   return {
@@ -582,20 +582,29 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
   const ownTextures = !sharedTextures;
   const tex = sharedTextures || createSeaTextures(THREE);
 
+  const seaUniforms = {
+    uSeaTime: { value: 0.0 },
+    uSeaWaveScale: { value: preset.waveScale || 45.0 },
+    uSeaWaveStr: { value: preset.waveStrength || 1.05 },
+    uSeaFoam: { value: preset.foam ?? 0.18 },
+    uSeaSpec: { value: preset.specular ?? 1.35 },
+    uSeaDeepCol: { value: new THREE.Color(preset.deepColor) },
+    uSeaShallowCol: { value: new THREE.Color(preset.color) },
+    uSeaFoamCol: { value: new THREE.Color(preset.foamColor) },
+    uSeaSkyCol: { value: new THREE.Color('#9ab5c9') },
+    uSeaNrmA: { value: tex.normalMap },
+    uSeaNrmB: { value: tex.rippleNormalMap },
+    uSeaFoamTex: { value: tex.foamMap },
+  };
+
   const mat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(preset.color),
-    map: tex.foamMap,
-    normalMap: tex.normalMap,
-    normalScale: new THREE.Vector2(preset.waveStrength, preset.waveStrength),
-    clearcoatNormalMap: tex.rippleNormalMap,
-    clearcoatNormalScale: new THREE.Vector2(preset.waveStrength * 0.72, preset.waveStrength * 0.72),
-    roughnessMap: tex.roughnessMap,
+    color: new THREE.Color('#ffffff'),
     roughness: preset.roughness,
     metalness: preset.metalness,
     clearcoat: preset.clearcoat,
     clearcoatRoughness: preset.clearcoatRoughness,
     ior: 1.333,
-    reflectivity: 0.92,
+    reflectivity: 0.94,
     envMapIntensity: preset.specular,
     transparent: preset.opacity < 0.995 || !!alphaMap,
     opacity: preset.opacity,
@@ -603,6 +612,101 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     side: THREE.FrontSide,
     alphaMap: alphaMap || null,
   });
+
+  // Zero-tiling 3-scale rotated ocean wave + physical Fresnel + horizon blend shader
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, seaUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSeaWorldPos;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSeaWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uSeaTime;
+        uniform float uSeaWaveScale;
+        uniform float uSeaWaveStr;
+        uniform float uSeaFoam;
+        uniform float uSeaSpec;
+        uniform vec3 uSeaDeepCol;
+        uniform vec3 uSeaShallowCol;
+        uniform vec3 uSeaFoamCol;
+        uniform vec3 uSeaSkyCol;
+        uniform sampler2D uSeaNrmA;
+        uniform sampler2D uSeaNrmB;
+        uniform sampler2D uSeaFoamTex;
+        varying vec3 vSeaWorldPos;
+
+        mat2 seaRot(float a){
+          float c = cos(a), s = sin(a);
+          return mat2(c, -s, s, c);
+        }
+        vec3 seaSampleNrm(sampler2D t, vec2 uv){
+          vec3 n = texture2D(t, uv).xyz * 2.0 - 1.0;
+          return vec3(n.xy, max(0.2, n.z));
+        }
+      `)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 seaToCam = cameraPosition - vSeaWorldPos;
+        float seaDist = length(seaToCam);
+        vec3 seaView = seaToCam / max(seaDist, 1e-4);
+
+        // 3 incommensurate world-space scales + irrational rotations => ZERO visible tiling
+        float invSc = 1.0 / max(4.0, uSeaWaveScale);
+        vec2 wp = vSeaWorldPos.xz * invSc;
+        float tS = uSeaTime;
+
+        // Layer 1: Primary ocean swells
+        vec2 uv1 = wp * 1.0 + vec2(tS * 0.042, tS * 0.021);
+        vec3 n1 = seaSampleNrm(uSeaNrmA, uv1);
+
+        // Layer 2: Broad cross-swell rotated 37 deg + subtle domain warp from Layer 1
+        vec2 uv2 = seaRot(0.6458) * (wp * 0.43) + vec2(-tS * 0.026, tS * 0.034) + n1.xy * 0.065;
+        vec3 n2 = seaSampleNrm(uSeaNrmA, uv2);
+
+        // Layer 3: Crisp close-up capillary wind ripples rotated -61 deg (fades smoothly with distance to prevent horizon moire)
+        float microFade = 1.0 - smoothstep(45.0, 260.0, seaDist);
+        float farFade = 1.0 - smoothstep(450.0, 2600.0, seaDist);
+        vec2 uv3 = seaRot(-1.0646) * (wp * 2.83) + vec2(tS * 0.088, -tS * 0.062) + n2.xy * 0.04;
+        vec3 n3 = seaSampleNrm(uSeaNrmB, uv3);
+
+        // Combine wave normals (blend out high-freq chop at distance)
+        vec2 combXY = (n1.xy * 0.50 + n2.xy * 0.38) * mix(0.28, 1.0, farFade) + n3.xy * (0.42 * microFade);
+        combXY *= uSeaWaveStr * 0.58;
+        vec3 seaWorldNrm = normalize(vec3(combXY.x, 1.0, combXY.y));
+
+        // Physical Schlick Fresnel: deep water straight down, bright sky reflection at grazing angles
+        float ndotv = clamp(dot(seaWorldNrm, seaView), 0.0, 1.0);
+        float fresnel = clamp(0.03 + 0.97 * pow(1.0 - ndotv, 4.4), 0.0, 1.0);
+
+        // Rich deep-to-shallow water body + subtle subsurface crest scatter
+        float crest = clamp(length(combXY) * 1.45, 0.0, 1.0);
+        vec3 bodyCol = mix(uSeaDeepCol, uSeaShallowCol, clamp(0.28 + crest * 0.48 + (1.0 - ndotv) * 0.22, 0.0, 1.0));
+
+        // Dual-scale anti-tiled caustics & whitecap crest foam
+        vec3 fA = texture2D(uSeaFoamTex, seaRot(0.41) * (wp * 0.85) + vec2(tS * 0.018, -tS * 0.014) + combXY * 0.14).rgb;
+        vec3 fB = texture2D(uSeaFoamTex, seaRot(-1.17) * (wp * 2.15) + vec2(-tS * 0.031, tS * 0.024)).rgb;
+        float causticVein = (fA.r * 0.6 + fB.r * 0.4) * (1.0 - fresnel * 0.65) * microFade;
+        float whitecap = smoothstep(0.42, 0.92, crest + fB.g * 0.42) * uSeaFoam * farFade;
+
+        bodyCol += uSeaShallowCol * (causticVein * uSeaFoam * 0.55);
+        bodyCol = mix(bodyCol, uSeaFoamCol, clamp(whitecap * 0.72, 0.0, 0.85));
+
+        // Grazing Fresnel sky reflection + smooth atmospheric horizon blend (removes dark cutoff band)
+        vec3 skyRefl = mix(uSeaSkyCol * 0.86, uSeaSkyCol * 1.18, clamp(uSeaSpec * 0.55, 0.0, 1.0));
+        vec3 waterCol = mix(bodyCol, skyRefl, fresnel * 0.76);
+        float horizonFog = smoothstep(550.0, 3400.0, seaDist);
+        waterCol = mix(waterCol, uSeaSkyCol, horizonFog * 0.78);
+
+        diffuseColor.rgb = waterCol;
+      `)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        // Slightly rougher on foamy crests & at far horizon so sun sparkles look crisp, never blobby
+        roughnessFactor = clamp(roughnessFactor + whitecap * 0.35 + (1.0 - farFade) * 0.14, 0.03, 0.88);
+      `)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        normal = normalize((viewMatrix * vec4(seaWorldNrm, 0.0)).xyz);
+      `);
+  };
+  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-v2';
 
   mat.userData = {
     water_surface: true,
@@ -620,43 +724,31 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     const op = clamp(Number(s.opacity ?? p.opacity), 0.2, 1);
     const scaleM = clamp(Number(s.waveScale ?? p.waveScale), 5, 400);
 
-    const baseCol = new THREE.Color(p.color);
-    const deepCol = new THREE.Color(p.deepColor);
-    const foamCol = new THREE.Color(p.foamColor);
-    const tinted = deepCol.clone().lerp(baseCol, 0.62 + foam * 0.35).lerp(foamCol, foam * 0.24);
-    mat.color.copy(tinted);
+    seaUniforms.uSeaWaveScale.value = scaleM;
+    seaUniforms.uSeaWaveStr.value = waveStr;
+    seaUniforms.uSeaFoam.value = foam;
+    seaUniforms.uSeaSpec.value = spec;
+    seaUniforms.uSeaDeepCol.value.set(p.deepColor);
+    seaUniforms.uSeaShallowCol.value.set(p.color);
+    seaUniforms.uSeaFoamCol.value.set(p.foamColor);
 
-    mat.normalScale.set(waveStr, waveStr);
-    mat.clearcoatNormalScale.set(waveStr * 0.72, waveStr * 0.72);
     mat.roughness = rough;
     mat.metalness = p.metalness;
     mat.clearcoat = p.clearcoat;
-    mat.clearcoatRoughness = clamp(rough * 0.78, 0.02, 0.5);
+    mat.clearcoatRoughness = clamp(rough * 0.72, 0.02, 0.45);
     mat.envMapIntensity = spec;
     mat.opacity = op;
     const useAlpha = op < 0.995 || !!mat.alphaMap;
     mat.transparent = useAlpha;
     mat.depthWrite = op >= 0.97 && !mat.alphaMap;
     mat.userData.sea_preset = p.id;
-
-    if (!isIsland && !mat.alphaMap && spanM > 0) {
-      const rep = Math.max(1, spanM / scaleM);
-      tex.normalMap.repeat.set(rep, rep);
-      tex.rippleNormalMap.repeat.set(rep * 1.63, rep * 1.63);
-      tex.roughnessMap.repeat.set(rep * 0.77, rep * 0.77);
-      tex.foamMap.repeat.set(rep * 0.58, rep * 0.58);
-    }
     mat.needsUpdate = true;
   }
 
   function animate(timeMs, s = {}) {
     if (s.animate === false) return;
     const speed = clamp(Number(s.waveSpeed ?? 1.0), 0.1, 4.0);
-    const t = timeMs * 0.000018 * speed;
-    tex.normalMap.offset.set(t * 1.0, t * 0.42);
-    tex.rippleNormalMap.offset.set(-t * 1.28, t * 0.91);
-    tex.roughnessMap.offset.set(t * 0.48, -t * 0.34);
-    tex.foamMap.offset.set(t * 0.22, t * 0.17);
+    seaUniforms.uSeaTime.value = (timeMs * 0.001) * speed;
   }
 
   applySettings(settings, worldSpanM);
@@ -664,6 +756,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
   return {
     material: mat,
     textures: tex,
+    uniforms: seaUniforms,
     applySettings,
     animate,
     dispose() {

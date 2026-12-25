@@ -1174,12 +1174,9 @@ function animateSea(nowMs){
     || (seaMaskMesh && seaMaskMesh.visible)
     || (seaIslandsContainer && seaIslandsContainer.children.length > 0);
   if(!hasVisibleSea) return;
-  const speed = Math.max(0.1, Math.min(4, Number(SEA.waveSpeed) || 1));
-  const t = nowMs * 0.000018 * speed;
-  seaSharedTex.normalMap.offset.set(t * 1.0, t * 0.42);
-  seaSharedTex.rippleNormalMap.offset.set(-t * 1.28, t * 0.91);
-  seaSharedTex.roughnessMap.offset.set(t * 0.48, -t * 0.34);
-  seaSharedTex.foamMap.offset.set(t * 0.22, t * 0.17);
+  seaPlaneMat?.animate?.(nowMs, SEA);
+  seaMaskMat?.animate?.(nowMs, SEA);
+  seaIslandMats.forEach(w => w?.animate?.(nowMs, SEA));
 }
 
 // the Look panel's Lens: the camera's focal length on a 35 mm frame (0: the 45 degree view it
