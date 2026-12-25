@@ -876,10 +876,46 @@ function rebuildTerrainMesh(){
   mesh.userData.rtaTerrain = true;
   scene.add(mesh);
   TERRAIN_3D.mesh = mesh;
+  _syncSeaTerrainHeightField();
   if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
   _ensureTerrainLayerPacks();
   try{ draw(); }catch(_){}
   return mesh;
+}
+
+function _syncSeaTerrainHeightField(){
+  const g = TERRAIN_3D.grid;
+  if(TERRAIN_3D.heightTex){ TERRAIN_3D.heightTex.dispose?.(); TERRAIN_3D.heightTex = null; }
+  if(!g || !g.heights?.length || !TERRAIN_3D.visible){
+    seaPlaneMat?.setTerrainHeightField?.(null, null, 0);
+    seaMaskMat?.setTerrainHeightField?.(null, null, 0);
+    return;
+  }
+  const cols = g.cols | 0, rows = g.rows | 0;
+  let maxH = 1.0;
+  for(let i = 0; i < g.heights.length; i++){
+    const v = (g.heights[i] || 0) * TERRAIN_3D.scale;
+    if(v > maxH) maxH = v;
+  }
+  const rgba = new Uint8Array(cols * rows * 4);
+  const invMax = 1.0 / maxH;
+  for(let i = 0; i < cols * rows; i++){
+    const v = Math.max(0, Math.min(255, Math.round(((g.heights[i] || 0) * TERRAIN_3D.scale) * invMax * 255)));
+    const p = i * 4;
+    rgba[p] = rgba[p + 1] = rgba[p + 2] = v;
+    rgba[p + 3] = 255;
+  }
+  const hTex = new THREE.DataTexture(rgba, cols, rows, THREE.RGBAFormat);
+  hTex.wrapS = hTex.wrapT = THREE.ClampToEdgeWrapping;
+  hTex.minFilter = THREE.LinearFilter;
+  hTex.magFilter = THREE.LinearFilter;
+  hTex.flipY = false;
+  hTex.needsUpdate = true;
+  TERRAIN_3D.heightTex = hTex;
+  TERRAIN_3D.heightTexMax = maxH;
+  const bounds = { offsetX: TERRAIN_3D.offsetX, offsetZ: TERRAIN_3D.offsetZ, widthM: Number(g.widthM) || 500, depthM: Number(g.depthM) || 500 };
+  seaPlaneMat?.setTerrainHeightField?.(hTex, bounds, maxH);
+  seaMaskMat?.setTerrainHeightField?.(hTex, bounds, maxH);
 }
 
 const _DRAPE_PART_RE = /road|street|sidewalk|kerb|curb|marking|island|block|ground|pave|asphalt|decal|lane|roundabout|crosswalk/i;
@@ -1054,6 +1090,7 @@ function initSeaObjects(){
     scene.add(seaIslandsContainer);
   }
   applySeaState();
+  _syncSeaTerrainHeightField();
   rebuildSeaIslands();
 }
 

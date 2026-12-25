@@ -561,16 +561,34 @@ export function createSeaTextures(THREE, { maxAnisotropy = 4 } = {}) {
     colorSpace: THREE.NoColorSpace, wrap: THREE.RepeatWrapping, flipY: false, maxAnisotropy,
   });
 
+  // Wave AO + Crest + Parallax Height map (512x512, matching primary swell field)
+  const aoHData = new Uint8Array(nSize * nSize * 4);
+  for (let i = 0; i < nSize * nSize; i++) {
+    const h = clamp(hPrimary[i], 0, 1);
+    const ao = clamp(0.42 + 0.58 * Math.pow(h, 0.72), 0, 1); // deeper occlusion in wave troughs
+    const crest = clamp((h - 0.52) / 0.48, 0, 1);
+    const p = i * 4;
+    aoHData[p] = Math.round(ao * 255);      // R = Wave Trough AO
+    aoHData[p + 1] = Math.round(crest * 255); // G = Wave Crest Mask
+    aoHData[p + 2] = Math.round(h * 255);     // B = Wave Height (Parallax)
+    aoHData[p + 3] = 255;
+  }
+  const waveAoHeightMap = rgbaToExportableTexture(THREE, aoHData, nSize, nSize, {
+    colorSpace: THREE.NoColorSpace, wrap: THREE.RepeatWrapping, flipY: false, maxAnisotropy,
+  });
+
   return {
     normalMap,
     rippleNormalMap,
     roughnessMap,
     foamMap,
+    waveAoHeightMap,
     dispose() {
       normalMap.dispose();
       rippleNormalMap.dispose();
       roughnessMap.dispose();
       foamMap.dispose();
+      waveAoHeightMap.dispose();
     },
   };
 }
@@ -581,6 +599,9 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
   const preset = SEA_PRESETS[settings.preset] || SEA_PRESETS.coastal;
   const ownTextures = !sharedTextures;
   const tex = sharedTextures || createSeaTextures(THREE);
+
+  const dummyTerrainTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  dummyTerrainTex.needsUpdate = true;
 
   const seaUniforms = {
     uSeaTime: { value: 0.0 },
@@ -595,6 +616,10 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     uSeaNrmA: { value: tex.normalMap },
     uSeaNrmB: { value: tex.rippleNormalMap },
     uSeaFoamTex: { value: tex.foamMap },
+    uSeaAoHeight: { value: tex.waveAoHeightMap },
+    uTerrainHeightTex: { value: dummyTerrainTex },
+    uTerrainBounds: { value: new THREE.Vector4(0, 0, 100, 100) }, // (offsetX, offsetZ, widthM, depthM)
+    uTerrainScale: { value: new THREE.Vector2(1.0, 0.0) },        // (maxHeightM, activeFlag)
   };
 
   const mat = new THREE.MeshPhysicalMaterial({
@@ -606,14 +631,14 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     ior: 1.333,
     reflectivity: 0.94,
     envMapIntensity: preset.specular,
-    transparent: preset.opacity < 0.995 || !!alphaMap,
+    transparent: true,
     opacity: preset.opacity,
-    depthWrite: preset.opacity >= 0.98 && !alphaMap,
+    depthWrite: false,
     side: THREE.FrontSide,
     alphaMap: alphaMap || null,
   });
 
-  // Zero-tiling 3-scale rotated ocean wave + physical Fresnel + horizon blend shader
+  // Zero-tiling 3-scale rotated ocean wave + Parallax Occlusion + Wave Trough AO + Shoreline Surf Foam shader
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, seaUniforms);
     shader.vertexShader = shader.vertexShader
@@ -633,6 +658,10 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         uniform sampler2D uSeaNrmA;
         uniform sampler2D uSeaNrmB;
         uniform sampler2D uSeaFoamTex;
+        uniform sampler2D uSeaAoHeight;
+        uniform sampler2D uTerrainHeightTex;
+        uniform vec4 uTerrainBounds;
+        uniform vec2 uTerrainScale;
         varying vec3 vSeaWorldPos;
 
         mat2 seaRot(float a){
@@ -642,6 +671,27 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         vec3 seaSampleNrm(sampler2D t, vec2 uv){
           vec3 n = texture2D(t, uv).xyz * 2.0 - 1.0;
           return vec3(n.xy, max(0.2, n.z));
+        }
+        // 4-step Steep Parallax Occlusion Mapping for zero-cost 3D wave depth illusion
+        vec2 seaParallaxUV(vec2 uv, vec2 pDir, float depth){
+          if(depth < 0.002) return uv;
+          const int STEPS = 4;
+          float layerStep = 1.0 / float(STEPS);
+          float curLayer = 0.0;
+          vec2 deltaUV = pDir * (depth / float(STEPS));
+          vec2 curUV = uv;
+          float curH = texture2D(uSeaAoHeight, curUV).b;
+          for(int i = 0; i < STEPS; i++){
+            if(curLayer >= curH) break;
+            curUV -= deltaUV;
+            curH = texture2D(uSeaAoHeight, curUV).b;
+            curLayer += layerStep;
+          }
+          vec2 prevUV = curUV + deltaUV;
+          float afterD = curH - curLayer;
+          float beforeD = texture2D(uSeaAoHeight, prevUV).b - (curLayer - layerStep);
+          float w = clamp(afterD / (afterD - beforeD + 1e-4), 0.0, 1.0);
+          return mix(curUV, prevUV, w);
         }
       `)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -654,59 +704,107 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         vec2 wp = vSeaWorldPos.xz * invSc;
         float tS = uSeaTime;
 
-        // Layer 1: Primary ocean swells
-        vec2 uv1 = wp * 1.0 + vec2(tS * 0.042, tS * 0.021);
-        vec3 n1 = seaSampleNrm(uSeaNrmA, uv1);
-
-        // Layer 2: Broad cross-swell rotated 37 deg + subtle domain warp from Layer 1
-        vec2 uv2 = seaRot(0.6458) * (wp * 0.43) + vec2(-tS * 0.026, tS * 0.034) + n1.xy * 0.065;
-        vec3 n2 = seaSampleNrm(uSeaNrmA, uv2);
-
-        // Layer 3: Crisp close-up capillary wind ripples rotated -61 deg (fades smoothly with distance to prevent horizon moire)
         float microFade = 1.0 - smoothstep(45.0, 260.0, seaDist);
+        float pomFade = 1.0 - smoothstep(75.0, 340.0, seaDist);
         float farFade = 1.0 - smoothstep(450.0, 2600.0, seaDist);
-        vec2 uv3 = seaRot(-1.0646) * (wp * 2.83) + vec2(tS * 0.088, -tS * 0.062) + n2.xy * 0.04;
+
+        // Parallax view ray offset on primary swell + cross-swell (gives genuine 3D wave depth on a 2-triangle plane!)
+        vec2 pDir = seaView.xz / max(abs(seaView.y), 0.34);
+        float pomDepth = clamp(uSeaWaveStr * 0.055, 0.01, 0.11) * pomFade;
+
+        // Layer 1: Primary ocean swells with Steep Parallax Occlusion + Wave Trough AO
+        vec2 uv1Base = wp * 1.0 + vec2(tS * 0.042, tS * 0.021);
+        vec2 uv1 = seaParallaxUV(uv1Base, pDir, pomDepth);
+        vec3 n1 = seaSampleNrm(uSeaNrmA, uv1);
+        vec3 aoh1 = texture2D(uSeaAoHeight, uv1).rgb;
+
+        // Layer 2: Broad cross-swell rotated 37 deg + parallax + domain warp from Layer 1
+        vec2 uv2Base = seaRot(0.6458) * (wp * 0.43) + vec2(-tS * 0.026, tS * 0.034) + n1.xy * 0.06;
+        vec2 uv2 = seaParallaxUV(uv2Base, seaRot(0.6458) * pDir, pomDepth * 0.72);
+        vec3 n2 = seaSampleNrm(uSeaNrmA, uv2);
+        vec3 aoh2 = texture2D(uSeaAoHeight, uv2).rgb;
+
+        // Layer 3: Crisp close-up capillary wind ripples rotated -61 deg
+        vec2 uv3 = seaRot(-1.0646) * (wp * 2.83) + vec2(tS * 0.088, -tS * 0.062) + n2.xy * 0.045;
         vec3 n3 = seaSampleNrm(uSeaNrmB, uv3);
 
-        // Combine wave normals (blend out high-freq chop at distance)
-        vec2 combXY = (n1.xy * 0.50 + n2.xy * 0.38) * mix(0.28, 1.0, farFade) + n3.xy * (0.42 * microFade);
-        combXY *= uSeaWaveStr * 0.58;
+        // Combined wave trough Ambient Occlusion & crest height
+        float waveAO = mix(0.62, 1.05, clamp(aoh1.r * 0.58 + aoh2.r * 0.42, 0.0, 1.0));
+        float waveCrestH = clamp(aoh1.g * 0.6 + aoh2.g * 0.4, 0.0, 1.0);
+
+        // Combine wave normals
+        vec2 combXY = (n1.xy * 0.52 + n2.xy * 0.38) * mix(0.28, 1.0, farFade) + n3.xy * (0.44 * microFade);
+        combXY *= uSeaWaveStr * 0.62;
         vec3 seaWorldNrm = normalize(vec3(combXY.x, 1.0, combXY.y));
 
-        // Physical Schlick Fresnel: deep water straight down, bright sky reflection at grazing angles
+        // Physical Schlick Fresnel
         float ndotv = clamp(dot(seaWorldNrm, seaView), 0.0, 1.0);
         float fresnel = clamp(0.03 + 0.97 * pow(1.0 - ndotv, 4.4), 0.0, 1.0);
 
-        // Rich deep-to-shallow water body + subtle subsurface crest scatter
-        float crest = clamp(length(combXY) * 1.45, 0.0, 1.0);
-        vec3 bodyCol = mix(uSeaDeepCol, uSeaShallowCol, clamp(0.28 + crest * 0.48 + (1.0 - ndotv) * 0.22, 0.0, 1.0));
+        // Dual-scale anti-tiled foam & caustic textures
+        vec3 fA = texture2D(uSeaFoamTex, seaRot(0.41) * (wp * 0.95) + vec2(tS * 0.020, -tS * 0.015) + combXY * 0.14).rgb;
+        vec3 fB = texture2D(uSeaFoamTex, seaRot(-1.17) * (wp * 2.35) + vec2(-tS * 0.034, tS * 0.026)).rgb;
+        float foamNoise = clamp(fA.g * 0.55 + fB.g * 0.45, 0.0, 1.0);
 
-        // Dual-scale anti-tiled caustics & whitecap crest foam
-        vec3 fA = texture2D(uSeaFoamTex, seaRot(0.41) * (wp * 0.85) + vec2(tS * 0.018, -tS * 0.014) + combXY * 0.14).rgb;
-        vec3 fB = texture2D(uSeaFoamTex, seaRot(-1.17) * (wp * 2.15) + vec2(-tS * 0.031, tS * 0.024)).rgb;
-        float causticVein = (fA.r * 0.6 + fB.r * 0.4) * (1.0 - fresnel * 0.65) * microFade;
-        float whitecap = smoothstep(0.42, 0.92, crest + fB.g * 0.42) * uSeaFoam * farFade;
+        // Terrain-aware exact shoreline depth -> Shallow Turquoise + Animated Surf Waves + Contact Foam
+        float shoreFoam = 0.0;
+        float shallowMask = 0.0;
+        float shoreAlpha = 1.0;
+        if(uTerrainScale.y > 0.5){
+          vec2 tUV = (vSeaWorldPos.xz - uTerrainBounds.xy) / max(uTerrainBounds.zw, vec2(1.0)) + 0.5;
+          if(tUV.x > 0.002 && tUV.x < 0.998 && tUV.y > 0.002 && tUV.y < 0.998){
+            float terrY = texture2D(uTerrainHeightTex, tUV).r * uTerrainScale.x - 0.04;
+            float wDepth = vSeaWorldPos.y - terrY;
+            if(wDepth < 14.0){
+              // Shallow crystal-clear turquoise water absorption near beaches & islands
+              shallowMask = 1.0 - smoothstep(0.0, 11.5, max(0.0, wDepth));
+              // Soft wet-sand shoreline feather (no hard cut where water meets beach!)
+              shoreAlpha = smoothstep(-0.15, 0.85, wDepth);
+              // Frothy white contact foam hugging the waterline (0..1.6m depth)
+              float edgeZone = 1.0 - smoothstep(0.0, 1.65, max(0.0, wDepth));
+              float contactFoam = smoothstep(0.18, 0.72, edgeZone + foamNoise * 0.45) * edgeZone;
+              // Rolling animated surf lines breaking toward shore (0.3..6.2m depth)
+              float surfEnv = smoothstep(0.15, 0.9, wDepth) * (1.0 - smoothstep(2.2, 6.4, wDepth));
+              float surfWave = sin(wDepth * 2.65 - tS * 2.1 + fA.r * 3.8 + fB.g * 2.4);
+              float surfLine = smoothstep(0.32, 0.88, surfWave * 0.5 + 0.5 + foamNoise * 0.25) * surfEnv;
+              shoreFoam = clamp(contactFoam * 1.15 + surfLine * 0.78, 0.0, 1.0);
+            }
+          }
+        }
 
-        bodyCol += uSeaShallowCol * (causticVein * uSeaFoam * 0.55);
-        bodyCol = mix(bodyCol, uSeaFoamCol, clamp(whitecap * 0.72, 0.0, 0.85));
+        // Rich deep-to-shallow water body + trough AO + subsurface turquoise crest scatter
+        float crest = clamp(length(combXY) * 1.35 + waveCrestH * 0.45, 0.0, 1.0);
+        vec3 shallowAqua = mix(uSeaShallowCol, vec3(0.24, 0.76, 0.78), 0.45);
+        vec3 bodyCol = mix(uSeaDeepCol, uSeaShallowCol, clamp(0.24 + crest * 0.45 + (1.0 - ndotv) * 0.20, 0.0, 1.0));
+        bodyCol = mix(bodyCol, shallowAqua, shallowMask * 0.75);
+        // Apply Wave Trough AO (deepens wave valleys for strong 3D parallax contrast!)
+        bodyCol *= mix(1.0, waveAO, 0.75 * pomFade + 0.25);
 
-        // Grazing Fresnel sky reflection + smooth atmospheric horizon blend (removes dark cutoff band)
+        // Open-water caustics & whitecap crests + strong shoreline surf foam
+        float causticVein = (fA.r * 0.6 + fB.r * 0.4) * (1.0 - fresnel * 0.65) * max(microFade, shallowMask);
+        float whitecap = smoothstep(0.46, 0.92, crest + foamNoise * 0.42) * uSeaFoam * farFade;
+        float totalFoam = clamp(whitecap * 0.72 + shoreFoam * (0.65 + uSeaFoam * 0.6), 0.0, 0.96);
+
+        bodyCol += shallowAqua * (causticVein * (uSeaFoam * 0.55 + shallowMask * 0.45));
+        bodyCol = mix(bodyCol, uSeaFoamCol, totalFoam);
+
+        // Grazing Fresnel sky reflection + smooth atmospheric horizon blend
         vec3 skyRefl = mix(uSeaSkyCol * 0.86, uSeaSkyCol * 1.18, clamp(uSeaSpec * 0.55, 0.0, 1.0));
-        vec3 waterCol = mix(bodyCol, skyRefl, fresnel * 0.76);
+        vec3 waterCol = mix(bodyCol, skyRefl, fresnel * 0.74 * (1.0 - totalFoam * 0.85));
         float horizonFog = smoothstep(550.0, 3400.0, seaDist);
         waterCol = mix(waterCol, uSeaSkyCol, horizonFog * 0.78);
 
         diffuseColor.rgb = waterCol;
+        diffuseColor.a *= clamp(max(shoreAlpha, shoreFoam * 0.92), 0.0, 1.0);
       `)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        // Slightly rougher on foamy crests & at far horizon so sun sparkles look crisp, never blobby
-        roughnessFactor = clamp(roughnessFactor + whitecap * 0.35 + (1.0 - farFade) * 0.14, 0.03, 0.88);
+        roughnessFactor = clamp(roughnessFactor + totalFoam * 0.58 + (1.0 - farFade) * 0.14, 0.03, 0.92);
       `)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize((viewMatrix * vec4(seaWorldNrm, 0.0)).xyz);
       `);
   };
-  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-v2';
+  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-pom-surf-v3';
 
   mat.userData = {
     water_surface: true,
@@ -738,11 +836,21 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     mat.clearcoatRoughness = clamp(rough * 0.72, 0.02, 0.45);
     mat.envMapIntensity = spec;
     mat.opacity = op;
-    const useAlpha = op < 0.995 || !!mat.alphaMap;
-    mat.transparent = useAlpha;
-    mat.depthWrite = op >= 0.97 && !mat.alphaMap;
+    mat.transparent = true;
+    mat.depthWrite = false;
     mat.userData.sea_preset = p.id;
     mat.needsUpdate = true;
+  }
+
+  function setTerrainHeightField(heightTex, bounds, maxHeightM) {
+    if (heightTex && bounds && maxHeightM > 0) {
+      seaUniforms.uTerrainHeightTex.value = heightTex;
+      seaUniforms.uTerrainBounds.value.set(bounds.offsetX || 0, bounds.offsetZ || 0, bounds.widthM || 100, bounds.depthM || 100);
+      seaUniforms.uTerrainScale.value.set(maxHeightM, 1.0);
+    } else {
+      seaUniforms.uTerrainHeightTex.value = dummyTerrainTex;
+      seaUniforms.uTerrainScale.value.set(1.0, 0.0);
+    }
   }
 
   function animate(timeMs, s = {}) {
@@ -758,9 +866,11 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     textures: tex,
     uniforms: seaUniforms,
     applySettings,
+    setTerrainHeightField,
     animate,
     dispose() {
       mat.dispose();
+      dummyTerrainTex.dispose();
       if (ownTextures) tex.dispose();
     },
   };
