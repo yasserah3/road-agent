@@ -29,7 +29,7 @@ import { createPerfHeat } from './perf-heat.js';
 import { createOcclusionCull } from './occlusion-cull.js';
 import { propagateColliderToArrays, normalizeCollider } from './collider-utils.js';
 import {
-  SEA_DEFAULT, SEA_PRESETS, createSeaTextures, createSeaMaterial,
+  SEA_DEFAULT, SEA_PRESETS, createSeaTextures, createRadialSeaGeometry, createSeaMaterial,
   createSeaMaskAlphaTexture, buildSeaIslandsGroup, detectSeaMask,
   sampleSeaColorFromImageData, renderSeaPreview, getSeaBallDataUrl, rgbToHsv
 } from './sea-water.js';
@@ -1077,8 +1077,9 @@ function initSeaObjects(){
   if(!seaSharedTex) seaSharedTex = createSeaTextures(THREE, { maxAnisotropy: maxAniso });
   if(!seaPlaneMat) seaPlaneMat = createSeaMaterial(THREE, SEA, seaSharedTex, { isIsland: false, worldSpanM: Math.max(100, +GROUND.width || 12000) });
   if(!seaPlaneMesh){
-    const geo = new THREE.PlaneGeometry(1, 1, 1, 1).rotateX(-Math.PI / 2);
+    const geo = createRadialSeaGeometry(THREE, 52, 112);
     seaPlaneMesh = new THREE.Mesh(geo, seaPlaneMat.material);
+    seaPlaneMesh.castShadow = false;
     seaPlaneMesh.receiveShadow = true;
     seaPlaneMesh.name = 'sea_plane';
     seaPlaneMesh.renderOrder = 1;
@@ -5886,6 +5887,7 @@ $('#btnGndReset').addEventListener('click', () => { Object.assign(GROUND, GROUND
 const SEA_FIELDS = {
   seaLevel: 'level', seaWave: 'waveStrength', seaScale: 'waveScale', seaSpeed: 'waveSpeed',
   seaSpec: 'specular', seaRough: 'roughness', seaFoam: 'foam', seaOpacity: 'opacity',
+  seaSwell3d: 'waveSwell3d', seaShoreFoam: 'shoreFoam', seaShoreWidth: 'shoreWidth',
   seaHueTol: 'hueTol', seaSatMin: 'satMin', seaValMin: 'valMin',
   seaMaskW: 'maskWidthM', seaMaskL: 'maskLengthM', seaMaskX: 'maskOffsetX', seaMaskZ: 'maskOffsetZ',
 };
@@ -5896,9 +5898,11 @@ const showSea = () => {
   el('seaMode').value = SEA.mode || 'plane';
   el('seaPreset').value = SEA_PRESETS[SEA.preset] ? SEA.preset : 'coastal';
   el('seaAnim').checked = SEA.animate !== false;
+  if(el('seaWaves3d')) el('seaWaves3d').checked = SEA.waves3d !== false;
+  if(el('seaFoam3d')) el('seaFoam3d').checked = SEA.foam3d !== false;
   el('seaHex').value = SEA.targetHex || SEA_DEFAULT.targetHex;
   for(const [id, k] of Object.entries(SEA_FIELDS)){
-    if(el(id)) el(id).value = SEA[k];
+    if(el(id) && SEA[k] != null) el(id).value = SEA[k];
   }
 };
 const seaChanged = () => {
@@ -6027,6 +6031,8 @@ if($('#seaShow')){
   $('#seaShow').addEventListener('change', () => { SEA.show = $('#seaShow').checked; seaChanged(); });
   $('#seaMode').addEventListener('change', () => { SEA.mode = $('#seaMode').value; seaChanged(); });
   $('#seaAnim').addEventListener('change', () => { SEA.animate = $('#seaAnim').checked; seaChanged(); });
+  if($('#seaWaves3d')) $('#seaWaves3d').addEventListener('change', () => { SEA.waves3d = $('#seaWaves3d').checked; seaChanged(); });
+  if($('#seaFoam3d')) $('#seaFoam3d').addEventListener('change', () => { SEA.foam3d = $('#seaFoam3d').checked; seaChanged(); });
   $('#seaPreset').addEventListener('change', () => {
     const p = SEA_PRESETS[$('#seaPreset').value];
     if(p){

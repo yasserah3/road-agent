@@ -1601,7 +1601,12 @@
           <div class="field"><label for="seaSpeed">Wave speed</label><input type="range" id="seaSpeed" min="0.1" max="3" step="0.1" value="1.0"></div>
           <div class="field"><label for="seaSpec">Sun glint</label><input type="range" id="seaSpec" min="0.2" max="2.5" step="0.05" value="1.35" title="Reflection &amp; specular highlight intensity"></div>
           <div class="field"><label for="seaRough">Roughness</label><input type="range" id="seaRough" min="0.02" max="0.65" step="0.01" value="0.08" title="Lower = sharper sparkling sun path on the waves"></div>
-          <div class="field"><label for="seaFoam">Foam / caustics</label><input type="range" id="seaFoam" min="0" max="1" step="0.02" value="0.16" title="Subtle veined caustic &amp; foam variation"></div>
+          <div class="field"><label for="seaFoam">Foam / caustics</label><input type="range" id="seaFoam" min="0" max="1" step="0.02" value="0.16" title="Open-water crest whitecaps &amp; underwater caustic veins"></div>
+          <div class="field"><label for="seaShoreFoam">Shore surf foam</label><input type="range" id="seaShoreFoam" min="0" max="2" step="0.05" value="1.0" title="Shoreline breaking surf &amp; beach contact foam intensity"></div>
+          <div class="field"><label for="seaShoreWidth">Surf width (m)</label><input type="range" id="seaShoreWidth" min="2" max="20" step="0.5" value="8" title="Width of the shallow turquoise &amp; breaking surf zone along beaches"></div>
+          <div class="field"><label for="seaWaves3d">3D waves</label><input type="checkbox" id="seaWaves3d" checked style="justify-self:start;accent-color:var(--blue)" title="Enable lightweight GPU 3D Gerstner ocean swells"></div>
+          <div class="field"><label for="seaSwell3d">3D wave swell (m)</label><input type="range" id="seaSwell3d" min="0" max="2.5" step="0.05" value="0.75" title="Height of GPU 3D Gerstner ocean swells in metres"></div>
+          <div class="field"><label for="seaFoam3d">3D foam &amp; surf</label><input type="checkbox" id="seaFoam3d" checked style="justify-self:start;accent-color:var(--blue)" title="Enable 3D breaking shoreline surf curls and raised crest whitecap foam"></div>
           <div class="field"><label for="seaOpacity">Opacity</label><input type="range" id="seaOpacity" min="0.25" max="1" step="0.01" value="0.94"></div>
           <div class="field"><label for="seaAnim">Animate waves</label><input type="checkbox" id="seaAnim" checked style="justify-self:start;accent-color:var(--blue)"></div>
 

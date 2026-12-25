@@ -93,6 +93,11 @@ export const SEA_DEFAULT = {
   foam: 0.16,
   opacity: 0.94,
   animate: true,
+  waves3d: true,
+  waveSwell3d: 0.75,    // metres of GPU 3D Gerstner wave swell amplitude
+  foam3d: true,         // 3D breaking crest whitecaps & 3D shoreline surf lift
+  shoreFoam: 1.0,       // shoreline surf foam intensity (0..2)
+  shoreWidth: 8.0,      // shoreline surf zone width in metres (2..20)
   maskWidthM: 0,        // 0 = auto match scene bounds
   maskLengthM: 0,
   maskOffsetX: 0,
@@ -593,6 +598,62 @@ export function createSeaTextures(THREE, { maxAnisotropy = 4 } = {}) {
   };
 }
 
+// ---------------------------------------------------------------- Radial-LOD Sea Geometry
+
+// Lightweight radial-LOD disc (~11.6K tris): dense rings near the site/coastline for smooth 3D
+// Gerstner swells & shoreline surf curls, stretching exponentially out to the 12 km horizon.
+export function createRadialSeaGeometry(THREE, rings = 52, segments = 112) {
+  const verts = [];
+  const uvs = [];
+  const norms = [];
+  const indices = [];
+
+  // Center vertex (0, 0, 0)
+  verts.push(0, 0, 0);
+  uvs.push(0.5, 0.5);
+  norms.push(0, 1, 0);
+
+  for (let r = 1; r <= rings; r++) {
+    const t = r / rings;
+    // Exponential radial stretch: high resolution near site (0..500 m), sparse toward 12 km horizon
+    const rad = 0.72 * Math.pow(t, 2.35);
+    for (let s = 0; s < segments; s++) {
+      const ang = (s / segments) * Math.PI * 2;
+      const x = Math.cos(ang) * rad;
+      const z = Math.sin(ang) * rad;
+      verts.push(x, 0, z);
+      uvs.push(x + 0.5, z + 0.5);
+      norms.push(0, 1, 0);
+    }
+  }
+
+  // Center fan (ring 1)
+  for (let s = 0; s < segments; s++) {
+    const next = (s + 1) % segments;
+    indices.push(0, 1 + next, 1 + s);
+  }
+  // Concentric quad rings
+  for (let r = 1; r < rings; r++) {
+    const rowA = 1 + (r - 1) * segments;
+    const rowB = 1 + r * segments;
+    for (let s = 0; s < segments; s++) {
+      const next = (s + 1) % segments;
+      const a0 = rowA + s, a1 = rowA + next;
+      const b0 = rowB + s, b1 = rowB + next;
+      indices.push(a0, a1, b0);
+      indices.push(a1, b1, b0);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 // ---------------------------------------------------------------- Material factory
 
 export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, { isIsland = false, alphaMap = null, worldSpanM = 12000 } = {}) {
@@ -609,6 +670,11 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     uSeaWaveStr: { value: preset.waveStrength || 1.05 },
     uSeaFoam: { value: preset.foam ?? 0.18 },
     uSeaSpec: { value: preset.specular ?? 1.35 },
+    uSea3dWaves: { value: settings.waves3d === false ? 0.0 : 1.0 },
+    uSeaSwell3d: { value: Number(settings.waveSwell3d ?? 0.75) },
+    uSea3dFoam: { value: settings.foam3d === false ? 0.0 : 1.0 },
+    uSeaShoreFoam: { value: Number(settings.shoreFoam ?? 1.0) },
+    uSeaShoreWidth: { value: Number(settings.shoreWidth ?? 8.0) },
     uSeaDeepCol: { value: new THREE.Color(preset.deepColor) },
     uSeaShallowCol: { value: new THREE.Color(preset.color) },
     uSeaFoamCol: { value: new THREE.Color(preset.foamColor) },
@@ -638,12 +704,92 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     alphaMap: alphaMap || null,
   });
 
-  // Zero-tiling 3-scale rotated ocean wave + Parallax Occlusion + Wave Trough AO + Shoreline Surf Foam shader
+  // Zero-tiling GPU 3D Gerstner Waves + 3D Breaking Shoreline Surf + Parallax Occlusion + Wave Trough AO shader
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, seaUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSeaWorldPos;')
+      .replace('#include <common>', `#include <common>
+        uniform float uSeaTime;
+        uniform float uSeaWaveScale;
+        uniform float uSea3dWaves;
+        uniform float uSeaSwell3d;
+        uniform float uSea3dFoam;
+        uniform float uSeaShoreWidth;
+        uniform sampler2D uTerrainHeightTex;
+        uniform vec4 uTerrainBounds;
+        uniform vec2 uTerrainScale;
+        varying vec3 vSeaWorldPos;
+        varying float vWaveCrest;
+        varying vec2 vWaveSlope;
+        varying float vSurf3dLift;
+
+        // Single directional Gerstner wave accumulating 3D displacement (dx, dy, dz) and slope (dY/dX, dY/dZ)
+        void addGerstner(vec2 xz, vec2 dir, float wl, float amp, float steep, float spd, float t, inout vec3 disp, inout vec2 slope){
+          float k = 6.2831853 / max(3.0, wl);
+          float ph = dot(dir, xz) * k + t * spd;
+          float c = cos(ph), s = sin(ph);
+          float q = steep / (k * max(amp, 0.001));
+          disp.x += dir.x * (q * amp * c);
+          disp.z += dir.y * (q * amp * c);
+          disp.y += amp * s;
+          float d = amp * k * c;
+          slope += dir * d;
+        }
+      `)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vWaveCrest = 0.0;
+        vWaveSlope = vec2(0.0);
+        vSurf3dLift = 0.0;
+        vec4 rtaW0 = modelMatrix * vec4(transformed, 1.0);
+        vec3 rtaDisp = vec3(0.0);
+        vec2 rtaSlope = vec2(0.0);
+        float distSite = length(rtaW0.xz - uTerrainBounds.xy);
+        float swellFade = 1.0 - smoothstep(320.0, 1800.0, distSite);
+
+        // Compute terrain water depth in vertex shader for shallow wave damping & 3D breaking surf curls
+        float vDepth = 25.0;
+        if(uTerrainScale.y > 0.5){
+          vec2 vtUV = (rtaW0.xz - uTerrainBounds.xy) / max(uTerrainBounds.zw, vec2(1.0)) + 0.5;
+          if(vtUV.x > 0.002 && vtUV.x < 0.998 && vtUV.y > 0.002 && vtUV.y < 0.998){
+            float vTerrY = texture2D(uTerrainHeightTex, vtUV).r * uTerrainScale.x - 0.04;
+            vDepth = rtaW0.y - vTerrY;
+          }
+        }
+        float shallowDamp = smoothstep(-0.2, 4.0, vDepth);
+
+        if(uSea3dWaves > 0.5 && uSeaSwell3d > 0.004 && swellFade > 0.001){
+          float sc = max(14.0, uSeaWaveScale);
+          float amp = uSeaSwell3d * swellFade * shallowDamp;
+          addGerstner(rtaW0.xz, normalize(vec2( 0.86,  0.51)), sc * 1.15, amp * 0.44, 0.28, 1.35, uSeaTime, rtaDisp, rtaSlope);
+          addGerstner(rtaW0.xz, normalize(vec2(-0.58,  0.81)), sc * 0.72, amp * 0.28, 0.24, 1.75, uSeaTime, rtaDisp, rtaSlope);
+          addGerstner(rtaW0.xz, normalize(vec2( 0.24, -0.97)), sc * 0.46, amp * 0.17, 0.20, 2.25, uSeaTime, rtaDisp, rtaSlope);
+          addGerstner(rtaW0.xz, normalize(vec2(-0.92, -0.39)), sc * 0.28, amp * 0.10, 0.16, 2.85, uSeaTime, rtaDisp, rtaSlope);
+          vWaveCrest = clamp((rtaDisp.y / max(amp, 0.05)) * 0.55 + 0.45, 0.0, 1.0);
+        }
+
+        // 3D Breaking Shoreline Surf Curls (physically lifts & rolls white surf onto beaches!)
+        if(uSea3dFoam > 0.5 && uTerrainScale.y > 0.5 && vDepth > -0.3 && vDepth < uSeaShoreWidth * 1.15){
+          float sw = max(2.0, uSeaShoreWidth);
+          float sEnv = smoothstep(-0.2, 0.85, vDepth) * (1.0 - smoothstep(sw * 0.35, sw * 1.1, vDepth));
+          float sPhase = vDepth * (2.6 / max(0.5, sw * 0.14)) - uSeaTime * 2.25 + sin(rtaW0.x * 0.09 + rtaW0.z * 0.07) * 1.8;
+          float curl = pow(max(0.0, sin(sPhase) * 0.5 + 0.5), 2.2) * sEnv;
+          float lift = curl * max(0.28, uSeaSwell3d * 0.55);
+          rtaDisp.y += lift;
+          vSurf3dLift = curl;
+          rtaSlope += vec2(cos(sPhase) * 0.18 * sEnv);
+        }
+
+        // Apply world-space displacement back into local geometry space
+        vec3 invScale = vec3(
+          1.0 / max(length(modelMatrix[0].xyz), 1e-4),
+          1.0 / max(length(modelMatrix[1].xyz), 1e-4),
+          1.0 / max(length(modelMatrix[2].xyz), 1e-4)
+        );
+        transformed += rtaDisp * invScale;
+        vWaveSlope = rtaSlope;
+      `)
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSeaWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uSeaTime;
@@ -651,6 +797,10 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         uniform float uSeaWaveStr;
         uniform float uSeaFoam;
         uniform float uSeaSpec;
+        uniform float uSea3dWaves;
+        uniform float uSea3dFoam;
+        uniform float uSeaShoreFoam;
+        uniform float uSeaShoreWidth;
         uniform vec3 uSeaDeepCol;
         uniform vec3 uSeaShallowCol;
         uniform vec3 uSeaFoamCol;
@@ -663,6 +813,9 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         uniform vec4 uTerrainBounds;
         uniform vec2 uTerrainScale;
         varying vec3 vSeaWorldPos;
+        varying float vWaveCrest;
+        varying vec2 vWaveSlope;
+        varying float vSurf3dLift;
 
         mat2 seaRot(float a){
           float c = cos(a), s = sin(a);
@@ -708,7 +861,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         float pomFade = 1.0 - smoothstep(75.0, 340.0, seaDist);
         float farFade = 1.0 - smoothstep(450.0, 2600.0, seaDist);
 
-        // Parallax view ray offset on primary swell + cross-swell (gives genuine 3D wave depth on a 2-triangle plane!)
+        // Parallax view ray offset on primary swell + cross-swell
         vec2 pDir = seaView.xz / max(abs(seaView.y), 0.34);
         float pomDepth = clamp(uSeaWaveStr * 0.055, 0.01, 0.11) * pomFade;
 
@@ -729,12 +882,12 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         vec3 n3 = seaSampleNrm(uSeaNrmB, uv3);
 
         // Combined wave trough Ambient Occlusion & crest height
-        float waveAO = mix(0.62, 1.05, clamp(aoh1.r * 0.58 + aoh2.r * 0.42, 0.0, 1.0));
+        float waveAO = mix(0.60, 1.06, clamp(aoh1.r * 0.58 + aoh2.r * 0.42, 0.0, 1.0));
         float waveCrestH = clamp(aoh1.g * 0.6 + aoh2.g * 0.4, 0.0, 1.0);
 
-        // Combine wave normals
+        // Combine analytical 3D Gerstner slope + 3-scale normal maps
         vec2 combXY = (n1.xy * 0.52 + n2.xy * 0.38) * mix(0.28, 1.0, farFade) + n3.xy * (0.44 * microFade);
-        combXY *= uSeaWaveStr * 0.62;
+        combXY = combXY * (uSeaWaveStr * 0.62) - vWaveSlope * 0.85;
         vec3 seaWorldNrm = normalize(vec3(combXY.x, 1.0, combXY.y));
 
         // Physical Schlick Fresnel
@@ -755,38 +908,42 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
           if(tUV.x > 0.002 && tUV.x < 0.998 && tUV.y > 0.002 && tUV.y < 0.998){
             float terrY = texture2D(uTerrainHeightTex, tUV).r * uTerrainScale.x - 0.04;
             float wDepth = vSeaWorldPos.y - terrY;
-            if(wDepth < 14.0){
-              // Shallow crystal-clear turquoise water absorption near beaches & islands
-              shallowMask = 1.0 - smoothstep(0.0, 11.5, max(0.0, wDepth));
-              // Soft wet-sand shoreline feather (no hard cut where water meets beach!)
-              shoreAlpha = smoothstep(-0.15, 0.85, wDepth);
-              // Frothy white contact foam hugging the waterline (0..1.6m depth)
-              float edgeZone = 1.0 - smoothstep(0.0, 1.65, max(0.0, wDepth));
-              float contactFoam = smoothstep(0.18, 0.72, edgeZone + foamNoise * 0.45) * edgeZone;
-              // Rolling animated surf lines breaking toward shore (0.3..6.2m depth)
-              float surfEnv = smoothstep(0.15, 0.9, wDepth) * (1.0 - smoothstep(2.2, 6.4, wDepth));
-              float surfWave = sin(wDepth * 2.65 - tS * 2.1 + fA.r * 3.8 + fB.g * 2.4);
-              float surfLine = smoothstep(0.32, 0.88, surfWave * 0.5 + 0.5 + foamNoise * 0.25) * surfEnv;
-              shoreFoam = clamp(contactFoam * 1.15 + surfLine * 0.78, 0.0, 1.0);
+            float sw = max(2.0, uSeaShoreWidth);
+            if(wDepth < sw * 1.8){
+              shallowMask = 1.0 - smoothstep(0.0, sw * 1.45, max(0.0, wDepth));
+              shoreAlpha = smoothstep(-0.18, 0.85, wDepth);
+              // Frothy white waterline contact foam
+              float edgeZone = 1.0 - smoothstep(0.0, max(1.1, sw * 0.24), max(0.0, wDepth));
+              float contactFoam = smoothstep(0.16, 0.70, edgeZone + foamNoise * 0.46) * edgeZone;
+              // Rolling animated surf bands breaking toward shore
+              float surfEnv = smoothstep(0.15, 0.9, wDepth) * (1.0 - smoothstep(sw * 0.30, sw * 0.95, wDepth));
+              float surfWave = sin(wDepth * (2.6 / max(0.5, sw * 0.14)) - tS * 2.25 + fA.r * 3.8 + fB.g * 2.4);
+              float surfLine = smoothstep(0.28, 0.86, surfWave * 0.5 + 0.5 + foamNoise * 0.26) * surfEnv;
+              float surfBoost = uSea3dFoam > 0.5 ? (1.0 + vSurf3dLift * 0.85) : 0.72;
+              shoreFoam = clamp((contactFoam * 1.15 + surfLine * 0.82) * uSeaShoreFoam * surfBoost, 0.0, 1.0);
             }
           }
         }
 
-        // Rich deep-to-shallow water body + trough AO + subsurface turquoise crest scatter
-        float crest = clamp(length(combXY) * 1.35 + waveCrestH * 0.45, 0.0, 1.0);
-        vec3 shallowAqua = mix(uSeaShallowCol, vec3(0.24, 0.76, 0.78), 0.45);
-        vec3 bodyCol = mix(uSeaDeepCol, uSeaShallowCol, clamp(0.24 + crest * 0.45 + (1.0 - ndotv) * 0.20, 0.0, 1.0));
-        bodyCol = mix(bodyCol, shallowAqua, shallowMask * 0.75);
-        // Apply Wave Trough AO (deepens wave valleys for strong 3D parallax contrast!)
+        // Rich deep-to-shallow water body + trough AO + 3D backlit crest scatter
+        float crest = clamp(length(combXY) * 1.25 + waveCrestH * 0.40 + vWaveCrest * 0.45, 0.0, 1.0);
+        vec3 shallowAqua = mix(uSeaShallowCol, vec3(0.24, 0.78, 0.80), 0.48);
+        vec3 bodyCol = mix(uSeaDeepCol, uSeaShallowCol, clamp(0.22 + crest * 0.45 + (1.0 - ndotv) * 0.20, 0.0, 1.0));
+        bodyCol = mix(bodyCol, shallowAqua, clamp(shallowMask * 0.76 + vWaveCrest * 0.28 * uSea3dWaves, 0.0, 0.88));
         bodyCol *= mix(1.0, waveAO, 0.75 * pomFade + 0.25);
 
-        // Open-water caustics & whitecap crests + strong shoreline surf foam
+        // Open-water caustics + 3D crest whitecap foam + shoreline surf foam
         float causticVein = (fA.r * 0.6 + fB.r * 0.4) * (1.0 - fresnel * 0.65) * max(microFade, shallowMask);
+        float crestFoam3d = (uSea3dFoam > 0.5)
+          ? smoothstep(0.52, 0.92, vWaveCrest * 0.72 + foamNoise * 0.52 + vSurf3dLift * 0.65) * (0.35 + uSeaFoam * 0.85) * farFade
+          : 0.0;
         float whitecap = smoothstep(0.46, 0.92, crest + foamNoise * 0.42) * uSeaFoam * farFade;
-        float totalFoam = clamp(whitecap * 0.72 + shoreFoam * (0.65 + uSeaFoam * 0.6), 0.0, 0.96);
+        float totalFoam = clamp(max(whitecap * 0.72, crestFoam3d * 0.85) + shoreFoam * (0.68 + uSeaFoam * 0.55), 0.0, 0.97);
 
         bodyCol += shallowAqua * (causticVein * (uSeaFoam * 0.55 + shallowMask * 0.45));
-        bodyCol = mix(bodyCol, uSeaFoamCol, totalFoam);
+        // Sunlit 3D foam brightening on raised crests & surf curls
+        vec3 litFoamCol = mix(uSeaFoamCol, vec3(1.0), clamp((vSurf3dLift + vWaveCrest) * 0.35 * uSea3dFoam, 0.0, 0.45));
+        bodyCol = mix(bodyCol, litFoamCol, totalFoam);
 
         // Grazing Fresnel sky reflection + smooth atmospheric horizon blend
         vec3 skyRefl = mix(uSeaSkyCol * 0.86, uSeaSkyCol * 1.18, clamp(uSeaSpec * 0.55, 0.0, 1.0));
@@ -795,7 +952,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         waterCol = mix(waterCol, uSeaSkyCol, horizonFog * 0.78);
 
         diffuseColor.rgb = waterCol;
-        diffuseColor.a *= clamp(max(shoreAlpha, shoreFoam * 0.92), 0.0, 1.0);
+        diffuseColor.a *= clamp(max(shoreAlpha, shoreFoam * 0.94), 0.0, 1.0);
       `)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor + totalFoam * 0.58 + (1.0 - farFade) * 0.14, 0.03, 0.92);
@@ -804,7 +961,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         normal = normalize((viewMatrix * vec4(seaWorldNrm, 0.0)).xyz);
       `);
   };
-  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-pom-surf-v3';
+  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-3d-gerstner-surf-v4';
 
   mat.userData = {
     water_surface: true,
@@ -826,6 +983,11 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     seaUniforms.uSeaWaveStr.value = waveStr;
     seaUniforms.uSeaFoam.value = foam;
     seaUniforms.uSeaSpec.value = spec;
+    seaUniforms.uSea3dWaves.value = s.waves3d === false ? 0.0 : 1.0;
+    seaUniforms.uSeaSwell3d.value = clamp(Number(s.waveSwell3d ?? 0.75), 0.0, 2.5);
+    seaUniforms.uSea3dFoam.value = s.foam3d === false ? 0.0 : 1.0;
+    seaUniforms.uSeaShoreFoam.value = clamp(Number(s.shoreFoam ?? 1.0), 0.0, 2.0);
+    seaUniforms.uSeaShoreWidth.value = clamp(Number(s.shoreWidth ?? 8.0), 2.0, 20.0);
     seaUniforms.uSeaDeepCol.value.set(p.deepColor);
     seaUniforms.uSeaShallowCol.value.set(p.color);
     seaUniforms.uSeaFoamCol.value.set(p.foamColor);
