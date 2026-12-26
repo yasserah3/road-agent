@@ -33,7 +33,9 @@ import {
   createSeaMaskAlphaTexture, buildSeaIslandsGroup, detectSeaMask,
   sampleSeaColorFromImageData, renderSeaPreview, getSeaBallDataUrl, rgbToHsv
 } from './sea-water.js';
+import { VfxSceneRuntime, createPrimitiveObject } from './vfx-engine.js';
 const waterTextures=new Set();
+let vfxRuntime = null;
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
 // generated texture (the same model as the GLB export, with the 3D model
@@ -4875,7 +4877,7 @@ function loop(){
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   animateSea(performance.now());
   walk();
-  { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); if(!PROBE.skip.clouds) clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff)); }
+  { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); vfxRuntime?.tick(dt, camera); if(!PROBE.skip.clouds) clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff)); }
   if(!(photo && photo.on) && !floorView?.walk && !walkSim?.on) controls.update();     // the photo's camera stays exactly put; a walk turns the camera itself
   reflectionProbeEditor?.tick();
   dotsTick();
@@ -7752,6 +7754,87 @@ window.syncSceneObjectCollider=(objectId,collider)=>{
  }
  return count;
 };
+function ensureVfxRuntime(){
+ if(!scene)return null;
+ if(!vfxRuntime)vfxRuntime=new VfxSceneRuntime(THREE,scene);
+ return vfxRuntime;
+}
+window.rtaSyncObjectSimulation=(objId,root,simData)=>{
+ const rt=ensureVfxRuntime();
+ if(!rt||!simData)return;
+ const id=String(objId||root?.name||('sim_'+Date.now()));
+ // Clear previous emitters/controllers for this object
+ for(const k of [...rt.emitters.keys()]){if(k===id||k.startsWith(id+'::'))rt.removeEmitter(k);}
+ rt.detachAttributeSim(id);
+ if(simData.enabled===false)return;
+ const pos=root?.position?[root.position.x,root.position.y,root.position.z]:[0,0,0];
+ const scl=root?.scale?[root.scale.x,root.scale.y,root.scale.z]:[1,1,1];
+ if(simData.kind==='vfx'){
+  for(const em of (simData.emitters||[])){
+   if(em.enabled===false)continue;
+   rt.addEmitter(`${id}::${em.id||em.presetId}`,em.presetId,em.params||{},{
+    type:simData.parentType||'object',
+    shape:simData.shape||'rectangle',
+    position:pos,scale:scl,
+    radius:simData.radius,width:simData.width,depth:simData.depth,height:simData.height,polygon:simData.polygon,
+   });
+  }
+ }else if(simData.kind==='attributes'&&root){
+  rt.attachAttributeSim(id,root,{
+   subdivLevel:simData.subdivLevel||0,
+   effects:simData.effects||[],
+   bakeConfig:simData.bakeConfig||{durationSec:5,fps:30,playbackMode:'loop'},
+   isBaked:!!simData.isBaked,
+  });
+ }
+};
+window.rtaImportSimulatedObjectTo3D=async(sysObj)=>{
+ document.querySelector('[data-tab="view3d"]')?.click();
+ if(!renderer&&!init())throw new Error('3D rendering is unavailable.');
+ const rt=ensureVfxRuntime();
+ const id=sysObj.id||('sysobj_'+Date.now().toString(36));
+ let objRoot=null;
+ if(sysObj.meshUrl){
+  const gltf=await new GLTFLoader().loadAsync(sysObj.meshUrl);
+  objRoot=gltf.scene;
+ }else if(sysObj.meshBase64){
+  const bin=atob(sysObj.meshBase64);
+  const arr=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+  const blobUrl=URL.createObjectURL(new Blob([arr],{type:'model/gltf-binary'}));
+  try{const gltf=await new GLTFLoader().loadAsync(blobUrl);objRoot=gltf.scene;}finally{URL.revokeObjectURL(blobUrl);}
+ }else if(sysObj.primitive){
+  objRoot=createPrimitiveObject(THREE,sysObj.primitive);
+ }
+ if(objRoot){
+  const wrap=new THREE.Group();
+  wrap.name=sysObj.name||'System Object';
+  wrap.add(objRoot);
+  const c=sysObj.coords||{};
+  if(Array.isArray(c.position))wrap.position.set(c.position[0]||0,c.position[1]||0,c.position[2]||0);
+  if(Array.isArray(c.rotation))wrap.rotation.set(THREE.MathUtils.degToRad(c.rotation[0]||0),THREE.MathUtils.degToRad(c.rotation[1]||0),THREE.MathUtils.degToRad(c.rotation[2]||0));
+  if(Array.isArray(c.scale))wrap.scale.set(c.scale[0]||1,c.scale[1]||1,c.scale[2]||1);
+  if(sysObj.collider)wrap.userData.rta_collider=normalizeCollider(sysObj.collider);
+  if(sysObj.simulation)wrap.userData.rta_simulation=sysObj.simulation;
+  wrap.userData.rta_system_object_id=id;
+  if(!world){world=new THREE.Group();world.name='Scene';scene.add(world);}
+  world.add(wrap);
+  if(sysObj.simulation)window.rtaSyncObjectSimulation(id,wrap,sysObj.simulation);
+  const box=new THREE.Box3().setFromObject(wrap);
+  if(!box.isEmpty())frame(box.getCenter(new THREE.Vector3()),Math.max(4,box.getSize(new THREE.Vector3()).length()*1.1));
+  draw();
+  note(`Imported "${wrap.name}" into 3D viewport${sysObj.simulation?' with live simulation':''}.`);
+  return wrap;
+ }else if(sysObj.simulation){
+  // Geometrical or Global (Camera-Frustum) VFX layer with no mesh
+  window.rtaSyncObjectSimulation(id,null,sysObj.simulation);
+  draw();
+  note(`Activated "${sysObj.name||'VFX Layer'}" (${sysObj.simulation.parentType||'global'}) in 3D viewport.`);
+  return null;
+ }
+ return null;
+};
+window.rtaGetVfxExportData=()=>vfxRuntime?vfxRuntime.exportSerializable():{emitters:[],attributes:[]};
 window.openImportedSceneById=async(id,layer)=>{document.querySelector('[data-tab="view3d"]').click();await importedSceneUI.open(id,layer);};
 window.layoutSurfacesInView=()=>[...layoutSurfaceImports].map(([id,root])=>({id,name:root.name}));
 window.frameLayoutSurface=id=>{const root=layoutSurfaceImports.get(id);if(root){document.querySelector('[data-tab="view3d"]').click();const b=new THREE.Box3().setFromObject(root);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));}};

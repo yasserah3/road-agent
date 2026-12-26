@@ -3,6 +3,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from './gltf-loader.js';
 import {reviewBuildingImport,openBuildingFloors} from './building-import.js';
 import {openObjectEditor} from './object-editor.js';
+import {openImportSourceModal} from './system-object-modal.js';
 import {createSceneLayerWindow} from './scene-layer-window.js';
 import {createProjectLevelsPanel} from './project-levels-ui.js';
 import {importSceneFile} from './model-upload.js';
@@ -846,9 +847,19 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  // be chosen in a folder window that opens where the .udatasmith file is
  const MODEL_TYPES='.glb,.obj,.fbx,.udatasmith,.zip';
  $('importSceneObjects').onclick=async()=>{if(busy)return;
-  // the browser's own file input: the system dialog opens at once (the File System Access picker
-  // was slow to appear on Windows)
-  const input=document.createElement('input');input.type='file';input.accept=MODEL_TYPES;input.hidden=true;document.body.append(input);input.onchange=()=>{const file=input.files[0];input.remove();if(file)chooseType(file);};input.addEventListener('cancel',()=>input.remove());input.click();};
+  const pickPC=()=>{
+   const input=document.createElement('input');input.type='file';input.accept=MODEL_TYPES;input.hidden=true;document.body.append(input);input.onchange=()=>{const file=input.files[0];input.remove();if(file)chooseType(file);};input.addEventListener('cancel',()=>input.remove());input.click();
+  };
+  openImportSourceModal({
+   onImportPC: pickPC,
+   onImportSystemObject: async(sysObj)=>{
+    if(typeof window.rtaImportSimulatedObjectTo3D==='function'){
+     await window.rtaImportSimulatedObjectTo3D(sysObj);
+     status(`Imported "${sysObj.name||'System Object'}" from System Library.`);
+    }
+   },
+  });
+ };
  // the import window: what the file is, where it goes (a new scene of its own, the open imported
  // scene, or on top of the generated road scene) and how it is read
  function chooseType(file,fileHandle=null){

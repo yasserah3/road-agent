@@ -174,6 +174,9 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   }
   Object.defineProperty(state, 'pendingMeshes', {value: pending, enumerable: false, configurable: true});
   state.exportStats={selectableObjects:indexSceneObjects(snapshot).size};
+  state.vfxData = (typeof window !== 'undefined' && typeof window.rtaGetVfxExportData === 'function')
+    ? window.rtaGetVfxExportData()
+    : { emitters: [], attributes: [] };
   return state;
 }
 
@@ -1066,6 +1069,58 @@ async function viewerRuntime() {
     if(!data.progressivePackage&&expectedCopies.some(id=>!actualCopies.has(id)))throw new Error('The exported building index is incomplete. Re-export after updating the scene.');
     if(!data.progressivePackage&&data.exportStats?.selectableObjects!=null&&selection.list().length!==data.exportStats.selectableObjects)throw new Error('The exported selectable object count does not match the source scene.');
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
+    // Compact browser-optimized VFX & Attributes runtime inside Exported Client HTML
+    if (data.vfxData && ((data.vfxData.emitters && data.vfxData.emitters.length) || (data.vfxData.attributes && data.vfxData.attributes.length))) {
+      const vfxGroup = new THREE.Group(); vfxGroup.name = 'rta_exported_vfx'; scene.add(vfxGroup);
+      const makeTex = () => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const g = x.createRadialGradient(32,32,1,32,32,32); g.addColorStop(0,'rgba(255,255,255,1)'); g.addColorStop(0.5,'rgba(255,255,255,0.55)'); g.addColorStop(1,'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0,0,64,64); return new THREE.CanvasTexture(c); };
+      const vTex = makeTex(), activeEms = [], cDir = new THREE.Vector3(), cRight = new THREE.Vector3(), cUp = new THREE.Vector3();
+      for (const spec of (data.vfxData.emitters || [])) {
+        if (spec.enabled === false) continue;
+        const p = spec.params || {}, ps = spec.parentSpec || {}, n = Math.min(2400, Math.max(20, Math.round(p.particleCount || 320)));
+        const pos = new Float32Array(n * 3), vel = new Float32Array(n * 3), age = new Float32Array(n), maxA = new Float32Array(n);
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const mat = new THREE.PointsMaterial({ size: p.size || 0.35, map: vTex, color: new THREE.Color(p.colorStart || '#dff6ff'), transparent: true, opacity: p.opacity || 0.78, depthWrite: false, blending: p.additive ? THREE.AdditiveBlending : THREE.NormalBlending });
+        const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; vfxGroup.add(pts);
+        const resp = (i, stg) => {
+          const i3 = i * 3;
+          if (ps.type === 'global') {
+            camera.getWorldDirection(cDir).normalize(); cRight.crossVectors(cDir, camera.up).normalize(); cUp.crossVectors(cRight, cDir).normalize();
+            const d = 2 + Math.random() * (p.frustumDepth || 34), lat = (Math.random() - 0.5) * (p.frustumWidth || 32), vt = (p.fallDown ? (0.2 + Math.random() * 0.8) : (Math.random() - 0.5)) * (p.frustumHeight || 20);
+            pos[i3] = camera.position.x + cDir.x * d + cRight.x * lat + cUp.x * vt;
+            pos[i3+1] = Math.max(0.2, camera.position.y + cDir.y * d + cRight.y * lat + cUp.y * vt);
+            pos[i3+2] = camera.position.z + cDir.z * d + cRight.z * lat + cUp.z * vt;
+          } else {
+            const ox = (ps.position?.[0] || 0) + (Math.random() - 0.5) * (p.spawnRadius || 0.6) * 2;
+            const oy = (ps.position?.[1] || 0) + (p.offsetY || 0.5);
+            const oz = (ps.position?.[2] || 0) + (Math.random() - 0.5) * (p.spawnRadius || 0.6) * 2;
+            pos[i3] = ox; pos[i3+1] = oy; pos[i3+2] = oz;
+          }
+          const spd = p.speed || 2.5, spr = p.spread || 0.4;
+          vel[i3] = (p.windX || 0) + (Math.random() - 0.5) * spr * spd;
+          vel[i3+1] = p.fallDown ? -spd : spd * (0.7 + Math.random() * 0.5);
+          vel[i3+2] = (p.windZ || 0) + (Math.random() - 0.5) * spr * spd;
+          maxA[i] = Math.max(0.3, p.life || 1.5) * (0.7 + Math.random() * 0.6);
+          age[i] = stg ? Math.random() * maxA[i] : 0;
+        };
+        for (let i = 0; i < n; i++) resp(i, true);
+        activeEms.push({ n, pos, vel, age, maxA, p, geo, resp });
+      }
+      let vLast = performance.now();
+      const vTick = now => {
+        requestAnimationFrame(vTick);
+        const dt = Math.min(0.05, Math.max(0.001, (now - vLast) / 1000)); vLast = now;
+        for (const em of activeEms) {
+          const g = em.p.gravity || 0;
+          for (let i = 0; i < em.n; i++) {
+            em.age[i] += dt; if (em.age[i] >= em.maxA[i]) { em.resp(i, false); continue; }
+            const i3 = i * 3; em.vel[i3+1] -= g * dt;
+            em.pos[i3] += em.vel[i3] * dt; em.pos[i3+1] += em.vel[i3+1] * dt; em.pos[i3+2] += em.vel[i3+2] * dt;
+          }
+          em.geo.attributes.position.needsUpdate = true;
+        }
+      };
+      requestAnimationFrame(vTick);
+    }
     document.getElementById('loading').hidden = true;
   } catch (error) {
     document.getElementById('loadScreen')?.remove();
