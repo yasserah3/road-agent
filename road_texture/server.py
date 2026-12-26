@@ -1689,6 +1689,175 @@ def delete_full_project(pid: str):
     return {"ok": True, "id": safe}
 
 
+# --------------------------------------------------------- Global System Object Library API
+def _sys_obj_root() -> Path:
+    folder = WORK / "system_objects"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _sys_obj_dir(sid: str) -> Path:
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(sid or ""))[:64]
+    if not safe:
+        raise HTTPException(400, "Invalid system object id")
+    return _sys_obj_root() / safe
+
+
+@app.get("/api/system-objects")
+def list_system_objects():
+    root = _sys_obj_root()
+    out = []
+    for d in sorted(root.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
+        if not d.is_dir():
+            continue
+        meta_path = d / "meta.json"
+        if not meta_path.is_file():
+            continue
+        try:
+            doc = json.loads(meta_path.read_text(encoding="utf-8"))
+            mesh_file = doc.get("meshFile") or ""
+            mesh_path = (d / mesh_file) if mesh_file else None
+            total_bytes = meta_path.stat().st_size + (mesh_path.stat().st_size if mesh_path and mesh_path.is_file() else 0)
+            out.append({
+                "id": doc.get("id") or d.name,
+                "name": doc.get("name") or d.name,
+                "category": doc.get("category") or "General",
+                "source": doc.get("source") or "object_editor",
+                "hasSimulation": bool(doc.get("hasSimulation")),
+                "simType": doc.get("simType") or "",
+                "simSummary": doc.get("simSummary") or "",
+                "meshFormat": doc.get("meshFormat") or "",
+                "hasMesh": bool(mesh_path and mesh_path.is_file()),
+                "meshUrl": f"/api/system-objects/{doc.get('id') or d.name}/mesh" if (mesh_path and mesh_path.is_file()) else "",
+                "primitive": doc.get("primitive") or "",
+                "coords": doc.get("coords") or {"position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+                "materialsCount": int(doc.get("materialsCount") or len(doc.get("materials") or [])),
+                "hasCollider": bool((doc.get("collider") or {}).get("enabled")),
+                "thumb": doc.get("thumb") or "",
+                "size_bytes": total_bytes,
+                "updated_at": doc.get("updated_at") or "",
+            })
+        except Exception:
+            continue
+    return {"objects": out}
+
+
+@app.get("/api/system-objects/{sid}")
+def get_system_object(sid: str):
+    d = _sys_obj_dir(sid)
+    meta_path = d / "meta.json"
+    if not meta_path.is_file():
+        raise HTTPException(404, "System object not found")
+    doc = json.loads(meta_path.read_text(encoding="utf-8"))
+    mesh_file = doc.get("meshFile") or ""
+    if mesh_file and (d / mesh_file).is_file():
+        doc["meshUrl"] = f"/api/system-objects/{doc.get('id') or d.name}/mesh"
+        doc["hasMesh"] = True
+    else:
+        doc["meshUrl"] = ""
+        doc["hasMesh"] = False
+    return doc
+
+
+@app.get("/api/system-objects/{sid}/mesh")
+def get_system_object_mesh(sid: str):
+    d = _sys_obj_dir(sid)
+    meta_path = d / "meta.json"
+    if not meta_path.is_file():
+        raise HTTPException(404, "System object not found")
+    doc = json.loads(meta_path.read_text(encoding="utf-8"))
+    mesh_file = doc.get("meshFile") or ""
+    mesh_path = d / mesh_file if mesh_file else None
+    if not mesh_path or not mesh_path.is_file():
+        raise HTTPException(404, "Mesh file not found")
+    ext = mesh_path.suffix.lower()
+    media = "model/gltf-binary" if ext == ".glb" else "application/octet-stream"
+    return FileResponse(mesh_path, media_type=media, filename=mesh_path.name)
+
+
+@app.post("/api/system-objects")
+async def save_system_object(req: Request):
+    import base64
+    ctype = (req.headers.get("content-type") or "").lower()
+    mesh_bytes = None
+    mesh_ext = ".glb"
+    if "multipart/form-data" in ctype:
+        form = await req.form()
+        raw_meta = form.get("meta")
+        body = json.loads(raw_meta) if isinstance(raw_meta, str) and raw_meta.strip() else {}
+        up = form.get("mesh")
+        if up is not None and hasattr(up, "read"):
+            mesh_bytes = await up.read()
+            fn = getattr(up, "filename", "") or "mesh.glb"
+            ext = Path(fn).suffix.lower()
+            if ext in (".glb", ".gltf", ".obj", ".fbx"):
+                mesh_ext = ext
+    else:
+        body = await req.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Invalid system object payload")
+        b64_mesh = body.pop("meshBase64", None)
+        if isinstance(b64_mesh, str) and b64_mesh:
+            if "," in b64_mesh:
+                b64_mesh = b64_mesh.split(",", 1)[1]
+            mesh_bytes = base64.b64decode(b64_mesh)
+            fmt = str(body.get("meshFormat") or "glb").lower().lstrip(".")
+            if fmt in ("glb", "gltf", "obj", "fbx"):
+                mesh_ext = f".{fmt}"
+
+    raw_id = body.get("id") or f"sysobj_{uuid.uuid4().hex[:8]}"
+    sid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(raw_id))[:64] or f"sysobj_{uuid.uuid4().hex[:8]}"
+    d = _sys_obj_dir(sid)
+    d.mkdir(parents=True, exist_ok=True)
+
+    # Optionally copy an existing scene object mesh by sourcePath/sourceObjectId if no raw mesh bytes sent
+    if mesh_bytes is None and body.get("sourceSceneId") and body.get("sourceObjectId"):
+        s_scene = re.sub(r"[^a-zA-Z0-9_-]", "_", str(body["sourceSceneId"]))[:64]
+        s_obj = re.sub(r"[^a-zA-Z0-9_-]", "_", str(body["sourceObjectId"]))[:64]
+        cand_dir = WORK / "imported_scenes" / s_scene / "objects" / s_obj
+        for cand_name in ("edited.glb", "model.glb", "mesh.glb", "source.glb", "source.obj", "source.fbx"):
+            cp = cand_dir / cand_name
+            if cp.is_file():
+                mesh_bytes = cp.read_bytes()
+                mesh_ext = cp.suffix.lower()
+                break
+
+    mesh_file = body.get("meshFile") or ""
+    if mesh_bytes is not None and len(mesh_bytes) > 0:
+        mesh_file = f"mesh{mesh_ext}"
+        (d / mesh_file).write_bytes(mesh_bytes)
+        body["meshFormat"] = mesh_ext.lstrip(".")
+
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    body["id"] = sid
+    body["name"] = str(body.get("name") or "Saved Object").strip()[:120] or "Saved Object"
+    body["category"] = str(body.get("category") or ("Simulations & VFX" if body.get("hasSimulation") else "3D Objects")).strip()[:64]
+    body["meshFile"] = mesh_file
+    body["updated_at"] = now_iso
+    body.setdefault("created_at", now_iso)
+    body.setdefault("coords", {"position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]})
+    body.setdefault("materials", [])
+    body["materialsCount"] = int(body.get("materialsCount") or len(body["materials"]))
+    (d / "meta.json").write_text(json.dumps(body, indent=2), encoding="utf-8")
+    return {
+        "ok": True,
+        "id": sid,
+        "name": body["name"],
+        "hasMesh": bool(mesh_file and (d / mesh_file).is_file()),
+        "meshUrl": f"/api/system-objects/{sid}/mesh" if mesh_file else "",
+        "updated_at": now_iso,
+    }
+
+
+@app.delete("/api/system-objects/{sid}")
+def delete_system_object(sid: str):
+    import shutil
+    d = _sys_obj_dir(sid)
+    if d.is_dir():
+        shutil.rmtree(d, ignore_errors=True)
+    return {"ok": True, "id": sid}
+
+
 # ------------------------------------------------------------------ Data Center API
 def _dc_project_file(project_id: str) -> Path:
     safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(project_id or "default"))[:64] or "default"

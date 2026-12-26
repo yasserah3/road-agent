@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { GLTFLoader } from './gltf-loader.js';
 import { mountObjectMaterials, mountObjectMaterialPackage, materialRequest } from './object-materials.js';
 import { packEdits, rememberEdits } from './geometry-edits.js';
@@ -174,7 +175,9 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
         <button type="button" class="oe-tab" role="tab" data-tab="materials" aria-selected="false">${ICONS.mat}<span>Materials</span></button>
         <button type="button" class="oe-tab" role="tab" data-tab="package" aria-selected="false">${ICONS.pkg}<span>Material package</span></button>
         <button type="button" class="oe-tab" role="tab" data-tab="collider" aria-selected="false">${ICONS.collider}<span>Collider</span></button>
+        <button type="button" class="oe-tab" role="tab" data-tab="simulations" aria-selected="false" data-sim-tab hidden>✨<span>Simulations</span></button>
       </div>
+      <button type="button" class="oe-btn" data-save-to-system title="Save this object with its textures, materials, coordinates, collider &amp; simulations to the Global System Library" style="margin-right:8px;white-space:nowrap">🏛 <span>Save to System</span></button>
       <button type="button" class="oe-close" data-close aria-label="Close object editor">×</button>
     </div>
     <div class="oe-body">
@@ -356,6 +359,9 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
             <div class="oe-hint-pill" data-col-hint>Collider wireframe preview · Drag to orbit · Wheel to zoom</div>
           </div>
         </div>
+      </section>
+      <section class="oe-pane" data-pane="simulations" hidden>
+        <div style="padding:14px 16px;overflow-y:auto;height:100%;display:flex;flex-direction:column;gap:12px" data-sim-pane-body></div>
       </section>
     </div>
     <p class="oe-status" data-status role="status">Loading object…</p>
@@ -661,6 +667,165 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     syncColliderUI();
   }
   wireColliderEvents();
+
+  // ---- Save to Global System Library (available for ALL objects) ----
+  $('[data-save-to-system]')?.addEventListener('click', async () => {
+    const btn = $('[data-save-to-system]');
+    if (btn) btn.disabled = true;
+    status('Saving object (mesh, textures, materials & coordinates) to System Library…');
+    try {
+      const liveRoot = object.root || editRoot;
+      let meshBase64 = '';
+      const materials = [];
+      if (liveRoot) {
+        const seenMat = new Set();
+        liveRoot.traverse(o => {
+          if (o.isMesh) {
+            const list = Array.isArray(o.material) ? o.material : [o.material];
+            for (const m of list) {
+              if (!m || seenMat.has(m.uuid)) continue;
+              seenMat.add(m.uuid);
+              materials.push({
+                name: m.name || 'Material',
+                color: m.color ? '#' + m.color.getHexString() : '#cccccc',
+                roughness: m.roughness ?? 0.5,
+                metalness: m.metalness ?? 0.0,
+                hasMap: !!m.map,
+                hasNormalMap: !!m.normalMap,
+              });
+            }
+          }
+        });
+        const exporter = new GLTFExporter();
+        const ab = await new Promise((resolve, reject) => {
+          exporter.parse(liveRoot, res => resolve(res), err => reject(err), { binary: true });
+        });
+        const bytes = new Uint8Array(ab);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        meshBase64 = btoa(bin);
+      }
+      const pos = liveRoot?.position ? [liveRoot.position.x, liveRoot.position.y, liveRoot.position.z] : [0, 0, 0];
+      const rot = liveRoot?.rotation ? [THREE.MathUtils.radToDeg(liveRoot.rotation.x), THREE.MathUtils.radToDeg(liveRoot.rotation.y), THREE.MathUtils.radToDeg(liveRoot.rotation.z)] : [0, 0, 0];
+      const scl = liveRoot?.scale ? [liveRoot.scale.x, liveRoot.scale.y, liveRoot.scale.z] : [1, 1, 1];
+      const simData = object.properties?.simulation || object.root?.userData?.rta_simulation || null;
+      const thumb = (editRenderer?.domElement) ? editRenderer.domElement.toDataURL('image/jpeg', 0.78) : '';
+
+      const res = await fetch('/api/system-objects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: object.name || 'Scene Object',
+          category: simData ? 'Simulations & VFX' : (object.category || '3D Objects'),
+          source: 'object_editor',
+          sourceSceneId: sceneId || '',
+          sourceObjectId: object.id || '',
+          hasSimulation: !!simData,
+          simType: simData?.kind || '',
+          simSummary: simData ? (simData.emitters || simData.effects || []).map(x => x.name || x.presetId).join(', ') : '',
+          meshBase64,
+          meshFormat: meshBase64 ? 'glb' : '',
+          coords: { position: pos, rotation: rot, scale: scl },
+          materials,
+          materialsCount: materials.length,
+          collider: colState,
+          simulation: simData,
+          thumb,
+        }),
+      });
+      const saved = await res.json();
+      if (!res.ok) throw new Error(saved?.detail || 'Save failed');
+      status(`Saved "${saved.name}" to Global System Library (reusable across all projects).`);
+    } catch (err) {
+      status('Save to System failed: ' + err.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  // ---- Conditional Simulations Tab (visible ONLY for objects that have simulation data) ----
+  const simData = object.properties?.simulation || object.root?.userData?.rta_simulation || null;
+  const simTabBtn = $('[data-sim-tab]');
+  const simPaneBody = $('[data-sim-pane-body]');
+  if (simData && simTabBtn && simPaneBody) {
+    simTabBtn.hidden = false;
+    const renderSimPane = () => {
+      const items = simData.emitters || simData.effects || [];
+      const bk = simData.bakeConfig || { durationSec: 5, fps: 30, playbackMode: 'loop' };
+      simPaneBody.innerHTML = `
+        <div class="oe-col-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div>
+            <strong style="font-size:13px">Simulation Type: ${simData.kind === 'attributes' ? 'Attributes Physics & Deform' : 'VFX Particle Simulation'}</strong>
+            <div style="font-size:11.5px;color:#8aa0b2;margin-top:2px">${items.length} embedded simulation layer${items.length === 1 ? '' : 's'} · ${simData.isBaked ? 'Baked Cache Active' : 'Real-Time'}</div>
+          </div>
+          <button type="button" class="oe-btn primary" data-oe-sim-save>Save Simulation</button>
+        </div>
+        <div class="oe-col-card">
+          <div style="font-weight:600;margin-bottom:8px">Playback &amp; Bake Settings</div>
+          <label class="oe-col-chk" style="margin-bottom:8px">
+            <input type="checkbox" data-oe-sim-enabled ${simData.enabled !== false ? 'checked' : ''}> Simulation Active in 3D Scene &amp; Exported HTML
+          </label>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+            <label style="font-size:11.5px;color:#9bb0c4">Duration (s)<input type="number" data-oe-sim-dur value="${bk.durationSec || 5}" min="0.5" max="20" step="0.5" style="width:100%;margin-top:3px"></label>
+            <label style="font-size:11.5px;color:#9bb0c4">FPS<input type="number" data-oe-sim-fps value="${bk.fps || 30}" min="10" max="60" step="5" style="width:100%;margin-top:3px"></label>
+            <label style="font-size:11.5px;color:#9bb0c4">Mode
+              <select data-oe-sim-mode style="width:100%;margin-top:3px">
+                <option value="loop" ${bk.playbackMode === 'loop' ? 'selected' : ''}>Loop</option>
+                <option value="once" ${bk.playbackMode === 'once' ? 'selected' : ''}>One-Shot</option>
+                <option value="trigger_collision" ${bk.playbackMode === 'trigger_collision' ? 'selected' : ''}>Trigger on Collision</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="oe-col-card">
+          <div style="font-weight:600;margin-bottom:8px">Attached Simulation Layers</div>
+          ${items.map((it, idx) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:6px;background:#131b24;border:1px solid #243242;margin-bottom:6px">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" data-oe-sim-item="${idx}" ${it.enabled !== false ? 'checked' : ''}>
+                <span><b>${it.name || it.presetId}</b> <small style="color:#7d95ad">(${it.presetId})</small></span>
+              </label>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      simPaneBody.querySelector('[data-oe-sim-enabled]')?.addEventListener('change', e => { simData.enabled = e.target.checked; });
+      simPaneBody.querySelector('[data-oe-sim-dur]')?.addEventListener('change', e => { simData.bakeConfig = { ...bk, durationSec: Number(e.target.value) || 5 }; });
+      simPaneBody.querySelector('[data-oe-sim-fps]')?.addEventListener('change', e => { simData.bakeConfig = { ...bk, fps: Number(e.target.value) || 30 }; });
+      simPaneBody.querySelector('[data-oe-sim-mode]')?.addEventListener('change', e => { simData.bakeConfig = { ...bk, playbackMode: e.target.value }; });
+      simPaneBody.querySelectorAll('[data-oe-sim-item]').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const it = items[Number(cb.dataset.oeSimItem)];
+          if (it) it.enabled = cb.checked;
+        });
+      });
+      simPaneBody.querySelector('[data-oe-sim-save]')?.addEventListener('click', async () => {
+        try {
+          const nextProps = { ...(object.properties || {}), simulation: simData };
+          if (sceneId && object.id) {
+            await fetch(`/api/scenes/${encodeURIComponent(sceneId)}/objects/${encodeURIComponent(object.id)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ properties: nextProps }),
+            }).catch(() => {});
+          }
+          object.properties = nextProps;
+          if (object.root) {
+            object.root.userData = object.root.userData || {};
+            object.root.userData.rta_simulation = simData;
+          }
+          window.rtaSyncObjectSimulation?.(object.id, object.root, simData);
+          await onSaved?.(object);
+          status('Saved simulation settings and synced with 3D viewport.');
+        } catch (err) {
+          status('Simulation save failed: ' + err.message);
+        }
+      });
+    };
+    renderSimPane();
+  }
 
   function computeCameraFacingFaces(mesh, t, camera) {
     mesh.updateWorldMatrix(true, false);
