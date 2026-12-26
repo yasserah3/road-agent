@@ -273,22 +273,42 @@ export function initVfxTab(mountEl) {
   controls.target.set(0, 1.2, 0);
   controls.update();
 
-  const hemi = new THREE.HemisphereLight(0xd9ecff, 0x26313d, 1.05);
+  const hemi = new THREE.HemisphereLight(0xd9ecff, 0x334150, 1.25);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff4df, 1.85);
+  const sun = new THREE.DirectionalLight(0xfff6e5, 2.25);
   sun.position.set(10, 16, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
   scene.add(sun);
+  const rimLight = new THREE.DirectionalLight(0x7cc8ff, 0.85);
+  rimLight.position.set(-10, 8, -9);
+  scene.add(rimLight);
+
+  // Subtle architectural dusk-daylight sky dome for crisp water Fresnel contrast
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(140, 24, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `varying vec3 vP; void main(){
+        float h = clamp(normalize(vP).y, 0.0, 1.0);
+        vec3 hor = vec3(0.22, 0.31, 0.42);
+        vec3 zen = vec3(0.07, 0.13, 0.22);
+        gl_FragColor = vec4(mix(hor, zen, pow(h, 0.65)), 1.0);
+      }`,
+    })
+  );
+  scene.add(skyDome);
 
   const floorGeo = new THREE.PlaneGeometry(80, 80);
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x161f29, roughness: 0.9, metalness: 0.05 });
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x1b2530, roughness: 0.72, metalness: 0.08 });
   const floorMesh = new THREE.Mesh(floorGeo, floorMat);
   floorMesh.rotation.x = -Math.PI / 2;
   floorMesh.receiveShadow = true;
   scene.add(floorMesh);
 
-  const grid = new THREE.GridHelper(32, 32, 0x2d445c, 0x1a2634);
+  const grid = new THREE.GridHelper(32, 32, 0x324b66, 0x1c2938);
   grid.position.y = 0.005;
   scene.add(grid);
 
@@ -1452,6 +1472,10 @@ export function initVfxTab(mountEl) {
     if (state.playing) {
       if (state.subtab === 'simulations') {
         for (const em of simEmitters.values()) em.step(dt, camera);
+        simGroup.traverse(o => {
+          const wm = o.userData?.__rtaWaterShaderMat;
+          if (wm?.uniforms?.uTime) wm.uniforms.uTime.value += dt;
+        });
       } else {
         const cols = [];
         if (state.testColliderOn) {
@@ -1494,6 +1518,27 @@ export function initVfxTab(mountEl) {
     setSubtab: name => {
       const btn = mountEl.querySelector(`[data-vfx-subtab="${name}"]`);
       if (btn) btn.click();
+    },
+    setCamera: (pos, tgt) => {
+      if (Array.isArray(pos)) camera.position.set(pos[0], pos[1], pos[2]);
+      if (Array.isArray(tgt)) controls.target.set(tgt[0], tgt[1], tgt[2]);
+      controls.update();
+      renderer.render(scene, camera);
+    },
+    showWaterfallDemo: () => {
+      state.simLayers = [{
+        id: uid('simpar'), type: 'geometry', name: 'Architectural Waterfall', visible: true,
+        shape: 'rectangle', width: 4.2, depth: 1.2, height: 0.4, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        children: [
+          { id: uid('simfx'), presetId: 'waterfall', name: 'Waterfall Cascade', enabled: true, params: { ...VFX_PRESET_MAP.waterfall.defaults, offsetY: 3.8 } },
+          { id: uid('simfx'), presetId: 'water_splash', name: 'Basin Mist Plume', enabled: true, params: { ...VFX_PRESET_MAP.water_splash.defaults, offsetY: 0.35, spawnRadius: 2.0, particleCount: 520 } },
+          { id: uid('simfx'), presetId: 'rain_puddles', name: 'Splash Pool Ripples', enabled: true, params: { ...VFX_PRESET_MAP.rain_puddles.defaults, offsetY: 0.06, spawnRadius: 2.4 } },
+        ],
+      }];
+      state.selectedSimParentId = state.simLayers[0].id;
+      state.selectedSimChildId = state.simLayers[0].children[0].id;
+      syncSimScene();
+      renderAllUI();
     },
     getState: getSerializableState,
     loadState: loadSerializableState,

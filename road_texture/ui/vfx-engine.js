@@ -642,17 +642,100 @@ export function createPrimitiveObject(THREE, kind = 'fountain') {
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x2a8fb8, roughness: 0.14, metalness: 0.15, transparent: true, opacity: 0.85 });
 
   if (kind === 'fountain') {
-    const basin = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.85, 0.55, 28, 2), stoneMat);
-    basin.position.y = 0.275;
-    const pool = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 0.08, 28), waterMat);
-    pool.position.y = 0.52;
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 1.15, 20, 4), stoneMat);
-    stem.position.y = 0.95;
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 0.35, 0.28, 24, 2), stoneMat);
-    bowl.position.y = 1.45;
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.55, 16, 2), stoneMat);
-    spire.position.y = 1.82;
-    grp.add(basin, pool, stem, bowl, spire);
+    const travMat = new THREE.MeshStandardMaterial({ color: 0xd8cfc2, roughness: 0.62, metalness: 0.05 });
+    const wetTravMat = new THREE.MeshStandardMaterial({ color: 0x8d8578, roughness: 0.22, metalness: 0.08 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xc59b48, roughness: 0.28, metalness: 0.85 });
+
+    // Outer carved basin wall + rounded travertine coping rim
+    const basinOuter = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.15, 0.58, 48, 2), travMat);
+    basinOuter.position.y = 0.29;
+    const basinRim = new THREE.Mesh(new THREE.TorusGeometry(2.26, 0.14, 16, 48), travMat);
+    basinRim.rotation.x = Math.PI / 2;
+    basinRim.position.y = 0.58;
+    const innerFloor = new THREE.Mesh(new THREE.CylinderGeometry(2.12, 2.12, 0.1, 40), new THREE.MeshStandardMaterial({ color: 0x164a5e, roughness: 0.45 }));
+    innerFloor.position.y = 0.12;
+
+    // Animated caustic & concentric-ripple pool surface
+    const poolMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: `
+        varying vec2 vUv; varying vec3 vWPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        varying vec2 vUv; varying vec3 vWPos;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          // Concentric ripples from center + 6 outer jet splash impact points
+          float rip = sin(r * 26.0 - uTime * 7.5) * 0.5 + 0.5;
+          float impactFoam = 0.0;
+          for (int i = 0; i < 6; i++) {
+            float a = float(i) * 1.04719755;
+            vec2 ip = vec2(cos(a), sin(a)) * 0.62;
+            float d = length(p - ip);
+            rip += (sin(d * 34.0 - uTime * 9.2 + float(i)) * 0.5 + 0.5) * exp(-d * 3.8) * 0.45;
+            impactFoam += smoothstep(0.24, 0.02, d) * (0.65 + 0.35 * sin(uTime * 11.0 + d * 24.0 + float(i) * 2.1));
+          }
+          // Animated Voronoi-like sunlit caustics
+          float c1 = sin(p.x * 16.0 + uTime * 2.2 + sin(p.y * 12.0 - uTime * 1.7));
+          float c2 = cos(p.y * 18.0 - uTime * 2.6 + cos(p.x * 14.0 + uTime * 1.9));
+          float caustic = pow(clamp((c1 * c2) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+
+          vec3 V = normalize(cameraPosition - vWPos);
+          vec3 N = normalize(vec3((rip - 0.5) * 0.16 * p.x, 1.0, (rip - 0.5) * 0.16 * p.y));
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 3.5);
+          vec3 deepCol = vec3(0.05, 0.30, 0.42);
+          vec3 shallowCol = vec3(0.14, 0.58, 0.68);
+          vec3 skyCol = vec3(0.76, 0.88, 0.98);
+          vec3 col = mix(deepCol, shallowCol, clamp(0.35 + (1.0 - r) * 0.35 + caustic * 0.45, 0.0, 1.0));
+          col += vec3(0.45, 0.85, 0.95) * caustic * 0.32;
+          col = mix(col, skyCol, fres * 0.68);
+          // Sun glint
+          vec3 L = normalize(vec3(0.55, 0.82, 0.55));
+          vec3 H = normalize(L + V);
+          col += vec3(1.0, 0.98, 0.92) * pow(max(dot(N, H), 0.0), 96.0) * 1.4;
+          // Aerated white impact foam rings + center spill foam
+          float centerFoam = smoothstep(0.38, 0.14, r) * (0.55 + 0.45 * sin(r * 30.0 - uTime * 8.0));
+          float foam = clamp(impactFoam * 0.88 + centerFoam * 0.65, 0.0, 0.95);
+          col = mix(col, vec3(0.96, 0.99, 1.0), foam);
+          gl_FragColor = vec4(col, clamp(0.84 + fres * 0.14 + foam * 0.14, 0.0, 0.98));
+        }
+      `,
+    });
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(2.14, 48), poolMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.y = 0.595;
+    pool.userData.__rtaWaterShaderMat = poolMat;
+
+    // Pedestal, sculpted wet bowl, upper water disc, and brass nozzle crown
+    const basePlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.72, 0.45, 28), wetTravMat);
+    basePlinth.position.y = 0.55;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 0.95, 28, 4), wetTravMat);
+    stem.position.y = 1.05;
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 0.36, 0.32, 36, 3), travMat);
+    bowl.position.y = 1.52;
+    const bowlRim = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.065, 14, 36), wetTravMat);
+    bowlRim.rotation.x = Math.PI / 2;
+    bowlRim.position.y = 1.67;
+    const bowlPool = new THREE.Mesh(new THREE.CircleGeometry(1.04, 32), poolMat);
+    bowlPool.rotation.x = -Math.PI / 2;
+    bowlPool.position.y = 1.69;
+    const nozzleBase = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.36, 20), brassMat);
+    nozzleBase.position.y = 1.82;
+    const nozzleCrown = new THREE.Mesh(new THREE.SphereGeometry(0.14, 18, 14), brassMat);
+    nozzleCrown.position.y = 2.02;
+
+    grp.add(basinOuter, basinRim, innerFloor, pool, basePlinth, stem, bowl, bowlRim, bowlPool, nozzleBase, nozzleCrown);
   } else if (kind === 'tree') {
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4c35, roughness: 0.88 });
     const leafMat = new THREE.MeshStandardMaterial({ color: 0x3b7a42, roughness: 0.72 });
@@ -757,12 +840,13 @@ export class VfxEmitterInstance {
     geo.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
 
     const tex = getVfxSpriteTexture(THREE, this.preset.sprite || 'glow');
+    const isWaterStream = this.preset.id === 'fountain_jets' || this.preset.id === 'waterfall';
     const mat = new THREE.PointsMaterial({
-      size: Math.max(0.05, Number(this.params.size) || 0.35),
+      size: isWaterStream ? Math.max(0.04, (Number(this.params.size) || 0.24) * 0.42) : Math.max(0.05, Number(this.params.size) || 0.35),
       map: tex,
       vertexColors: true,
       transparent: true,
-      opacity: Math.max(0.05, Math.min(1, Number(this.params.opacity) || 0.8)),
+      opacity: isWaterStream ? Math.min(0.68, (Number(this.params.opacity) || 0.78) * 0.82) : Math.max(0.05, Math.min(1, Number(this.params.opacity) || 0.8)),
       depthWrite: false,
       blending: this.params.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       sizeAttenuation: true,
@@ -771,12 +855,207 @@ export class VfxEmitterInstance {
     this.points.frustumCulled = false;
     this.group.add(this.points);
 
+    this._buildWaterStreams();
+
     for (let i = 0; i < n; i++) {
       this.seed[i] = Math.random();
       this._respawn(i, null, true);
     }
     geo.attributes.position.needsUpdate = true;
     geo.attributes.color.needsUpdate = true;
+  }
+
+  _buildWaterStreams() {
+    const THREE = this.THREE;
+    if (this.streamGroup) {
+      this.streamGroup.traverse(o => { if (o.isMesh) { o.geometry?.dispose?.(); } });
+      this.group.remove(this.streamGroup);
+      this.streamGroup = null;
+    }
+    if (this._waterStreamMat) {
+      this._waterStreamMat.dispose();
+      this._waterStreamMat = null;
+    }
+    if (this.preset.id !== 'fountain_jets' && this.preset.id !== 'waterfall') return;
+
+    const ps = this.parentSpec;
+    const px = Number(ps.position?.[0]) || 0;
+    const py = Number(ps.position?.[1]) || 0;
+    const pz = Number(ps.position?.[2]) || 0;
+    const sx = Number(ps.scale?.[0]) || 1;
+    const sy = Number(ps.scale?.[1]) || 1;
+    const sz = Number(ps.scale?.[2]) || 1;
+
+    const streamMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uColCore: { value: new THREE.Color('#4eb4d8') },
+        uColFoam: { value: new THREE.Color('#f4fbff') },
+        uSkyCol: { value: new THREE.Color('#d8eeff') },
+        uFlowSpeed: { value: this.preset.id === 'waterfall' ? 2.4 : 3.2 },
+      },
+      vertexShader: `
+        uniform float uTime;
+        uniform float uFlowSpeed;
+        varying vec2 vUv;
+        varying vec3 vWPos;
+        varying vec3 vWNrm;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          // Organic high-frequency fluid pulsation along the rushing water stream
+          float pulse = sin(uv.x * 28.0 - uTime * uFlowSpeed * 5.0 + uv.y * 6.2831) * 0.014
+                      + cos(uv.x * 15.0 - uTime * uFlowSpeed * 3.1) * 0.010;
+          p += normal * pulse * smoothstep(0.0, 0.25, uv.x);
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vWPos = wp.xyz;
+          vWNrm = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColCore;
+        uniform vec3 uColFoam;
+        uniform vec3 uSkyCol;
+        uniform float uFlowSpeed;
+        varying vec2 vUv;
+        varying vec3 vWPos;
+        varying vec3 vWNrm;
+
+        float hash2(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+            mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+
+        void main() {
+          vec3 N = normalize(gl_FrontFacing ? vWNrm : -vWNrm);
+          vec3 V = normalize(cameraPosition - vWPos);
+          vec3 L = normalize(vec3(0.55, 0.82, 0.55));
+          vec3 H = normalize(L + V);
+
+          // Multi-layered rushing aerated water streaks
+          float flow = vUv.x * 7.5 - uTime * uFlowSpeed;
+          float s1 = vnoise(vec2(flow * 2.2, vUv.y * 14.0));
+          float s2 = vnoise(vec2(flow * 4.8 + 3.1, vUv.y * 28.0 - uTime * 1.4));
+          float streak = smoothstep(0.28, 0.82, s1 * 0.62 + s2 * 0.38);
+
+          // Aeration increases along the arc (glassy at nozzle -> frothy white spray near impact)
+          float aeration = clamp(0.18 + vUv.x * 0.65 + streak * 0.55, 0.0, 1.0);
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+          float spec = pow(max(dot(N, H), 0.0), 72.0) * 1.65;
+
+          vec3 body = mix(uColCore, uSkyCol, fres * 0.72);
+          vec3 col = mix(body, uColFoam, smoothstep(0.32, 0.88, aeration));
+          col += vec3(1.0, 0.99, 0.96) * spec;
+
+          // Soft breakup fade at tip/base
+          float edgeFade = smoothstep(0.0, 0.06, vUv.x) * (1.0 - smoothstep(0.88, 1.0, vUv.x));
+          float alpha = clamp((0.38 + fres * 0.42 + streak * 0.38) * edgeFade, 0.0, 0.92);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+
+    const grp = new THREE.Group();
+    grp.position.set(px, py, pz);
+    grp.scale.set(sx, sy, sz);
+
+    if (this.preset.id === 'fountain_jets') {
+      const arcs = Math.max(4, Math.min(12, Math.round(Number(this.params.jetArcs) || 6)));
+      const spd = Math.max(2.0, Number(this.params.speed) || 6.4);
+      const peakH = Math.min(3.8, 1.8 + spd * 0.24);
+      const landR = Math.min(1.85, 1.1 + (Number(this.params.spread) || 0.42) * 0.7);
+      const startY = 2.02;
+      const landY = 0.52;
+
+      // 1. Six outer parabolic high-pressure fountain jets arcing gracefully into the lower basin
+      for (let j = 0; j < arcs; j++) {
+        const ang = (j / arcs) * Math.PI * 2;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const pts = [];
+        const steps = 22;
+        for (let k = 0; k <= steps; k++) {
+          const t = k / steps;
+          const r = 0.08 + landR * t;
+          const y = startY * (1 - t) + landY * t + Math.sin(t * Math.PI) * (peakH - 1.1);
+          pts.push(new THREE.Vector3(ca * r, y, sa * r));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const tubeGeo = new THREE.TubeGeometry(curve, 28, 0.042, 10, false);
+        // Taper radius: slim crisp jet at nozzle, slightly expanding aerated stream on descent
+        const posAttr = tubeGeo.attributes.position;
+        const uvAttr = tubeGeo.attributes.uv;
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          const u = uvAttr.getX(vi);
+          const center = curve.getPointAt(Math.max(0, Math.min(1, u)));
+          const scaleR = 0.65 + u * 0.95;
+          posAttr.setXYZ(
+            vi,
+            center.x + (posAttr.getX(vi) - center.x) * scaleR,
+            center.y + (posAttr.getY(vi) - center.y) * scaleR,
+            center.z + (posAttr.getZ(vi) - center.z) * scaleR
+          );
+        }
+        tubeGeo.computeVertexNormals();
+        grp.add(new THREE.Mesh(tubeGeo, streamMat));
+      }
+
+      // 2. Central vertical crown plume
+      const cPts = [
+        new THREE.Vector3(0, 2.04, 0),
+        new THREE.Vector3(0, 2.04 + (peakH - 1.2) * 0.55, 0),
+        new THREE.Vector3(0, 2.04 + (peakH - 1.2) * 1.12, 0),
+      ];
+      const cCurve = new THREE.CatmullRomCurve3(cPts);
+      const cGeo = new THREE.TubeGeometry(cCurve, 18, 0.068, 12, false);
+      grp.add(new THREE.Mesh(cGeo, streamMat));
+
+      // 3. Upper bowl 360° glass-like spill-over water curtain into the lower basin
+      const curtGeo = new THREE.CylinderGeometry(1.08, 1.24, 1.14, 40, 14, true);
+      // Remap UVs so uv.x flows downward from 0 (bowl rim) to 1 (lower pool)
+      const cUv = curtGeo.attributes.uv;
+      for (let i = 0; i < cUv.count; i++) {
+        const oldU = cUv.getX(i), oldV = cUv.getY(i);
+        cUv.setXY(i, 1.0 - oldV, oldU * 2.5);
+      }
+      const curtain = new THREE.Mesh(curtGeo, streamMat);
+      curtain.position.y = 1.09;
+      grp.add(curtain);
+    } else if (this.preset.id === 'waterfall') {
+      // Sculpted parabolic waterfall cascade sheet
+      const w = Math.max(1.5, Number(ps.width) || 3.6);
+      const h = Math.max(2.2, Number(this.params.offsetY) || 3.4);
+      const sheetGeo = new THREE.PlaneGeometry(w, h, 24, 28);
+      const pAttr = sheetGeo.attributes.position;
+      const uAttr = sheetGeo.attributes.uv;
+      for (let i = 0; i < pAttr.count; i++) {
+        const vx = pAttr.getX(i);
+        const vy = pAttr.getY(i);
+        const tDown = 0.5 - vy / h; // 0 at top lip -> 1 at splash pool
+        const zFwd = Math.sqrt(Math.max(0, tDown)) * 1.45;
+        const yCurve = h * (1.0 - tDown * tDown * 0.92);
+        pAttr.setXYZ(i, vx, yCurve, zFwd);
+        uAttr.setXY(i, tDown, (vx / w + 0.5) * 1.8);
+      }
+      sheetGeo.computeVertexNormals();
+      grp.add(new THREE.Mesh(sheetGeo, streamMat));
+    }
+
+    this.streamGroup = grp;
+    this._waterStreamMat = streamMat;
+    this.group.add(grp);
   }
 
   updateConfig(paramsPatch, parentPatch) {
@@ -974,6 +1253,9 @@ export class VfxEmitterInstance {
 
     this.points.geometry.attributes.position.needsUpdate = true;
     this.points.geometry.attributes.color.needsUpdate = true;
+    if (this._waterStreamMat) {
+      this._waterStreamMat.uniforms.uTime.value = this.time;
+    }
   }
 
   dispose() {
@@ -981,6 +1263,15 @@ export class VfxEmitterInstance {
       this.points.geometry.dispose();
       this.points.material.dispose();
       this.group.remove(this.points);
+    }
+    if (this.streamGroup) {
+      this.streamGroup.traverse(o => { if (o.isMesh) o.geometry?.dispose?.(); });
+      this.group.remove(this.streamGroup);
+      this.streamGroup = null;
+    }
+    if (this._waterStreamMat) {
+      this._waterStreamMat.dispose();
+      this._waterStreamMat = null;
     }
   }
 }
