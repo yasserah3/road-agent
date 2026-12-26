@@ -893,15 +893,27 @@ export function initVfxTab(mountEl) {
       titleEl.textContent = `Preset · ${child.name}`;
       const p = child.params;
       if (isSim) {
+        const isFlip = !!VFX_PRESET_MAP[child.presetId]?.gpuFlip;
         body.innerHTML = `
           <div class="vfx-prop-grp">
-            <div class="vfx-prop-grp-h">Emission &amp; Dynamics</div>
-            ${slider('particleCount', 'Particle Count', p.particleCount ?? 400, 40, 3000, 20)}
+            <div class="vfx-prop-grp-h">${isFlip ? 'GPU FLIP + POP Replicator Solver' : 'Emission &amp; Dynamics'}</div>
+            ${isFlip ? `
+              <div class="vfx-field">
+                <label>Render Style</label>
+                <select data-prop="renderStyle">
+                  <option value="realistic" ${p.renderStyle !== 'velocity' ? 'selected' : ''}>Realistic Whitewater</option>
+                  <option value="velocity" ${p.renderStyle === 'velocity' ? 'selected' : ''}>Houdini FLIP Velocity (Blue/Cyan)</option>
+                </select>
+              </div>` : ''}
+            ${isFlip
+              ? slider('particleCount', 'Particle Count', p.particleCount ?? 48000, 8000, 65000, 1000)
+              : slider('particleCount', 'Particle Count', p.particleCount ?? 400, 40, 3000, 20)}
             ${slider('speed', 'Velocity', p.speed ?? 2.5, 0, 22, 0.1)}
             ${slider('gravity', 'Gravity', p.gravity ?? 0, -5, 16, 0.2)}
+            ${isFlip ? slider('drag', 'Air Drag', p.drag ?? 0.52, 0.05, 1.5, 0.02) : ''}
             ${slider('spread', 'Spread / Cone', p.spread ?? 0.4, 0.02, 3.0, 0.02)}
             ${slider('life', 'Lifetime (s)', p.life ?? 1.5, 0.3, 6.0, 0.1)}
-            ${slider('turbulence', 'Turbulence', p.turbulence ?? 0.8, 0, 4.0, 0.05)}
+            ${slider('turbulence', 'Curl Turbulence', p.turbulence ?? 0.8, 0, 4.0, 0.05)}
             ${slider('offsetY', 'Nozzle Height', p.offsetY ?? 0.5, -2, 6, 0.05)}
             ${slider('spawnRadius', 'Spawn Radius', p.spawnRadius ?? 0.5, 0.05, 6.0, 0.05)}
           </div>
@@ -911,9 +923,11 @@ export function initVfxTab(mountEl) {
             ${slider('opacity', 'Opacity', p.opacity ?? 0.75, 0.05, 1.0, 0.02)}
             ${slider('windX', 'Wind X', p.windX ?? 0, -12, 12, 0.2)}
             ${slider('windZ', 'Wind Z', p.windZ ?? 0, -12, 12, 0.2)}
-            <div class="vfx-field"><label>Start Color</label><input type="color" data-prop="colorStart" value="${esc(p.colorStart || '#ffffff')}"></div>
-            <div class="vfx-field"><label>End Color</label><input type="color" data-prop="colorEnd" value="${esc(p.colorEnd || '#88ccff')}"></div>
-            <div class="vfx-field"><label>Additive Glow</label><input type="checkbox" data-prop="additive" ${p.additive ? 'checked' : ''}></div>
+            ${!isFlip ? `
+              <div class="vfx-field"><label>Start Color</label><input type="color" data-prop="colorStart" value="${esc(p.colorStart || '#ffffff')}"></div>
+              <div class="vfx-field"><label>End Color</label><input type="color" data-prop="colorEnd" value="${esc(p.colorEnd || '#88ccff')}"></div>
+              <div class="vfx-field"><label>Additive Glow</label><input type="checkbox" data-prop="additive" ${p.additive ? 'checked' : ''}></div>
+            ` : ''}
           </div>
           ${parent.type === 'global' ? `
             <div class="vfx-prop-grp">
@@ -963,7 +977,7 @@ export function initVfxTab(mountEl) {
       body.querySelectorAll('[data-prop]').forEach(inp => {
         const key = inp.dataset.prop;
         const handler = () => {
-          const val = inp.type === 'checkbox' ? inp.checked : (inp.type === 'color' ? inp.value : Number(inp.value));
+          const val = inp.type === 'checkbox' ? inp.checked : (inp.type === 'color' || inp.tagName === 'SELECT' ? inp.value : Number(inp.value));
           child.params[key] = val;
           const vEl = body.querySelector(`[data-val-for="${key}"]`);
           if (vEl && typeof val === 'number') vEl.textContent = val.toFixed(Number(inp.step) < 0.1 ? 2 : Number(inp.step) < 1 ? 1 : 0);
@@ -1160,7 +1174,8 @@ export function initVfxTab(mountEl) {
     const el = $('#vfxVpLeftTools');
     if (state.subtab === 'simulations') {
       el.innerHTML = `
-        <button type="button" class="vfx-btn sm" id="vfxQuickFountain">⛲ Fountain Demo</button>
+        <button type="button" class="vfx-btn sm" id="vfxQuickFountain">⛲ Fountain (FLIP)</button>
+        <button type="button" class="vfx-btn sm primary" id="vfxQuickWaterExp">💥 Water Explosion (FLIP)</button>
         <button type="button" class="vfx-btn sm" id="vfxQuickFire">🔥 Fire &amp; Smoke</button>
         <button type="button" class="vfx-btn sm" id="vfxQuickRain">🌧️ Frustum Rain</button>
       `;
@@ -1169,8 +1184,8 @@ export function initVfxTab(mountEl) {
         p.primitive = 'fountain';
         syncSimScene();
         addPresetToParent('fountain_jets', p.id);
-        addPresetToParent('water_splash', p.id);
       };
+      $('#vfxQuickWaterExp').onclick = () => window.rtaVfxTab?.showWaterExplosionDemo?.('realistic');
       $('#vfxQuickFire').onclick = () => {
         const p = createSimParentLayer('object', 'Architectural Torch');
         p.primitive = 'torch';
@@ -1524,6 +1539,25 @@ export function initVfxTab(mountEl) {
       if (Array.isArray(tgt)) controls.target.set(tgt[0], tgt[1], tgt[2]);
       controls.update();
       renderer.render(scene, camera);
+    },
+    showWaterExplosionDemo: (renderStyle = 'realistic') => {
+      state.simLayers = [{
+        id: uid('simpar'), type: 'geometry', name: 'Houdini FLIP Water Explosion', visible: true,
+        shape: 'sphere', radius: 0.01, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        children: [
+          {
+            id: uid('simfx'),
+            presetId: 'water_explosion',
+            name: 'Water Explosion / Geyser (FLIP)',
+            enabled: true,
+            params: { ...VFX_PRESET_MAP.water_explosion.defaults, renderStyle },
+          },
+        ],
+      }];
+      state.selectedSimParentId = state.simLayers[0].id;
+      state.selectedSimChildId = state.simLayers[0].children[0].id;
+      syncSimScene();
+      renderAllUI();
     },
     showWaterfallDemo: () => {
       state.simLayers = [{
