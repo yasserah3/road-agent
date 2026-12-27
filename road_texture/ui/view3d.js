@@ -109,9 +109,9 @@ const TIMES = {
            fog: [0x8a7f7c, 0.00035], ground: 0x4a4d3c },
   // golden hour: warm luminous raking sun (14°), rich golden glow/bloom and long soft shadows
   golden: { elev: 14, azim: 255, sky: true, bias: 1.08, env: 1.25, lamps: 0, bloom: [0.34, 0.58, 1.35],
-           fog: [0xd8a878, 0.00028], ground: 0x6b644a },
+           fog: [0xd8a878, 0.00014], ground: 0x6b644a },
   day:   { elev: 52, azim: 215, sky: true, bias: 1.0, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
-           fog: [0xc9d6e0, 0.00035], ground: 0x5c6648 },
+           fog: [0xc9d6e0, 0.00012], ground: 0x5c6648 },
   // night: the blue hour of architectural renders (web-lighting.js NIGHT, the same in the viewer):
   // a deep blue sky still bright enough to read the buildings, a cool moon, warm windows
   night: { elev: 38, azim: 300, color: 0xa8c0ff, sun: NIGHT.moon, sky: false, exposure: NIGHT.exposure, env: NIGHT.env, lamps: 1,
@@ -282,7 +282,7 @@ function init(){
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b1120);
-  camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
+  camera = new THREE.PerspectiveCamera(45, 1, 0.5, 24000);
   const origUpdateCameraProj = camera.updateProjectionMatrix.bind(camera);
   camera._ortho = { active: false, halfH: 25 };
   camera.updateProjectionMatrix = function(){
@@ -320,7 +320,7 @@ function init(){
       camera.isOrthographicCamera = true;
       camera.zoom = 1;
       camera.near = -4000;
-      camera.far = 8000;
+      camera.far = 24000;
       if(host?.clientWidth && host?.clientHeight) camera.aspect = host.clientWidth / host.clientHeight;
       controls.maxPolarAngle = Math.PI * 0.505;
       applyWeatherFog();
@@ -336,7 +336,7 @@ function init(){
       camera.isOrthographicCamera = false;
       camera.isPerspectiveCamera = true;
       camera.near = 0.5;
-      camera.far = 8000;
+      camera.far = 24000;
       camera.zoom = 1;
       controls.maxPolarAngle = Math.PI * 0.495;
       applyWeatherFog();
@@ -469,6 +469,11 @@ function placeGround(){
     const levelY = Number.isFinite(+SEA.level) ? +SEA.level : -0.18;
     const swell = SEA.waves3d !== false ? Math.max(0, Number(SEA.waveSwell3d ?? 0.75)) : 0;
     gy = Math.min(gy, levelY - (swell * 1.5 + 0.65));
+  }
+  if(TERRAIN_3D && TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid){
+    const minElev = Number(TERRAIN_3D.grid.minElevM);
+    const lowestY = Number.isFinite(minElev) && minElev < 0 ? (minElev * (TERRAIN_3D.scale || 1)) : 0;
+    gy = Math.min(gy, lowestY - 12.0);
   }
   ground.position.set(+GROUND.x || 0, gy, +GROUND.z || 0);
   ground.rotation.y = THREE.MathUtils.degToRad(+GROUND.turn || 0);
@@ -890,6 +895,7 @@ function rebuildTerrainMesh(){
   mesh.userData.rtaTerrain = true;
   scene.add(mesh);
   TERRAIN_3D.mesh = mesh;
+  placeGround();
   _syncSeaTerrainHeightField();
   if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
   _ensureTerrainLayerPacks();
