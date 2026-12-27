@@ -278,13 +278,46 @@ function initProjectMenus() {
     }
   }).catch(() => {});
 
-  // --- Unified Full-System Project State ---
+  // --- Unified Full-System Project State (with Multi-Scene support) ---
+  const normalizeProjectState = (raw) => {
+    const p = raw && typeof raw === 'object' ? raw : {};
+    const scenes = Array.isArray(p.scenes) ? p.scenes.filter(s => s && s.id).map(s => ({
+      id: s.id,
+      name: s.name || 'Untitled Scene',
+      updated_at: s.updated_at || '',
+    })) : [];
+    const activeSceneId = p.active_scene_id || p.imported_scene_id || scenes[0]?.id || '';
+    if (activeSceneId && !scenes.some(s => s.id === activeSceneId)) {
+      scenes.push({ id: activeSceneId, name: p.active_scene_name || 'Main Scene', updated_at: p.updated_at || '' });
+    }
+    return {
+      id: p.id || null,
+      name: p.name || 'Untitled Project',
+      scenes,
+      active_scene_id: activeSceneId,
+      updated_at: p.updated_at || '',
+    };
+  };
+
   let activeProject = (() => {
     try {
       const raw = localStorage.getItem(ACTIVE_PROJ_KEY);
-      return raw ? JSON.parse(raw) : { id: null, name: 'Untitled Project', updated_at: '' };
-    } catch { return { id: null, name: 'Untitled Project', updated_at: '' }; }
+      return normalizeProjectState(raw ? JSON.parse(raw) : null);
+    } catch { return normalizeProjectState(null); }
   })();
+
+  const ensureCurrentSceneTracked = () => {
+    const cur = window.rtaSceneAPI?.current;
+    if (!cur?.id) return;
+    if (!Array.isArray(activeProject.scenes)) activeProject.scenes = [];
+    const hit = activeProject.scenes.find(s => s.id === cur.id);
+    if (hit) {
+      if (cur.name) hit.name = cur.name;
+    } else {
+      activeProject.scenes.push({ id: cur.id, name: cur.name || 'Main Scene', updated_at: new Date().toISOString() });
+    }
+    activeProject.active_scene_id = cur.id;
+  };
 
   const syncProjectNameUI = () => {
     const nm = activeProject.name || 'Untitled Project';
@@ -292,6 +325,10 @@ function initProjectMenus() {
     if (pill) { pill.textContent = nm; pill.title = `Active Project: ${nm}`; }
     const panelNm = document.getElementById('rtaProjectPanelName');
     if (panelNm) panelNm.textContent = nm;
+    const activeScene = (activeProject.scenes || []).find(s => s.id === activeProject.active_scene_id);
+    const scNm = activeScene?.name || window.rtaSceneAPI?.current?.name || 'Main Scene';
+    const panelSc = document.getElementById('rtaProjectSceneName');
+    if (panelSc) panelSc.textContent = scNm;
     const webName = document.getElementById('webProjectName');
     if (webName && !webName.value) webName.value = nm;
     try { localStorage.setItem(ACTIVE_PROJ_KEY, JSON.stringify(activeProject)); } catch {}
@@ -352,14 +389,19 @@ function initProjectMenus() {
   };
 
   const captureFullProject = (nameOverride = null, idOverride = null) => {
+    ensureCurrentSceneTracked();
     const tabs = {};
     for (const pid of TAB_PANES) tabs[pid] = capturePaneControls(pid);
+    const activeSceneId = window.rtaSceneAPI?.current?.id || activeProject.active_scene_id || '';
+    const scenes = (activeProject.scenes || []).map(s => ({ ...s }));
     return {
       schema: 'rta-project-v1',
       id: idOverride || activeProject.id || ('proj_' + Math.random().toString(36).slice(2, 10)),
       name: (nameOverride || activeProject.name || 'Untitled Project').trim() || 'Untitled Project',
       active_tab: getActiveTabName(),
-      imported_scene_id: window.rtaSceneAPI?.current?.id || '',
+      imported_scene_id: activeSceneId,
+      active_scene_id: activeSceneId,
+      scenes,
       camera: window.view3dControl?.getCameraState?.() || null,
       webui: window.rtaWebUI ? {
         activeProject: window.rtaWebUI.getProject?.() || null,
@@ -387,11 +429,11 @@ function initProjectMenus() {
     } catch {}
   };
 
-  const saveProject = async ({ saveAs = false, customName = null } = {}) => {
+  const saveProject = async ({ saveAs = false, customName = null, silent = false } = {}) => {
     if (window.rtaSceneAPI?.whenSaved) {
       try { await window.rtaSceneAPI.whenSaved(); } catch {}
     }
-    const newId = saveAs ? ('proj_' + Math.random().toString(36).slice(2, 10)) : activeProject.id;
+    const newId = saveAs ? ('proj_' + Math.random().toString(36).slice(2, 10)) : (activeProject.id || ('proj_' + Math.random().toString(36).slice(2, 10)));
     const payload = captureFullProject(customName || activeProject.name, newId);
     try {
       const r = await fetch('/api/projects', {
@@ -406,15 +448,21 @@ function initProjectMenus() {
       }
     } catch {}
     writeLocalProjectIndex(payload);
-    activeProject = { id: payload.id, name: payload.name, updated_at: payload.updated_at };
+    activeProject = normalizeProjectState({
+      id: payload.id,
+      name: payload.name,
+      scenes: payload.scenes,
+      active_scene_id: payload.active_scene_id || payload.imported_scene_id,
+      updated_at: payload.updated_at,
+    });
     syncProjectNameUI();
-    toast(`Saved project "${payload.name}" (all tabs included).`);
+    if (!silent) toast(`Saved project "${payload.name}" (${activeProject.scenes.length || 1} scene${activeProject.scenes.length === 1 ? '' : 's'}).`);
     return payload;
   };
 
   const restoreFullProject = async (proj) => {
     if (!proj || typeof proj !== 'object') return false;
-    activeProject = { id: proj.id || null, name: proj.name || 'Untitled Project', updated_at: proj.updated_at || '' };
+    activeProject = normalizeProjectState(proj);
     syncProjectNameUI();
 
     if (proj.storage && typeof proj.storage === 'object') {
@@ -425,8 +473,9 @@ function initProjectMenus() {
     if (proj.tabs && typeof proj.tabs === 'object') {
       for (const pid of TAB_PANES) restorePaneControls(pid, proj.tabs[pid]);
     }
-    if (proj.imported_scene_id && window.rtaSceneAPI?.open) {
-      try { await window.rtaSceneAPI.open(proj.imported_scene_id); } catch {}
+    const targetSceneId = activeProject.active_scene_id || proj.imported_scene_id || activeProject.scenes[0]?.id || '';
+    if (targetSceneId && window.rtaSceneAPI?.open) {
+      try { await window.rtaSceneAPI.open(targetSceneId); } catch {}
     }
     if (proj.camera?.pos && proj.camera?.target && window.view3dControl?.view) {
       try { window.view3dControl.view(proj.camera.pos, proj.camera.target); } catch {}
@@ -441,6 +490,8 @@ function initProjectMenus() {
       const tabBtn = document.querySelector(`.topbar .tab[data-tab="${proj.active_tab}"]`);
       if (tabBtn) tabBtn.click();
     }
+    ensureCurrentSceneTracked();
+    syncProjectNameUI();
     try { window.dispatchEvent(new CustomEvent('rta:project-loaded', { detail: proj })); } catch {}
     toast(`Opened project "${activeProject.name}".`);
     return true;
@@ -448,25 +499,134 @@ function initProjectMenus() {
 
   const newProject = async (name = null) => {
     const projName = (name || `Project ${new Date().toLocaleDateString()}`).trim();
-    activeProject = { id: null, name: projName, updated_at: '' };
-    syncProjectNameUI();
+    // Flush any pending edits on the previous project's scene before switching
+    if (window.rtaSceneAPI?.whenSaved) {
+      try { await window.rtaSceneAPI.whenSaved(); } catch {}
+    }
+    const projId = 'proj_' + Math.random().toString(36).slice(2, 10);
+    const nowIso = new Date().toISOString();
+    let initialScene = null;
+
+    // Create & immediately open a fresh blank Main Scene so the old project's 3D scene is replaced
+    try {
+      if (window.rtaSceneAPI?.createScene) {
+        const doc = await window.rtaSceneAPI.createScene('Main Scene');
+        if (doc?.id) initialScene = { id: doc.id, name: doc.name || 'Main Scene', updated_at: nowIso };
+      } else {
+        const r = await fetch('/api/imported-scenes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Main Scene' }),
+        });
+        if (r.ok) {
+          const doc = await r.json();
+          if (doc?.id) initialScene = { id: doc.id, name: doc.name || 'Main Scene', updated_at: nowIso };
+        }
+      }
+    } catch {}
+
+    activeProject = normalizeProjectState({
+      id: projId,
+      name: projName,
+      scenes: initialScene ? [initialScene] : [],
+      active_scene_id: initialScene?.id || '',
+      updated_at: nowIso,
+    });
     const webName = document.getElementById('webProjectName');
     if (webName) webName.value = projName;
-    try { window.dispatchEvent(new CustomEvent('rta:project-new', { detail: activeProject })); } catch {}
-    toast(`Started new project "${projName}".`);
-    return activeProject;
+    syncProjectNameUI();
+
+    // Persist immediately so the newly created project appears in File → Open Project right away!
+    await saveProject({ saveAs: false, customName: projName, silent: true });
+
+    try { window.dispatchEvent(new CustomEvent('rta:project-new', { detail: { ...activeProject } })); } catch {}
+    toast(`Created & opened new project "${projName}".`);
+    return { ...activeProject };
   };
 
-  // --- Dialogs for New / Open / Save As ---
+  // --- Multi-Scene Operations inside the Active Project ---
+  const createProjectScene = async (sceneName = null) => {
+    // Ensure the active project has an ID & current scene is tracked before adding a new scene
+    if (!activeProject.id) {
+      activeProject.id = 'proj_' + Math.random().toString(36).slice(2, 10);
+    }
+    ensureCurrentSceneTracked();
+    const nextNum = (activeProject.scenes?.length || 0) + 1;
+    const nm = (sceneName || `Scene ${nextNum}`).trim() || `Scene ${nextNum}`;
+
+    if (window.rtaSceneAPI?.whenSaved) {
+      try { await window.rtaSceneAPI.whenSaved(); } catch {}
+    }
+
+    let doc = null;
+    try {
+      if (window.rtaSceneAPI?.createScene) {
+        doc = await window.rtaSceneAPI.createScene(nm);
+      } else {
+        const r = await fetch('/api/imported-scenes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: nm }),
+        });
+        if (r.ok) doc = await r.json();
+      }
+    } catch (err) {
+      toast(`Could not create scene: ${err?.message || err}`);
+      return null;
+    }
+    if (!doc?.id) {
+      toast('Could not create scene.');
+      return null;
+    }
+
+    const entry = { id: doc.id, name: doc.name || nm, updated_at: new Date().toISOString() };
+    activeProject.scenes = (activeProject.scenes || []).filter(s => s.id !== entry.id);
+    activeProject.scenes.push(entry);
+    activeProject.active_scene_id = entry.id;
+    syncProjectNameUI();
+    await saveProject({ silent: true });
+
+    const tab3d = document.querySelector('.topbar .tab[data-tab="view3d"]');
+    if (tab3d && tab3d.getAttribute('aria-selected') !== 'true') tab3d.click();
+    toast(`Created & opened scene "${entry.name}" in "${activeProject.name}".`);
+    return entry;
+  };
+
+  const switchProjectScene = async (sceneId) => {
+    if (!sceneId) return false;
+    if (window.rtaSceneAPI?.whenSaved) {
+      try { await window.rtaSceneAPI.whenSaved(); } catch {}
+    }
+    const tab3d = document.querySelector('.topbar .tab[data-tab="view3d"]');
+    if (tab3d && tab3d.getAttribute('aria-selected') !== 'true') tab3d.click();
+    if (window.rtaSceneAPI?.open) {
+      try {
+        await window.rtaSceneAPI.open(sceneId);
+      } catch (err) {
+        toast(`Could not open scene: ${err?.message || err}`);
+        return false;
+      }
+    }
+    activeProject.active_scene_id = sceneId;
+    ensureCurrentSceneTracked();
+    syncProjectNameUI();
+    await saveProject({ silent: true });
+    const sc = activeProject.scenes.find(s => s.id === sceneId);
+    toast(`Opened scene "${sc?.name || sceneId}".`);
+    return true;
+  };
+
+  // --- Dialogs for New / Open / Save As / Project Scenes ---
   const projDialog = document.createElement('dialog');
   projDialog.className = 'rta-proj-modal';
   projDialog.id = 'rtaProjectDialog';
   document.body.append(projDialog);
 
   const openSaveAsModal = () => {
+    projDialog.style.maxWidth = '560px';
     projDialog.innerHTML = `
       <h3>Save Project As</h3>
-      <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">Saves everything across all tabs (Train, Generate, 3D Scene, Dynamic Creation, Layout, Memory, Video Edit, Image Edit, Agent, Web UI).</p>
+      <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">Saves everything across all tabs and all scenes inside this project.</p>
       <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px">Project Name
         <input id="rtaSaveAsInput" type="text" value="${esc(activeProject.name || 'Untitled Project')}" style="width:100%;margin-top:4px;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px">
       </label>
@@ -485,23 +645,127 @@ function initProjectMenus() {
   };
 
   const openNewProjectModal = () => {
+    projDialog.style.maxWidth = '560px';
     projDialog.innerHTML = `
       <h3>New Project</h3>
-      <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">Create a fresh unified workspace across all tabs.</p>
+      <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">Creates a new project with a fresh Main Scene, opens it immediately, and adds it to your Saved Projects list.</p>
       <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px">Project Name
         <input id="rtaNewProjInput" type="text" value="Untitled Project" style="width:100%;margin-top:4px;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px">
       </label>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
         <button type="button" class="btn secondary" id="rtaDlgCancel" style="width:auto;margin:0">Cancel</button>
-        <button type="button" class="btn" id="rtaDlgConfirm" style="width:auto;margin:0">Create Project</button>
+        <button type="button" class="btn" id="rtaDlgConfirm" style="width:auto;margin:0">Create &amp; Open Project</button>
       </div>
     `;
+    const inp = projDialog.querySelector('#rtaNewProjInput');
     projDialog.querySelector('#rtaDlgCancel').onclick = () => projDialog.close();
     projDialog.querySelector('#rtaDlgConfirm').onclick = async () => {
-      const nm = projDialog.querySelector('#rtaNewProjInput').value.trim() || 'Untitled Project';
+      const nm = inp.value.trim() || 'Untitled Project';
       projDialog.close();
       await newProject(nm);
     };
+    projDialog.showModal();
+    inp.focus();
+    inp.select();
+  };
+
+  const openNewSceneModal = () => {
+    ensureCurrentSceneTracked();
+    const nextNum = (activeProject.scenes?.length || 0) + 1;
+    projDialog.style.maxWidth = '520px';
+    projDialog.innerHTML = `
+      <h3>New Scene in “${esc(activeProject.name || 'Untitled Project')}”</h3>
+      <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">Create an additional 3D scene inside this project. You can switch between all scenes anytime via <b>File → Open Scene…</b>.</p>
+      <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px">Scene Name
+        <input id="rtaNewSceneInput" type="text" value="Scene ${nextNum}" style="width:100%;margin-top:4px;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px">
+      </label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <button type="button" class="btn secondary" id="rtaDlgCancel" style="width:auto;margin:0">Cancel</button>
+        <button type="button" class="btn" id="rtaDlgConfirm" style="width:auto;margin:0">Create &amp; Open Scene</button>
+      </div>
+    `;
+    const inp = projDialog.querySelector('#rtaNewSceneInput');
+    projDialog.querySelector('#rtaDlgCancel').onclick = () => projDialog.close();
+    projDialog.querySelector('#rtaDlgConfirm').onclick = async () => {
+      const nm = inp.value.trim() || `Scene ${nextNum}`;
+      projDialog.close();
+      await createProjectScene(nm);
+    };
+    projDialog.showModal();
+    inp.focus();
+    inp.select();
+  };
+
+  const openProjectScenesModal = async () => {
+    ensureCurrentSceneTracked();
+    let serverScenesById = new Map();
+    try {
+      const r = await fetch('/api/imported-scenes', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        for (const s of d.scenes || []) if (s?.id) serverScenesById.set(s.id, s);
+      }
+    } catch {}
+
+    const scenes = activeProject.scenes || [];
+    projDialog.style.maxWidth = '600px';
+    projDialog.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px">
+        <h3 style="margin:0">Scenes in “${esc(activeProject.name || 'Untitled Project')}” (${scenes.length})</h3>
+        <button type="button" class="btn" id="rtaScenesAddBtn" style="width:auto;margin:0;padding:5px 10px;font-size:12px">+ New Scene</button>
+      </div>
+      <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">All 3D scenes belonging to this project. Click <b>Open</b> to switch scenes in the 3D viewport.</p>
+      <div class="rta-proj-list" id="rtaProjectScenesHost" style="max-height:340px"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button type="button" class="btn secondary" id="rtaDlgCancel" style="width:auto;margin:0">Close</button>
+      </div>
+    `;
+    projDialog.querySelector('#rtaDlgCancel').onclick = () => projDialog.close();
+    projDialog.querySelector('#rtaScenesAddBtn').onclick = () => {
+      projDialog.close();
+      openNewSceneModal();
+    };
+
+    const host = projDialog.querySelector('#rtaProjectScenesHost');
+    if (!scenes.length) {
+      host.innerHTML = '<div style="padding:14px;text-align:center;color:var(--muted);font-size:12px;border:1px dashed var(--line);border-radius:8px">No scenes in this project yet. Click <b>+ New Scene</b> to create one.</div>';
+    } else {
+      for (const sc of scenes) {
+        const meta = serverScenesById.get(sc.id);
+        const isActive = sc.id === activeProject.active_scene_id;
+        const objCount = meta?.objects ?? meta?.layers?.length ?? 0;
+        const row = document.createElement('div');
+        row.className = 'rta-proj-row';
+        if (isActive) row.style.borderColor = 'var(--blue)';
+        row.innerHTML = `
+          <div>
+            <strong>${esc(meta?.name || sc.name || sc.id)}${isActive ? ' <span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(56,189,248,.18);color:#7dd3fc;border:1px solid rgba(56,189,248,.4);margin-left:5px;vertical-align:middle">Active</span>' : ''}</strong>
+            <small>${objCount} object${objCount === 1 ? '' : 's'} · ID: ${esc(sc.id)}</small>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button type="button" class="btn" data-open-sc="${esc(sc.id)}" style="width:auto;margin:0;padding:5px 10px;font-size:12px">${isActive ? 'Reload' : 'Open'}</button>
+            <button type="button" class="btn secondary" data-del-sc="${esc(sc.id)}" style="width:auto;margin:0;padding:5px 8px;font-size:12px" ${scenes.length <= 1 ? 'disabled title="A project must keep at least one scene"' : ''}>Remove</button>
+          </div>
+        `;
+        row.querySelector('[data-open-sc]').onclick = async () => {
+          projDialog.close();
+          await switchProjectScene(sc.id);
+        };
+        row.querySelector('[data-del-sc]').onclick = async () => {
+          activeProject.scenes = activeProject.scenes.filter(s => s.id !== sc.id);
+          if (activeProject.active_scene_id === sc.id && activeProject.scenes.length) {
+            activeProject.active_scene_id = activeProject.scenes[0].id;
+            await switchProjectScene(activeProject.active_scene_id);
+          } else {
+            syncProjectNameUI();
+            await saveProject({ silent: true });
+          }
+          projDialog.close();
+          openProjectScenesModal();
+        };
+        host.append(row);
+      }
+    }
     projDialog.showModal();
   };
 
@@ -1422,6 +1686,8 @@ function initProjectMenus() {
       else if (act === 'open') openProjectModal();
       else if (act === 'save') saveProject();
       else if (act === 'saveas') openSaveAsModal();
+      else if (act === 'new-scene') openNewSceneModal();
+      else if (act === 'open-scene') openProjectScenesModal();
       else if (act === 'preferences') openPreferences('ui');
     };
   });
@@ -1439,16 +1705,22 @@ function initProjectMenus() {
   document.addEventListener('click', (e) => {
     if (e.target.closest('#rtaPanelSaveProj')) saveProject();
     else if (e.target.closest('#rtaPanelOpenProj')) openProjectModal();
+    else if (e.target.closest('#rtaPanelNewScene')) openNewSceneModal();
+    else if (e.target.closest('#rtaPanelOpenScene')) openProjectScenesModal();
   });
 
   // Expose unified global API
   window.rtaProject = {
-    getActive: () => ({ ...activeProject }),
+    getActive: () => ({ ...activeProject, scenes: (activeProject.scenes || []).map(s => ({ ...s })) }),
     newProject,
     saveProject,
+    createProjectScene,
+    switchProjectScene,
     openProjectModal,
     openSaveAsModal,
     openNewProjectModal,
+    openNewSceneModal,
+    openProjectScenesModal,
     restoreFullProject,
     openPreferences,
     openAnalyzeWindow,
