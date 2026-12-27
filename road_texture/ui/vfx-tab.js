@@ -108,6 +108,7 @@ export function initVfxTab(mountEl) {
   const state = {
     subtab: 'simulations', // 'simulations' | 'attributes'
     playing: true,
+    backdrop: 'slate', // 'slate' | 'night' | 'day'
     search: '',
     freeDrawActive: false,
     testColliderOn: false,
@@ -116,35 +117,28 @@ export function initVfxTab(mountEl) {
     // Simulations sub-tab layers (3 parent types: object | geometry | global)
     simLayers: [
       {
-        id: 'sim_parent_fountain',
+        id: 'sim_parent_burning_log',
         type: 'object',
-        name: 'Plaza Fountain',
+        name: 'Burning Log Pyro',
         visible: true,
-        primitive: 'fountain',
+        primitive: 'burning_log',
         meshFile: null,
         position: [0, 0, 0],
         rotation: [0, 0, 0],
         scale: [1, 1, 1],
         children: [
           {
-            id: 'sim_fx_jets',
-            presetId: 'fountain_jets',
-            name: 'Fountain Jets',
+            id: 'sim_fx_log_pyro',
+            presetId: 'burning_log_fire',
+            name: 'Burning Log Pyro (3D Volume)',
             enabled: true,
-            params: { ...VFX_PRESET_MAP.fountain_jets.defaults },
-          },
-          {
-            id: 'sim_fx_mist',
-            presetId: 'water_splash',
-            name: 'Water Splash & Mist',
-            enabled: true,
-            params: { ...VFX_PRESET_MAP.water_splash.defaults },
+            params: { ...VFX_PRESET_MAP.burning_log_fire.defaults },
           },
         ],
       },
     ],
-    selectedSimParentId: 'sim_parent_fountain',
-    selectedSimChildId: 'sim_fx_jets',
+    selectedSimParentId: 'sim_parent_burning_log',
+    selectedSimChildId: 'sim_fx_log_pyro',
 
     // Attributes sub-tab layers (1 parent type: object)
     attrLayers: [
@@ -201,18 +195,23 @@ export function initVfxTab(mountEl) {
       <div class="vfx-body">
         <!-- LEFT PANEL: Categorized Presets -->
         <aside class="vfx-col vfx-col-left">
-          <div class="vfx-sec-h"><span id="vfxLeftTitle">VFX Presets Library</span><span class="vfx-badge" id="vfxPresetCount">26</span></div>
-          <input type="search" class="vfx-search" id="vfxPresetSearch" placeholder="Search presets (fountain, fire, rain, wind)…">
+          <div class="vfx-sec-h"><span id="vfxLeftTitle">VFX Presets Library</span><span class="vfx-badge" id="vfxPresetCount">29</span></div>
+          <input type="search" class="vfx-search" id="vfxPresetSearch" placeholder="Search presets (fire, pyro, fountain, rain, wind)…">
           <div class="vfx-preset-scroll" id="vfxPresetList"></div>
         </aside>
 
         <!-- CENTER: Interactive 3D Viewport -->
         <main class="vfx-viewport-wrap">
           <div class="vfx-vp-toolbar">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap" id="vfxVpLeftTools"></div>
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap" id="vfxVpLeftTools"></div>
             <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:#93adc7">
-              <label>Bake (s): <input type="number" id="vfxBakeDur" value="5" min="1" max="20" step="0.5" style="width:48px;background:#0d131a;color:#fff;border:1px solid #2b3a4c;border-radius:4px;padding:2px 4px"></label>
-              <label>FPS: <input type="number" id="vfxBakeFps" value="30" min="12" max="60" step="6" style="width:44px;background:#0d131a;color:#fff;border:1px solid #2b3a4c;border-radius:4px;padding:2px 4px"></label>
+              <select id="vfxBackdropSel" title="Studio Viewport Backdrop" style="background:#0d131a;color:#dce7f3;border:1px solid #2b3a4c;border-radius:4px;padding:2px 5px;font-size:11px">
+                <option value="slate" selected>Studio Slate</option>
+                <option value="night">Night / Dusk</option>
+                <option value="day">Daylight</option>
+              </select>
+              <label>Bake (s): <input type="number" id="vfxBakeDur" value="5" min="1" max="20" step="0.5" style="width:44px;background:#0d131a;color:#fff;border:1px solid #2b3a4c;border-radius:4px;padding:2px 4px"></label>
+              <label>FPS: <input type="number" id="vfxBakeFps" value="30" min="12" max="60" step="6" style="width:42px;background:#0d131a;color:#fff;border:1px solid #2b3a4c;border-radius:4px;padding:2px 4px"></label>
               <select id="vfxBakeMode" style="background:#0d131a;color:#fff;border:1px solid #2b3a4c;border-radius:4px;padding:2px 5px;font-size:11px">
                 <option value="loop">Loop</option>
                 <option value="once">One-Shot</option>
@@ -252,65 +251,105 @@ export function initVfxTab(mountEl) {
   const fileInput = $('#vfxObjFileInput');
   let pendingUploadLayerId = null;
 
-  // ---- Three.js Dedicated Studio Viewport ----
+  // ---- Three.js Dedicated Houdini Look-Dev Studio Viewport ----
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0c131c);
-  scene.fog = new THREE.FogExp2(0x0c131c, 0.012);
+  scene.background = new THREE.Color(0x3a404a);
+  scene.fog = new THREE.FogExp2(0x3a404a, 0.008);
 
-  const camera = new THREE.PerspectiveCamera(46, 1.6, 0.1, 400);
-  camera.position.set(6.5, 4.8, 7.8);
+  const camera = new THREE.PerspectiveCamera(44, 1.6, 0.1, 400);
+  camera.position.set(1.2, 2.35, 6.2);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
+  renderer.toneMappingExposure = 1.08;
   stageEl.prepend(renderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.target.set(0, 1.2, 0);
+  controls.target.set(0, 1.45, 0);
   controls.update();
 
-  const hemi = new THREE.HemisphereLight(0xd9ecff, 0x334150, 1.25);
+  const hemi = new THREE.HemisphereLight(0xdce6f2, 0x3b4048, 1.15);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff6e5, 2.25);
+  const sun = new THREE.DirectionalLight(0xfff5e4, 2.15);
   sun.position.set(10, 16, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
   scene.add(sun);
-  const rimLight = new THREE.DirectionalLight(0x7cc8ff, 0.85);
+  const rimLight = new THREE.DirectionalLight(0x9ac4ec, 0.8);
   rimLight.position.set(-10, 8, -9);
   scene.add(rimLight);
 
-  // Subtle architectural dusk-daylight sky dome for crisp water Fresnel contrast
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(140, 24, 16),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `varying vec3 vP; void main(){
+  // Look-Dev Sky Dome (uniforms updated by applyBackdrop; outputs with tonemapping + sRGB colorspace!)
+  const skyDomeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uHor: { value: new THREE.Color(0x5a616d) },
+      uZen: { value: new THREE.Color(0x414852) },
+    },
+    vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform vec3 uHor; uniform vec3 uZen;
+      varying vec3 vP;
+      void main(){
         float h = clamp(normalize(vP).y, 0.0, 1.0);
-        vec3 hor = vec3(0.22, 0.31, 0.42);
-        vec3 zen = vec3(0.07, 0.13, 0.22);
-        gl_FragColor = vec4(mix(hor, zen, pow(h, 0.65)), 1.0);
+        gl_FragColor = vec4(mix(uHor, uZen, pow(h, 0.65)), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }`,
-    })
-  );
+  });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(140, 24, 16), skyDomeMat);
   scene.add(skyDome);
 
   const floorGeo = new THREE.PlaneGeometry(80, 80);
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x1b2530, roughness: 0.72, metalness: 0.08 });
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x454c56, roughness: 0.88, metalness: 0.03 });
   const floorMesh = new THREE.Mesh(floorGeo, floorMat);
   floorMesh.rotation.x = -Math.PI / 2;
   floorMesh.receiveShadow = true;
   scene.add(floorMesh);
 
-  const grid = new THREE.GridHelper(32, 32, 0x324b66, 0x1c2938);
-  grid.position.y = 0.005;
+  let grid = new THREE.GridHelper(32, 64, 0x7a8594, 0x525a66);
+  grid.position.y = 0.004;
   scene.add(grid);
+
+  function applyBackdrop(mode = 'slate') {
+    state.backdrop = mode;
+    if (grid) { scene.remove(grid); grid.geometry?.dispose?.(); grid.material?.dispose?.(); }
+    if (mode === 'night') {
+      scene.background.setHex(0x0c131c);
+      scene.fog.color.setHex(0x0c131c);
+      skyDomeMat.uniforms.uHor.value.setHex(0x1f2d3f);
+      skyDomeMat.uniforms.uZen.value.setHex(0x080f1a);
+      floorMat.color.setHex(0x171f29);
+      hemi.intensity = 0.72; sun.intensity = 1.25; rimLight.intensity = 0.65;
+      grid = new THREE.GridHelper(32, 32, 0x344a63, 0x1b2633);
+    } else if (mode === 'day') {
+      scene.background.setHex(0x88b4dc);
+      scene.fog.color.setHex(0x9fc4e5);
+      skyDomeMat.uniforms.uHor.value.setHex(0xcbe0f2);
+      skyDomeMat.uniforms.uZen.value.setHex(0x5a91cb);
+      floorMat.color.setHex(0x8d959e);
+      hemi.intensity = 1.45; sun.intensity = 2.6; rimLight.intensity = 0.9;
+      grid = new THREE.GridHelper(32, 32, 0x6a7685, 0x808b96);
+    } else {
+      // Houdini neutral look-dev slate (high contrast for BOTH dark smoke & golden flames)
+      scene.background.setHex(0x4b525c);
+      scene.fog.color.setHex(0x4b525c);
+      skyDomeMat.uniforms.uHor.value.setHex(0x5a616d);
+      skyDomeMat.uniforms.uZen.value.setHex(0x414852);
+      floorMat.color.setHex(0x454c56);
+      hemi.intensity = 1.25; sun.intensity = 2.25; rimLight.intensity = 0.85;
+      grid = new THREE.GridHelper(32, 64, 0x7a8594, 0x525a66);
+    }
+    grid.position.y = 0.004;
+    scene.add(grid);
+    const sel = $('#vfxBackdropSel');
+    if (sel && sel.value !== mode) sel.value = mode;
+  }
 
   // Test Collider Ball (Attributes sub-tab)
   const testColliderMesh = new THREE.Mesh(
@@ -363,6 +402,29 @@ export function initVfxTab(mountEl) {
       grp.add(polyMesh);
     }
     return grp;
+  }
+
+  function updateHudStats() {
+    const el = $('#vfxHudStats');
+    if (!el) return;
+    if (state.subtab === 'simulations') {
+      let totalP = 0;
+      let volCount = 0;
+      let volLbl = '';
+      for (const em of simEmitters.values()) {
+        totalP += em.count || 0;
+        if (em.hasVolume) { volCount++; volLbl = em.volumeLabel || '3D Volume'; }
+      }
+      const parts = [`Emitters: ${simEmitters.size}`];
+      if (volCount) parts.push(`${volLbl}`);
+      if (totalP > 0) parts.push(`${totalP.toLocaleString()} GPU pts`);
+      el.textContent = parts.join(' · ');
+    } else {
+      const parent = state.attrLayers.find(l => l.id === state.selectedAttrParentId);
+      const rec = parent && attrParentObjects.get(parent.id);
+      const tris = rec?.controller?.getTotalTriangles?.() || 0;
+      el.textContent = `Subdiv: L${parent?.subdivLevel ?? 0} · Mesh: ${tris.toLocaleString()} tris`;
+    }
   }
 
   function syncSimScene() {
@@ -438,6 +500,7 @@ export function initVfxTab(mountEl) {
         simEmitters.set(child.id, em);
       }
     }
+    updateHudStats();
   }
 
   function syncAttrScene() {
@@ -498,12 +561,14 @@ export function initVfxTab(mountEl) {
         rec.controller._buildFractureClusters();
       }
     }
+    updateHudStats();
   }
 
   function syncActiveSubtabVisibility() {
     simGroup.visible = state.subtab === 'simulations';
     attrGroup.visible = state.subtab === 'attributes';
     testColliderMesh.visible = state.subtab === 'attributes' && state.testColliderOn;
+    updateHudStats();
   }
 
   // ---- Load Uploaded 3D Mesh (GLB / OBJ / FBX) into a Parent Layer ----
@@ -619,6 +684,11 @@ export function initVfxTab(mountEl) {
       if (!parent) {
         // Auto-create appropriate parent layer type if none exists
         parent = createSimParentLayer(preset.recommendedParent || 'object', preset.name + ' Layer');
+        if (parent.type === 'object' && preset.defaultPrimitive) {
+          parent.primitive = preset.defaultPrimitive;
+        }
+      } else if (parent.type === 'object' && !parent.children.length && !parent.meshFile && preset.defaultPrimitive) {
+        parent.primitive = preset.defaultPrimitive;
       }
       const child = {
         id: uid('simfx'),
@@ -893,10 +963,40 @@ export function initVfxTab(mountEl) {
       titleEl.textContent = `Preset · ${child.name}`;
       const p = child.params;
       if (isSim) {
-        const isFlip = !!VFX_PRESET_MAP[child.presetId]?.gpuFlip;
-        body.innerHTML = `
+        const presetMeta = VFX_PRESET_MAP[child.presetId] || {};
+        const solver = presetMeta.solver || (presetMeta.gpuFlip ? 'gpu_flip' : 'gpu_field_particles');
+        const isPyro = solver === 'gpu_pyro';
+        const isFlip = solver === 'gpu_flip';
+        const isInst = solver === 'gpu_instanced_3d';
+        const solverTitle = isPyro ? '3D Volumetric Ray-Marched Pyro Solver'
+          : isFlip ? 'GPU FLIP + POP Replicator Fluid Solver'
+          : solver === 'gpu_puddles' ? 'Wave-Packet Wet Puddle Solver'
+          : solver === 'gpu_streaks' ? 'Velocity-Aligned Streak Ribbon Solver'
+          : isInst ? '3D Instanced Geometry Solver'
+          : 'GPU Field &amp; Shader Solver';
+
+        body.innerHTML = isPyro ? `
           <div class="vfx-prop-grp">
-            <div class="vfx-prop-grp-h">${isFlip ? 'GPU FLIP + POP Replicator Solver' : 'Emission &amp; Dynamics'}</div>
+            <div class="vfx-prop-grp-h">${solverTitle}</div>
+            ${slider('opacity', 'Flame / Density', p.opacity ?? 1.15, 0.1, 2.5, 0.05)}
+            ${slider('speed', 'Rise / Buoyancy', p.speed ?? 1.5, 0.1, 4.0, 0.05)}
+            ${slider('turbulence', 'Turbulence / Curl', p.turbulence ?? 1.25, 0.1, 3.0, 0.05)}
+            ${slider('smokeDensity', 'Smoke Amount', p.smokeDensity ?? 0.9, 0.0, 2.2, 0.05)}
+            ${slider('temperature', 'Flame Temperature', p.temperature ?? 1.15, 0.0, 2.0, 0.05)}
+            ${slider('size', 'Volume Scale', p.size ?? 1.0, 0.4, 2.5, 0.05)}
+            ${slider('life', 'Burst Cycle (s)', p.life ?? 2.0, 0.8, 8.0, 0.1)}
+            ${slider('particleCount', 'Micro-Embers / Grit', p.particleCount ?? 0, 0, 28000, 500)}
+          </div>
+          <div class="vfx-prop-grp">
+            <div class="vfx-prop-grp-h">Wind &amp; Tint</div>
+            ${slider('windX', 'Wind X', p.windX ?? -0.4, -10, 10, 0.1)}
+            ${slider('windZ', 'Wind Z', p.windZ ?? 0.1, -10, 10, 0.1)}
+            <div class="vfx-field"><label>Highlight Tint</label><input type="color" data-prop="colorStart" value="${esc(p.colorStart || '#fff7cf')}"></div>
+            <div class="vfx-field"><label>Smoke / Shadow</label><input type="color" data-prop="colorEnd" value="${esc(p.colorEnd || '#2a2420')}"></div>
+          </div>
+        ` : `
+          <div class="vfx-prop-grp">
+            <div class="vfx-prop-grp-h">${solverTitle}</div>
             ${isFlip ? `
               <div class="vfx-field">
                 <label>Render Style</label>
@@ -907,7 +1007,9 @@ export function initVfxTab(mountEl) {
               </div>` : ''}
             ${isFlip
               ? slider('particleCount', 'Particle Count', p.particleCount ?? 48000, 8000, 65000, 1000)
-              : slider('particleCount', 'Particle Count', p.particleCount ?? 400, 40, 3000, 20)}
+              : isInst
+                ? slider('particleCount', '3D Instances', p.particleCount ?? 4000, 200, 8000, 200)
+                : slider('particleCount', 'GPU Count', p.particleCount ?? 10000, 500, 35000, 500)}
             ${slider('speed', 'Velocity', p.speed ?? 2.5, 0, 22, 0.1)}
             ${slider('gravity', 'Gravity', p.gravity ?? 0, -5, 16, 0.2)}
             ${isFlip ? slider('drag', 'Air Drag', p.drag ?? 0.52, 0.05, 1.5, 0.02) : ''}
@@ -915,26 +1017,25 @@ export function initVfxTab(mountEl) {
             ${slider('life', 'Lifetime (s)', p.life ?? 1.5, 0.3, 6.0, 0.1)}
             ${slider('turbulence', 'Curl Turbulence', p.turbulence ?? 0.8, 0, 4.0, 0.05)}
             ${slider('offsetY', 'Nozzle Height', p.offsetY ?? 0.5, -2, 6, 0.05)}
-            ${slider('spawnRadius', 'Spawn Radius', p.spawnRadius ?? 0.5, 0.05, 6.0, 0.05)}
+            ${slider('spawnRadius', 'Spawn Radius', p.spawnRadius ?? 0.5, 0.05, 8.0, 0.05)}
           </div>
           <div class="vfx-prop-grp">
             <div class="vfx-prop-grp-h">Appearance &amp; Wind</div>
-            ${slider('size', 'Particle Size', p.size ?? 0.35, 0.05, 4.0, 0.02)}
-            ${slider('opacity', 'Opacity', p.opacity ?? 0.75, 0.05, 1.0, 0.02)}
+            ${slider('size', 'Scale / Size', p.size ?? 1.0, 0.1, 3.0, 0.05)}
+            ${slider('opacity', 'Opacity', p.opacity ?? 0.88, 0.05, 1.0, 0.02)}
             ${slider('windX', 'Wind X', p.windX ?? 0, -12, 12, 0.2)}
             ${slider('windZ', 'Wind Z', p.windZ ?? 0, -12, 12, 0.2)}
             ${!isFlip ? `
               <div class="vfx-field"><label>Start Color</label><input type="color" data-prop="colorStart" value="${esc(p.colorStart || '#ffffff')}"></div>
               <div class="vfx-field"><label>End Color</label><input type="color" data-prop="colorEnd" value="${esc(p.colorEnd || '#88ccff')}"></div>
-              <div class="vfx-field"><label>Additive Glow</label><input type="checkbox" data-prop="additive" ${p.additive ? 'checked' : ''}></div>
             ` : ''}
           </div>
           ${parent.type === 'global' ? `
             <div class="vfx-prop-grp">
               <div class="vfx-prop-grp-h">Camera-Frustum Volume</div>
-              ${slider('frustumWidth', 'Frustum Width', p.frustumWidth ?? 34, 10, 80, 2)}
-              ${slider('frustumHeight', 'Frustum Height', p.frustumHeight ?? 22, 8, 50, 2)}
-              ${slider('frustumDepth', 'Frustum Depth', p.frustumDepth ?? 36, 10, 80, 2)}
+              ${slider('frustumWidth', 'Frustum Width', p.frustumWidth ?? 28, 10, 80, 2)}
+              ${slider('frustumHeight', 'Frustum Height', p.frustumHeight ?? 16, 8, 50, 2)}
+              ${slider('frustumDepth', 'Frustum Depth', p.frustumDepth ?? 26, 10, 80, 2)}
             </div>` : ''}
         `;
       } else {
@@ -942,13 +1043,13 @@ export function initVfxTab(mountEl) {
         const mode = preset?.mode || 'deform';
         body.innerHTML = mode === 'fracture' ? `
           <div class="vfx-prop-grp">
-            <div class="vfx-prop-grp-h">Destruction &amp; Fracture</div>
-            ${slider('chunkCount', 'Fracture Chunks', p.chunkCount ?? 28, 6, 60, 2)}
-            ${slider('impactForce', 'Impact Force', p.impactForce ?? 6.5, 1, 20, 0.5)}
-            ${slider('gravity', 'Gravity', p.gravity ?? 11.5, 1, 22, 0.5)}
+            <div class="vfx-prop-grp-h">Destruction &amp; Fracture (Solid 3D BSP)</div>
+            ${slider('chunkCount', 'Solid Chunks', p.chunkCount ?? 28, 6, 52, 2)}
+            ${slider('impactForce', 'Impact Force', p.impactForce ?? 6.2, 1, 20, 0.5)}
+            ${slider('gravity', 'Gravity', p.gravity ?? 11.8, 1, 22, 0.5)}
             ${slider('angularSpin', 'Shard Spin', p.angularSpin ?? 3.2, 0, 10, 0.2)}
             ${slider('bounciness', 'Bounciness', p.bounciness ?? 0.28, 0, 0.9, 0.02)}
-            ${slider('triggerTime', 'Auto Trigger (s)', p.triggerTime ?? 0.4, 0, 4.0, 0.05)}
+            ${slider('triggerTime', 'Auto Trigger (s)', p.triggerTime ?? 0.35, 0, 4.0, 0.05)}
             <div class="vfx-field"><label>React to Colliders</label><input type="checkbox" data-prop="reactToColliders" ${p.reactToColliders !== false ? 'checked' : ''}></div>
             ${slider('colliderRadius', 'Impact Radius', p.colliderRadius ?? 1.4, 0.3, 4.0, 0.1)}
           </div>
@@ -957,7 +1058,7 @@ export function initVfxTab(mountEl) {
             <div class="vfx-prop-grp-h">Rigid Body Dynamics</div>
             ${slider('dropHeight', 'Drop Height (m)', p.dropHeight ?? 3.2, 0.2, 12, 0.2)}
             ${slider('gravity', 'Gravity', p.gravity ?? 11.0, 1, 22, 0.5)}
-            ${slider('bounciness', 'Bounciness', p.bounciness ?? 0.52, 0, 0.95, 0.02)}
+            ${slider('bounciness', 'Bounciness', p.bounciness ?? 0.58, 0, 0.95, 0.02)}
             <div class="vfx-field"><label>React to Colliders</label><input type="checkbox" data-prop="reactToColliders" ${p.reactToColliders !== false ? 'checked' : ''}></div>
           </div>
         ` : `
@@ -1030,9 +1131,12 @@ export function initVfxTab(mountEl) {
           <div class="vfx-field">
             <label>Built-in Mesh</label>
             <select id="vfxPrimSel">
+              <option value="burning_log" ${parent.primitive === 'burning_log' ? 'selected' : ''}>Charred Burning Log</option>
               <option value="fountain" ${parent.primitive === 'fountain' ? 'selected' : ''}>Tiered Fountain</option>
+              <option value="waterfall_cliff" ${parent.primitive === 'waterfall_cliff' ? 'selected' : ''}>Waterfall Cliff &amp; Basin</option>
               <option value="tree" ${parent.primitive === 'tree' ? 'selected' : ''}>Courtyard Tree</option>
               <option value="wall" ${parent.primitive === 'wall' ? 'selected' : ''}>Masonry Wall</option>
+              <option value="glass_pane" ${parent.primitive === 'glass_pane' ? 'selected' : ''}>Architectural Glass Panel</option>
               <option value="flag" ${parent.primitive === 'flag' ? 'selected' : ''}>Cloth Flag &amp; Pole</option>
               <option value="torch" ${parent.primitive === 'torch' ? 'selected' : ''}>Architectural Torch</option>
               <option value="box" ${parent.primitive === 'box' ? 'selected' : ''}>Test Cube</option>
@@ -1174,36 +1278,28 @@ export function initVfxTab(mountEl) {
     const el = $('#vfxVpLeftTools');
     if (state.subtab === 'simulations') {
       el.innerHTML = `
+        <button type="button" class="vfx-btn sm primary" id="vfxQuickFire">🔥 Burning Log Pyro</button>
+        <button type="button" class="vfx-btn sm" id="vfxQuickFireball">💥 Fireball Explosion</button>
         <button type="button" class="vfx-btn sm" id="vfxQuickFountain">⛲ Fountain (FLIP)</button>
-        <button type="button" class="vfx-btn sm primary" id="vfxQuickWaterExp">💥 Water Explosion (FLIP)</button>
-        <button type="button" class="vfx-btn sm" id="vfxQuickFire">🔥 Fire &amp; Smoke</button>
-        <button type="button" class="vfx-btn sm" id="vfxQuickRain">🌧️ Frustum Rain</button>
+        <button type="button" class="vfx-btn sm" id="vfxQuickWaterExp">🌊 Water Explosion</button>
+        <button type="button" class="vfx-btn sm" id="vfxQuickRain">🌧️ Storm &amp; Puddles</button>
+        <button type="button" class="vfx-btn sm" id="vfxQuickLightning">⚡ Lightning</button>
       `;
-      $('#vfxQuickFountain').onclick = () => {
-        const p = createSimParentLayer('object', 'Plaza Fountain');
-        p.primitive = 'fountain';
-        syncSimScene();
-        addPresetToParent('fountain_jets', p.id);
-      };
+      $('#vfxQuickFire').onclick = () => window.rtaVfxTab?.showBurningLogDemo?.();
+      $('#vfxQuickFireball').onclick = () => window.rtaVfxTab?.showFireballDemo?.();
+      $('#vfxQuickFountain').onclick = () => window.rtaVfxTab?.showFountainDemo?.();
       $('#vfxQuickWaterExp').onclick = () => window.rtaVfxTab?.showWaterExplosionDemo?.('realistic');
-      $('#vfxQuickFire').onclick = () => {
-        const p = createSimParentLayer('object', 'Architectural Torch');
-        p.primitive = 'torch';
-        syncSimScene();
-        addPresetToParent('torch_flame', p.id);
-        addPresetToParent('bonfire_embers', p.id);
-      };
-      $('#vfxQuickRain').onclick = () => {
-        const p = createSimParentLayer('global', 'Global Frustum Rain');
-        addPresetToParent('heavy_rain', p.id);
-      };
+      $('#vfxQuickRain').onclick = () => window.rtaVfxTab?.showStormPuddlesDemo?.();
+      $('#vfxQuickLightning').onclick = () => window.rtaVfxTab?.showLightningDemo?.();
     } else {
       const parent = state.attrLayers.find(l => l.id === state.selectedAttrParentId);
       const wireOn = parent ? !!parent.showGreenWireframe : true;
       el.innerHTML = `
-        <button type="button" class="vfx-btn sm ${wireOn ? 'success' : ''}" id="vfxVpWireBtn">🟩 Green Wireframe: ${wireOn ? 'ON' : 'OFF'}</button>
-        <button type="button" class="vfx-btn sm ${state.testColliderOn ? 'warn' : ''}" id="vfxVpColBallBtn">🟠 Test Collider Impact: ${state.testColliderOn ? 'ON' : 'OFF'}</button>
-        <button type="button" class="vfx-btn sm" id="vfxQuickWallDemo">🧱 Wall Fracture Demo</button>
+        <button type="button" class="vfx-btn sm ${wireOn ? 'success' : ''}" id="vfxVpWireBtn">🟩 Wireframe: ${wireOn ? 'ON' : 'OFF'}</button>
+        <button type="button" class="vfx-btn sm ${state.testColliderOn ? 'warn' : ''}" id="vfxVpColBallBtn">🟠 Collider: ${state.testColliderOn ? 'ON' : 'OFF'}</button>
+        <button type="button" class="vfx-btn sm" id="vfxQuickWallDemo">🧱 Wall Fracture</button>
+        <button type="button" class="vfx-btn sm" id="vfxQuickGlassDemo">🪟 Glass Shatter</button>
+        <button type="button" class="vfx-btn sm" id="vfxQuickTreeDemo">🌳 Tree Wind</button>
       `;
       $('#vfxVpWireBtn').onclick = () => {
         if (parent) {
@@ -1219,17 +1315,9 @@ export function initVfxTab(mountEl) {
         testColliderMesh.position.set(-4.5, 1.4, 0);
         renderViewportTools();
       };
-      $('#vfxQuickWallDemo').onclick = () => {
-        const p = createAttrParentLayer('Destructible Wall');
-        p.primitive = 'wall';
-        p.subdivLevel = 2;
-        p.showGreenWireframe = true;
-        state.testColliderOn = true;
-        testColliderMesh.visible = true;
-        testColliderMesh.position.set(-4.5, 1.4, 0);
-        syncAttrScene();
-        addPresetToParent('wall_fracture_collapse', p.id);
-      };
+      $('#vfxQuickWallDemo').onclick = () => window.rtaVfxTab?.showWallFractureDemo?.();
+      $('#vfxQuickGlassDemo').onclick = () => window.rtaVfxTab?.showGlassShatterDemo?.();
+      $('#vfxQuickTreeDemo').onclick = () => window.rtaVfxTab?.showTreeWindDemo?.();
     }
   }
 
@@ -1478,50 +1566,46 @@ export function initVfxTab(mountEl) {
 
   let lastTs = performance.now();
   let hudTick = 0;
+  function stepSimulation(dt) {
+    if (state.subtab === 'simulations') {
+      for (const em of simEmitters.values()) em.step(dt, camera);
+      simGroup.traverse(o => {
+        const wm = o.userData?.__rtaWaterShaderMat;
+        if (wm?.uniforms?.uTime) wm.uniforms.uTime.value += dt;
+      });
+    } else {
+      const cols = [];
+      if (state.testColliderOn) {
+        testColliderMesh.position.x += dt * 3.8;
+        if (testColliderMesh.position.x > 4.5) testColliderMesh.position.x = -4.5;
+        cols.push({ x: testColliderMesh.position.x, y: testColliderMesh.position.y, z: testColliderMesh.position.z, radius: 1.0 });
+      }
+      for (const rec of attrParentObjects.values()) {
+        rec.controller?.step(dt, cols);
+      }
+    }
+  }
+
   function animate(now) {
     requestAnimationFrame(animate);
     if (mountEl.hidden || mountEl.offsetParent === null) { lastTs = now; return; }
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
 
-    if (state.playing) {
-      if (state.subtab === 'simulations') {
-        for (const em of simEmitters.values()) em.step(dt, camera);
-        simGroup.traverse(o => {
-          const wm = o.userData?.__rtaWaterShaderMat;
-          if (wm?.uniforms?.uTime) wm.uniforms.uTime.value += dt;
-        });
-      } else {
-        const cols = [];
-        if (state.testColliderOn) {
-          testColliderMesh.position.x += dt * 3.8;
-          if (testColliderMesh.position.x > 4.5) testColliderMesh.position.x = -4.5;
-          cols.push({ x: testColliderMesh.position.x, y: testColliderMesh.position.y, z: testColliderMesh.position.z, radius: 1.0 });
-        }
-        for (const rec of attrParentObjects.values()) {
-          rec.controller?.step(dt, cols);
-        }
-      }
-    }
+    if (state.playing) stepSimulation(dt);
 
     if ((hudTick++ & 15) === 0) {
-      if (state.subtab === 'simulations') {
-        let totalP = 0;
-        for (const em of simEmitters.values()) totalP += em.count || 0;
-        $('#vfxHudStats').textContent = `Emitters: ${simEmitters.size} · Particles: ${totalP.toLocaleString()}`;
-      } else {
-        const parent = state.attrLayers.find(l => l.id === state.selectedAttrParentId);
-        const rec = parent && attrParentObjects.get(parent.id);
-        const tris = rec?.controller?.getTotalTriangles?.() || 0;
-        $('#vfxHudStats').textContent = `Subdiv: L${parent?.subdivLevel ?? 0} · Mesh: ${tris.toLocaleString()} tris`;
-      }
+      updateHudStats();
     }
 
     controls.update();
     renderer.render(scene, camera);
   }
 
+  $('#vfxBackdropSel')?.addEventListener('change', e => applyBackdrop(e.target.value));
+
   // Initial sync
+  applyBackdrop(state.backdrop);
   syncSimScene();
   syncAttrScene();
   renderAllUI();
@@ -1530,49 +1614,231 @@ export function initVfxTab(mountEl) {
 
   const api = {
     resize: resizeViewport,
+    setBackdrop: mode => applyBackdrop(mode),
     setSubtab: name => {
       const btn = mountEl.querySelector(`[data-vfx-subtab="${name}"]`);
       if (btn) btn.click();
     },
-    setCamera: (pos, tgt) => {
+    setCamera: (pos, tgt, doRender = true) => {
       if (Array.isArray(pos)) camera.position.set(pos[0], pos[1], pos[2]);
       if (Array.isArray(tgt)) controls.target.set(tgt[0], tgt[1], tgt[2]);
       controls.update();
-      renderer.render(scene, camera);
+      if (doRender) renderer.render(scene, camera);
     },
-    showWaterExplosionDemo: (renderStyle = 'realistic') => {
+    advance: (dtSec = 0.05, steps = 1, doRender = true) => {
+      controls.update();
+      const n = Math.max(0, steps | 0);
+      for (let i = 0; i < n; i++) stepSimulation(dtSec);
+      updateHudStats();
+      if (doRender) {
+        renderer.render(scene, camera);
+        renderer.getContext()?.finish?.();
+      }
+    },
+    setPixelRatio: pr => {
+      renderer.setPixelRatio(Math.max(0.5, Math.min(2, Number(pr) || 1)));
+      resizeViewport();
+    },
+    showBurningLogDemo: (doRender = true) => {
+      state.simLayers = [{
+        id: uid('simpar'), type: 'object', name: 'Burning Log Pyro', visible: true,
+        primitive: 'burning_log', meshFile: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        children: [
+          {
+            id: uid('simfx'), presetId: 'burning_log_fire',
+            name: 'Burning Log Pyro (3D Volume)', enabled: true,
+            params: { ...VFX_PRESET_MAP.burning_log_fire.defaults },
+          },
+        ],
+      }];
+      state.selectedSimParentId = state.simLayers[0].id;
+      state.selectedSimChildId = state.simLayers[0].children[0].id;
+      applyBackdrop('slate');
+      syncSimScene();
+      renderAllUI();
+      api.setCamera([0.85, 1.95, 5.4], [0.0, 1.45, 0], doRender);
+    },
+    showFireballDemo: (doRender = true) => {
+      state.simLayers = [{
+        id: uid('simpar'), type: 'geometry', name: 'Pyroclastic Fireball', visible: true,
+        shape: 'sphere', radius: 0.05, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        children: [
+          { id: uid('simfx'), presetId: 'fireball_burst', name: 'Explosive Fireball Burst (3D Pyro)', enabled: true, params: { ...VFX_PRESET_MAP.fireball_burst.defaults } },
+          { id: uid('simfx'), presetId: 'welding_sparks', name: 'Welding / Impact Sparks', enabled: true, params: { ...VFX_PRESET_MAP.welding_sparks.defaults, offsetY: 0.85, particleCount: 1800, opacity: 0.72 } },
+        ],
+      }];
+      state.selectedSimParentId = state.simLayers[0].id;
+      state.selectedSimChildId = state.simLayers[0].children[0].id;
+      applyBackdrop('slate');
+      syncSimScene();
+      renderAllUI();
+      api.setCamera([0.6, 3.1, 8.8], [0, 2.2, 0], doRender);
+    },
+    showFountainDemo: (doRender = true) => {
+      state.simLayers = [{
+        id: uid('simpar'), type: 'object', name: 'Plaza Fountain', visible: true,
+        primitive: 'fountain', meshFile: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        children: [
+          { id: uid('simfx'), presetId: 'fountain_jets', name: 'Fountain Jets (GPU FLIP)', enabled: true, params: { ...VFX_PRESET_MAP.fountain_jets.defaults } },
+        ],
+      }];
+      state.selectedSimParentId = state.simLayers[0].id;
+      state.selectedSimChildId = state.simLayers[0].children[0].id;
+      applyBackdrop('day');
+      syncSimScene();
+      renderAllUI();
+      api.setCamera([5.8, 3.9, 6.8], [0, 1.8, 0], doRender);
+    },
+    showWaterExplosionDemo: (renderStyle = 'realistic', doRender = true) => {
       state.simLayers = [{
         id: uid('simpar'), type: 'geometry', name: 'Houdini FLIP Water Explosion', visible: true,
         shape: 'sphere', radius: 0.01, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
         children: [
           {
-            id: uid('simfx'),
-            presetId: 'water_explosion',
-            name: 'Water Explosion / Geyser (FLIP)',
-            enabled: true,
+            id: uid('simfx'), presetId: 'water_explosion',
+            name: 'Water Explosion / Geyser (FLIP)', enabled: true,
             params: { ...VFX_PRESET_MAP.water_explosion.defaults, renderStyle },
           },
         ],
       }];
       state.selectedSimParentId = state.simLayers[0].id;
       state.selectedSimChildId = state.simLayers[0].children[0].id;
+      applyBackdrop('slate');
       syncSimScene();
       renderAllUI();
+      api.setCamera([0.8, 3.6, 10.6], [0, 2.8, 0], doRender);
     },
-    showWaterfallDemo: () => {
+    showWaterfallDemo: (doRender = true) => {
       state.simLayers = [{
-        id: uid('simpar'), type: 'geometry', name: 'Architectural Waterfall', visible: true,
-        shape: 'rectangle', width: 4.2, depth: 1.2, height: 0.4, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        id: uid('simpar'), type: 'object', name: 'Basalt Cliff Waterfall', visible: true,
+        primitive: 'waterfall_cliff', meshFile: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
         children: [
-          { id: uid('simfx'), presetId: 'waterfall', name: 'Waterfall Cascade', enabled: true, params: { ...VFX_PRESET_MAP.waterfall.defaults, offsetY: 3.8 } },
-          { id: uid('simfx'), presetId: 'water_splash', name: 'Basin Mist Plume', enabled: true, params: { ...VFX_PRESET_MAP.water_splash.defaults, offsetY: 0.35, spawnRadius: 2.0, particleCount: 520 } },
-          { id: uid('simfx'), presetId: 'rain_puddles', name: 'Splash Pool Ripples', enabled: true, params: { ...VFX_PRESET_MAP.rain_puddles.defaults, offsetY: 0.06, spawnRadius: 2.4 } },
+          { id: uid('simfx'), presetId: 'waterfall', name: 'Waterfall Cascade (GPU FLIP)', enabled: true, params: { ...VFX_PRESET_MAP.waterfall.defaults, offsetY: 3.52 } },
+          { id: uid('simfx'), presetId: 'water_splash', name: 'Plunge Basin Spray', enabled: true, params: { ...VFX_PRESET_MAP.water_splash.defaults, offsetY: 0.25, spawnRadius: 2.0, particleCount: 24000 } },
         ],
       }];
       state.selectedSimParentId = state.simLayers[0].id;
       state.selectedSimChildId = state.simLayers[0].children[0].id;
+      applyBackdrop('slate');
       syncSimScene();
       renderAllUI();
+      api.setCamera([5.2, 3.2, 8.6], [0, 1.8, 0.4], doRender);
+    },
+    showStormPuddlesDemo: (doRender = true) => {
+      state.simLayers = [
+        {
+          id: uid('simpar'), type: 'global', name: 'Heavy Storm Rain', visible: true,
+          position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+          children: [
+            { id: uid('simfx'), presetId: 'heavy_rain', name: 'Heavy Rain (Frustum Streaks)', enabled: true, params: { ...VFX_PRESET_MAP.heavy_rain.defaults } },
+          ],
+        },
+        {
+          id: uid('simpar'), type: 'geometry', name: 'Wet Puddles Surface', visible: true,
+          shape: 'rectangle', width: 10.0, depth: 10.0, height: 0.1, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+          children: [
+            { id: uid('simfx'), presetId: 'rain_puddles', name: 'Rain Puddles & Ripples', enabled: true, params: { ...VFX_PRESET_MAP.rain_puddles.defaults } },
+          ],
+        },
+      ];
+      state.selectedSimParentId = state.simLayers[1].id;
+      state.selectedSimChildId = state.simLayers[1].children[0].id;
+      applyBackdrop('night');
+      syncSimScene();
+      renderAllUI();
+      api.setCamera([5.6, 3.4, 7.2], [0, 0.4, 0], doRender);
+    },
+    showLightningDemo: (doRender = true) => {
+      state.simLayers = [{
+        id: uid('simpar'), type: 'object', name: 'Tesla Brazier Lightning', visible: true,
+        primitive: 'torch', meshFile: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        children: [
+          { id: uid('simfx'), presetId: 'electric_arcs', name: 'Plasma Lightning & Arcs (3D)', enabled: true, params: { ...VFX_PRESET_MAP.electric_arcs.defaults, offsetY: 1.65 } },
+        ],
+      }];
+      state.selectedSimParentId = state.simLayers[0].id;
+      state.selectedSimChildId = state.simLayers[0].children[0].id;
+      applyBackdrop('night');
+      syncSimScene();
+      renderAllUI();
+      api.setCamera([4.6, 2.8, 6.2], [0, 1.5, 0], doRender);
+    },
+    showFogLeavesDemo: (doRender = true) => {
+      state.simLayers = [
+        {
+          id: uid('simpar'), type: 'geometry', name: 'Volumetric Ground Fog', visible: true,
+          shape: 'rectangle', width: 11.5, depth: 11.5, height: 0.4, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+          children: [
+            { id: uid('simfx'), presetId: 'ground_fog', name: 'Rolling Ground Fog (3D Volume)', enabled: true, params: { ...VFX_PRESET_MAP.ground_fog.defaults } },
+            { id: uid('simfx'), presetId: 'autumn_leaves', name: 'Falling Autumn Leaves (3D)', enabled: true, params: { ...VFX_PRESET_MAP.autumn_leaves.defaults } },
+          ],
+        },
+      ];
+      state.selectedSimParentId = state.simLayers[0].id;
+      state.selectedSimChildId = state.simLayers[0].children[1].id;
+      applyBackdrop('slate');
+      syncSimScene();
+      renderAllUI();
+      api.setCamera([6.5, 3.6, 8.2], [0, 1.4, 0], doRender);
+    },
+    showWallFractureDemo: (doRender = true) => {
+      state.attrLayers = [{
+        id: uid('attrpar'), type: 'object', name: 'Destructible Masonry Wall', visible: true,
+        primitive: 'wall', meshFile: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        subdivLevel: 1, showGreenWireframe: true, detectSceneColliders: true,
+        isBaked: false, bakeSummary: '',
+        children: [
+          { id: uid('attrfx'), presetId: 'wall_fracture_collapse', name: 'Wall Fracture & Collapse', enabled: true, params: { ...ATTR_PRESET_MAP.wall_fracture_collapse.defaults } },
+        ],
+      }];
+      state.selectedAttrParentId = state.attrLayers[0].id;
+      state.selectedAttrChildId = state.attrLayers[0].children[0].id;
+      state.testColliderOn = true;
+      testColliderMesh.visible = true;
+      testColliderMesh.position.set(-4.5, 1.4, 0);
+      applyBackdrop('slate');
+      syncAttrScene();
+      renderAllUI();
+      api.setCamera([5.6, 3.0, 7.6], [0, 1.1, 0], doRender);
+    },
+    showGlassShatterDemo: (doRender = true) => {
+      state.attrLayers = [{
+        id: uid('attrpar'), type: 'object', name: 'Tempered Glass Panel', visible: true,
+        primitive: 'glass_pane', meshFile: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        subdivLevel: 1, showGreenWireframe: true, detectSceneColliders: true,
+        isBaked: false, bakeSummary: '',
+        children: [
+          { id: uid('attrfx'), presetId: 'glass_shatter', name: 'Glass Shatter Burst', enabled: true, params: { ...ATTR_PRESET_MAP.glass_shatter.defaults } },
+        ],
+      }];
+      state.selectedAttrParentId = state.attrLayers[0].id;
+      state.selectedAttrChildId = state.attrLayers[0].children[0].id;
+      state.testColliderOn = true;
+      testColliderMesh.visible = true;
+      testColliderMesh.position.set(-4.5, 1.4, 0);
+      applyBackdrop('slate');
+      syncAttrScene();
+      renderAllUI();
+      api.setCamera([4.8, 2.8, 6.8], [0, 1.2, 0], doRender);
+    },
+    showTreeWindDemo: (doRender = true) => {
+      state.attrLayers = [{
+        id: uid('attrpar'), type: 'object', name: 'Courtyard Tree', visible: true,
+        primitive: 'tree', meshFile: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        subdivLevel: 1, showGreenWireframe: true, detectSceneColliders: true,
+        isBaked: false, bakeSummary: '',
+        children: [
+          { id: uid('attrfx'), presetId: 'tree_wind_bend', name: 'Tree Wind Sway & Bend', enabled: true, params: { ...ATTR_PRESET_MAP.tree_wind_bend.defaults } },
+        ],
+      }];
+      state.selectedAttrParentId = state.attrLayers[0].id;
+      state.selectedAttrChildId = state.attrLayers[0].children[0].id;
+      state.testColliderOn = false;
+      testColliderMesh.visible = false;
+      applyBackdrop('slate');
+      syncAttrScene();
+      renderAllUI();
+      api.setCamera([5.6, 3.2, 7.2], [0, 1.8, 0], doRender);
     },
     getState: getSerializableState,
     loadState: loadSerializableState,
