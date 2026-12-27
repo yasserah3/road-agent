@@ -5,6 +5,7 @@ import {reviewBuildingImport,openBuildingFloors} from './building-import.js';
 import {openObjectEditor} from './object-editor.js';
 import {openImportSourceModal} from './system-object-modal.js';
 import {createSceneLayerWindow} from './scene-layer-window.js';
+import {ATTRIBUTE_CHANNEL_MAP, BLEND_MODES} from './dynamic-material-engine.js';
 import {createProjectLevelsPanel} from './project-levels-ui.js';
 import {importSceneFile} from './model-upload.js';
 import {sceneRequest as request} from './imported-scene-api.js';
@@ -439,6 +440,24 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   onVisibility:async(id,visible)=>{await setVisibilityFast([id],visible,[]);},
   onFoliageVisibility:async(gid,visible)=>{await setVisibilityFast([],visible,[gid]);},
   onFoliageOptimize:async g=>{const entries=await plantEntries();const plant=entries.get(g.id);optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);},
+  onConvertDynamic:layer=>{
+   if(!layer||!window.openDynamicMaterialStudio)return;
+   window.openDynamicMaterialStudio({
+    layerId:layer.id,
+    objectId:layer.object?.id||layer.object_id,
+    name:layer.name,
+    object:layer.object,
+    dynamicConfig:layer.object?.properties?.dynamic_creation||null,
+   },{
+    onApplied:async dynCfg=>{
+     layer.object=layer.object||{id:layer.object_id,name:layer.name,properties:{}};
+     layer.object.properties={...(layer.object.properties||{}),dynamic_creation:dynCfg};
+     layerWindow.setLayers(current?.layers||[]);
+     layerWindow.select(layer.id);
+     status(`Converted "${layer.name}" to Dynamic Creation Object (1 Material · 1 Modular Texture · ${dynCfg.uvNodes.length} UV Nodes).`);
+    }
+   });
+  },
   onSelectionChange:ids=>window.highlightSceneLayers?.(ids),
   renderInspector:renderLayerInspector,
   renderFoliageInspector,
@@ -801,7 +820,87 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
      pick.onchange=async()=>{pick.disabled=true;try{await window.viewBuildingFloor?.(layer.id,pick.value?Number(pick.value):null);status(pick.value?pick.selectedOptions[0].textContent+' of '+layer.name+' · from above, cut 20 cm under its top.':'Whole building.');}catch(e){status(e.message);pick.value='';}finally{pick.disabled=false;}};
      wrap.append(pick);card.append(wrap);}
    button('Building properties / units',()=>{const m=layer.object;window.createBuildingPropertyEditor().open({object:m,title:layer.name,properties:m.properties||{},note:'This building has its own identity in the imported scene and HTML export.',onSave:async properties=>{await post('/api/objects/'+m.id,{properties});m.properties=properties;if(properties.name){name.value=properties.name;summary.textContent=properties.name+' · '+(roleNames[layer.role]||layer.role)+(layer.object_group?' · '+groupLabel(layer.role,layer.object_group):'');applySingleLayerEdit(layer,{name:properties.name},{immediate:true});await flushLayerSaves();}}});});
-  }card.append(buttons);list.append(card);
+  }
+  const dynCfg=layer.object?.properties?.dynamic_creation;
+  if(dynCfg&&Array.isArray(dynCfg.uvNodes)){
+   button('🧩 Edit Dynamic Nodes…',()=>{
+    window.openDynamicMaterialStudio?.({
+     layerId:layer.id,
+     objectId:layer.object?.id||layer.object_id,
+     name:layer.name,
+     object:layer.object,
+     dynamicConfig:dynCfg,
+    },{
+     onApplied:async nextCfg=>{
+      layer.object.properties={...(layer.object.properties||{}),dynamic_creation:nextCfg};
+      layerWindow.setLayers(current?.layers||[]);
+      layerWindow.select(layer.id);
+     }
+    });
+   });
+   const dynBox=document.createElement('div');
+   dynBox.style.cssText='margin:8px 0;padding:8px;border-radius:6px;background:#13202c;border:1px solid #2b6f73';
+   const hdr=document.createElement('div');
+   hdr.style.cssText='display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:700;color:#5eead4;margin-bottom:6px';
+   hdr.textContent=`🧩 Dynamic Creation Attributes · 1 Material · 1 Texture (${dynCfg.resolution||2048}px)`;
+   dynBox.append(hdr);
+   const nodesWithAttrs=dynCfg.uvNodes.filter(n=>Array.isArray(n.attributes)&&n.attributes.length>0);
+   if(!nodesWithAttrs.length){
+    const empty=document.createElement('div');
+    empty.style.cssText='font-size:11px;color:#8fa6bd';
+    empty.textContent='No UV Node attributes added yet. Click "Edit Dynamic Nodes…" and use + on any UV Node to expose attributes here.';
+    dynBox.append(empty);
+   }else{
+    let persistTimer=null;
+    const syncLive=()=>{
+     const oid=layer.object?.id||layer.object_id;
+     window.updateDynamicCreationUniforms?.(oid,dynCfg.uvNodes,dynCfg);
+     clearTimeout(persistTimer);
+     persistTimer=setTimeout(()=>{
+      if(oid&&!String(oid).startsWith('demo_'))post('/api/objects/'+oid,{properties:layer.object.properties}).catch(()=>{});
+     },350);
+    };
+    for(const uvNode of nodesWithAttrs){
+     const grp=document.createElement('div');
+     grp.style.cssText='margin-top:6px;padding:6px;border-radius:5px;background:#0d1620;border:1px solid #24384c';
+     const title=document.createElement('div');
+     title.style.cssText='font-size:11px;font-weight:700;color:#e2e8f0;margin-bottom:4px';
+     title.textContent=`📐 ${uvNode.name}`;
+     grp.append(title);
+     for(const attr of uvNode.attributes){
+      const ch=ATTRIBUTE_CHANNEL_MAP[attr.channel];
+      if(!ch)continue;
+      const row=document.createElement('div');
+      row.style.cssText='display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 0;border-top:1px solid rgba(255,255,255,.06);font-size:11px';
+      const lbl=document.createElement('span');lbl.style.cssText='min-width:92px;color:#7dd3fc;font-weight:600';lbl.textContent=ch.label+(attr.mapDataUrl?' 🖼':'');
+      const modeSel=document.createElement('select');modeSel.style.cssText='font-size:10.5px;padding:2px 4px';
+      for(const bm of BLEND_MODES)modeSel.append(new Option(bm.label,bm.id,false,attr.blendMode===bm.id));
+      modeSel.onchange=()=>{attr.blendMode=modeSel.value;syncLive();};
+      let valEl;
+      if(ch.kind==='color'){
+       valEl=document.createElement('input');valEl.type='color';valEl.value=attr.value||ch.defaultValue;valEl.style.cssText='width:34px;height:22px;border:none;background:none;padding:0;cursor:pointer';
+       valEl.oninput=()=>{attr.value=valEl.value;syncLive();};
+      }else{
+       valEl=document.createElement('input');valEl.type='range';valEl.min=ch.min;valEl.max=ch.max;valEl.step=ch.step;valEl.value=attr.value??ch.defaultValue;valEl.style.cssText='flex:1;min-width:65px';
+       valEl.oninput=()=>{attr.value=Number(valEl.value);syncLive();};
+      }
+      const opEl=document.createElement('input');opEl.type='range';opEl.min=0;opEl.max=1;opEl.step=0.05;opEl.value=attr.opacity??1;opEl.title='Blend opacity';opEl.style.cssText='width:54px';
+      opEl.oninput=()=>{attr.opacity=Number(opEl.value);syncLive();};
+      const mapBtn=document.createElement('button');mapBtn.type='button';mapBtn.textContent='Map…';mapBtn.style.cssText='font-size:10px;padding:2px 6px';
+      mapBtn.onclick=()=>{
+       const fi=document.createElement('input');fi.type='file';fi.accept='image/*';
+       fi.onchange=()=>{const f=fi.files?.[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{attr.mapDataUrl=rd.result;lbl.textContent=ch.label+' 🖼';syncLive();};rd.readAsDataURL(f);};
+       fi.click();
+      };
+      row.append(lbl,valEl,modeSel,opEl,mapBtn);
+      grp.append(row);
+     }
+     dynBox.append(grp);
+    }
+   }
+   card.append(dynBox);
+  }
+  card.append(buttons);list.append(card);
  }
  async function plantEntries(){if(!current?.id)return new Map();try{const d=await request('/api/imported-scenes/'+current.id+'/plants');return new Map((d.objects||[]).filter(o=>o.group).map(o=>[o.group,o]));}catch{return new Map();}}
  function optimise(plant,note,onClosed=()=>{}){if(!window.openFoliageOptimizer){status('The plant optimiser is still loading; try again in a moment.');onClosed();return;}window.openFoliageOptimizer(plant,{afterImport:true,note,onClosed,onSaved:()=>{window.dispatchEvent(new CustomEvent('plants-changed',{detail:{object:plant.id}}));renderPlants();}});}
