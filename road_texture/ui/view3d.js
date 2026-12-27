@@ -228,12 +228,12 @@ if(!['sky','clear','haze','dust','fog','dense'].includes(WEATHER.mode)) WEATHER.
 WEATHER.density=THREE.MathUtils.clamp(Number.isFinite(+WEATHER.density)?+WEATHER.density:100,0,200);
 let weatherBaseFog = null;
 const WEATHER_PRESETS = {
-  sky:   { near: 4200, far: 32000, maxTerrainFog: 0.08 },
+  sky:   { near: 4200, far: 32000, maxTerrainFog: 0.18 },
   clear: { near: 0,    far: 0,     maxTerrainFog: 0.0  },
-  haze:  { near: 2800, far: 22000, maxTerrainFog: 0.14 },
-  dust:  { near: 1600, far: 14000, maxTerrainFog: 0.22, colour: 0xc8ad87 },
-  fog:   { near: 900,  far: 9000,  maxTerrainFog: 0.32, colour: 0xbac5cc },
-  dense: { near: 350,  far: 4200,  maxTerrainFog: 0.48, colour: 0xb8c2c9 },
+  haze:  { near: 2800, far: 22000, maxTerrainFog: 0.26 },
+  dust:  { near: 1600, far: 14000, maxTerrainFog: 0.34, colour: 0xc8ad87 },
+  fog:   { near: 900,  far: 9000,  maxTerrainFog: 0.44, colour: 0xbac5cc },
+  dense: { near: 350,  far: 4200,  maxTerrainFog: 0.60, colour: 0xb8c2c9 },
 };
 function safeSceneFogColor(rawColor, presetHex, exposure, maxExposedLum = 0.66){
   const exp = Math.max(Number(exposure) || 1, 1e-4);
@@ -366,7 +366,7 @@ function init(){
       if(host?.clientWidth && host?.clientHeight) camera.aspect = host.clientWidth / host.clientHeight;
       controls.maxPolarAngle = Math.PI * 0.505;
       applyWeatherFog();
-      clouds3D?.update?.(0, camera);
+      clouds3D?.update?.(0, camera, null, renderer?.toneMappingExposure || 1);
       if(dof) dof.enabled = false;
       camera.updateProjectionMatrix();
       ACC?.reset?.(); accDirty = true;
@@ -382,7 +382,7 @@ function init(){
       camera.zoom = 1;
       controls.maxPolarAngle = Math.PI * 0.495;
       applyWeatherFog();
-      clouds3D?.update?.(0, camera);
+      clouds3D?.update?.(0, camera, null, renderer?.toneMappingExposure || 1);
       if(dof) dof.enabled = !!DOF.on;
       if(opts.matchDistance !== false){
         const dir = camera.position.clone().sub(controls.target);
@@ -611,6 +611,7 @@ async function _ensureTerrainLayerPacks(){
 const TERRAIN_3D = {
   grid: null,
   mesh: null,
+  root: null,
   visible: true,
   scale: 1.0,
   cliffShading: true,
@@ -623,6 +624,26 @@ const TERRAIN_3D = {
   layers: _defaultTerrainLayers(),
   uniforms: null,
 };
+
+function _ensureTerrainRoot(){
+  if(!scene) return null;
+  if(!TERRAIN_3D.root){ TERRAIN_3D.root = new THREE.Group(); TERRAIN_3D.root.name = '_rtaTerrainRoot'; TERRAIN_3D.root.userData.rta_runtime = true; }
+  if(TERRAIN_3D.root.parent !== scene){ TERRAIN_3D.root.removeFromParent(); scene.add(TERRAIN_3D.root); }
+  return TERRAIN_3D.root;
+}
+function _computeTerrainOffset(){
+  if(!world || !importedScene) return {x:0,z:0};
+  const box = new THREE.Box3().setFromObject(world); if(box.isEmpty()) return {x:0,z:0};
+  const mid = box.getCenter(new THREE.Vector3()); return {x:mid.x,z:mid.z};
+}
+function syncTerrainAfterWorldChange(autoSnap = false){
+  const root = _ensureTerrainRoot();
+  if(TERRAIN_3D.mesh && root && TERRAIN_3D.mesh.parent !== root) root.add(TERRAIN_3D.mesh);
+  if(TERRAIN_3D.mesh){ TERRAIN_3D.mesh.visible = TERRAIN_3D.visible; if(PATCHES?.flat){ PATCHES.flat.visible=false; for(const sq of PATCHES.flat.children) sq.visible=false; } }
+  placeGround(); groundVis(); _syncSeaTerrainHeightField();
+  if(autoSnap && TERRAIN_3D.mesh && TERRAIN_3D.grid) snapObjectsToTerrain(true);
+  try{fitShadow();}catch(_){} try{draw();}catch(_){} return !!TERRAIN_3D.mesh;
+}
 
 function _syncTerrainUniforms(){
   const u = TERRAIN_3D.uniforms;
@@ -687,7 +708,7 @@ function rebuildTerrainMesh(){
   if(!scene) return null;
   if(TERRAIN_3D.mesh){
     TERRAIN_3D.mesh.parent?.remove(TERRAIN_3D.mesh);
-    TERRAIN_3D.mesh.geometry?.dispose?.();
+    TERRAIN_3D.mesh.traverse?.(child => { child.geometry?.dispose?.(); });
     TERRAIN_3D.mesh.material?.dispose?.();
     TERRAIN_3D.mesh = null;
     TERRAIN_3D.uniforms = null;
@@ -698,17 +719,9 @@ function rebuildTerrainMesh(){
   const w = Math.max(10, Number(g.widthM) || 500);
   const d = Math.max(10, Number(g.depthM) || 500);
 
-  TERRAIN_3D.offsetX = 0;
-  TERRAIN_3D.offsetZ = 0;
-  if(world){
-    const box = new THREE.Box3().setFromObject(world);
-    if(!box.isEmpty()){
-      const mid = new THREE.Vector3();
-      box.getCenter(mid);
-      TERRAIN_3D.offsetX = mid.x;
-      TERRAIN_3D.offsetZ = mid.z;
-    }
-  }
+  const terrainOffset = _computeTerrainOffset();
+  TERRAIN_3D.offsetX = terrainOffset.x;
+  TERRAIN_3D.offsetZ = terrainOffset.z;
 
   const geom = new THREE.PlaneGeometry(w, d, cols - 1, rows - 1);
   geom.rotateX(-Math.PI / 2);
@@ -728,7 +741,7 @@ function rebuildTerrainMesh(){
     pos.setY(i, h - 0.06);
     const slopeDeg = (g.slopes && g.slopes[i] != null) ? g.slopes[i] : 0;
     const elevT = Math.max(0, Math.min(1, rawH / maxRel));
-    const slopeT = Math.max(0, Math.min(1, slopeDeg / 90.0));
+    const slopeT = Math.max(0, Math.min(1, slopeDeg / 50.0));
     const flowT = (g.flow && g.flow[i] != null) ? Math.max(0, Math.min(1, g.flow[i])) : 0;
     const sedT = (g.sediment && g.sediment[i] != null) ? Math.max(0, Math.min(1, g.sediment[i])) : 0;
 
@@ -761,17 +774,8 @@ function rebuildTerrainMesh(){
   _syncTerrainUniforms();
   applyWeatherFog();
 
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 1.0,
-    metalness: 0.02,
-    // The DEM is a heightfield, not a closed solid. Render both faces so the sky
-    // cannot show through when the camera passes below a steep slope or ridge.
-    side: THREE.DoubleSide,
-    transparent: false,
-    opacity: 1.0,
-    depthWrite: true,
-  });
+  const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.94, metalness:0.0, envMapIntensity:0.42, specularIntensity:0.08, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
+  mat.customProgramCacheKey = () => 'rta-terrain-matte-v3';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -828,14 +832,24 @@ function rebuildTerrainMesh(){
           o.rgh = 0.90;
           o.h = 0.5;
           float sc = max(0.005, uGlobalTiling * tile * 0.028);
+          float rtaDistBlend = smoothstep(85.0, 820.0, length(cameraPosition - vRtaWorldPos));
+          mat2 rtaMacroRot = mat2(0.82, -0.57, 0.57, 0.82);
+          vec2 rtaMacroXZ = rtaMacroRot * (vRtaWorldPos.xz * sc * 0.16);
+          float rtaMacro = rtaFbm(rtaMacroXZ * 2.4);
           vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
           if(hasTex > 0.5){
-            float depth = 0.0; // Deliberately disabled for terrain; retain normal maps without POM distortion.
+            float depth = 0.0;
             vec2 pDirXZ = viewDir.xz / max(abs(viewDir.y), 0.38);
             vec2 uvXZ = rtaParallaxUV(vRtaWorldPos.xz * sc, pDirXZ, orhTex, depth);
-            vec3 ty = texture2D(tex, uvXZ).rgb;
-            vec3 ny = (hasPbr > 0.5) ? (texture2D(norTex, uvXZ).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
-            vec3 orhY = (hasPbr > 0.5) ? texture2D(orhTex, uvXZ).rgb : vec3(1.0, 0.88, 0.5);
+            vec3 tyNear = texture2D(tex, uvXZ).rgb;
+            vec3 tyMacro = texture2D(tex, rtaMacroXZ).rgb;
+            vec3 ty = mix(tyNear, tyMacro, rtaDistBlend * 0.58) * (0.94 + 0.12 * rtaMacro);
+            vec3 nyNear = (hasPbr > 0.5) ? (texture2D(norTex, uvXZ).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
+            vec3 nyMacro = (hasPbr > 0.5) ? (texture2D(norTex, rtaMacroXZ).xyz * 2.0 - 1.0) : nyNear;
+            vec3 ny = normalize(mix(nyNear, nyMacro, rtaDistBlend * 0.35));
+            vec3 orhNear = (hasPbr > 0.5) ? texture2D(orhTex, uvXZ).rgb : vec3(1.0, 0.88, 0.5);
+            vec3 orhMacro = (hasPbr > 0.5) ? texture2D(orhTex, rtaMacroXZ).rgb : orhNear;
+            vec3 orhY = mix(orhNear, orhMacro, rtaDistBlend * 0.35);
             if(aw.y > 0.82){
               o.col = ty * baseCol * mix(0.65, 1.0, orhY.r);
               o.nor = ny;
@@ -845,12 +859,19 @@ function rebuildTerrainMesh(){
             }
             // Dominant-axis triplanar side projection for steep cliffs (no vertical stretching, 2x faster)
             vec2 uvSide = (aw.x > aw.z) ? (vRtaWorldPos.zy * sc) : (vRtaWorldPos.xy * sc);
+            vec2 uvSideMacro = rtaMacroRot * uvSide * 0.16;
             float sideW = clamp(1.0 - aw.y, 0.0, 1.0);
-            vec3 tSide = texture2D(tex, uvSide).rgb;
+            vec3 tSideNear = texture2D(tex, uvSide).rgb;
+            vec3 tSideMacro = texture2D(tex, uvSideMacro).rgb;
+            vec3 tSide = mix(tSideNear, tSideMacro, rtaDistBlend * 0.58) * (0.94 + 0.12 * rtaMacro);
             vec3 col = mix(ty, tSide, sideW);
             if(hasPbr > 0.5){
-              vec3 nSide = texture2D(norTex, uvSide).xyz * 2.0 - 1.0;
-              vec3 orhSide = texture2D(orhTex, uvSide).rgb;
+              vec3 nSideNear = texture2D(norTex, uvSide).xyz * 2.0 - 1.0;
+              vec3 nSideMacro = texture2D(norTex, uvSideMacro).xyz * 2.0 - 1.0;
+              vec3 nSide = normalize(mix(nSideNear, nSideMacro, rtaDistBlend * 0.35));
+              vec3 orhSideNear = texture2D(orhTex, uvSide).rgb;
+              vec3 orhSideMacro = texture2D(orhTex, uvSideMacro).rgb;
+              vec3 orhSide = mix(orhSideNear, orhSideMacro, rtaDistBlend * 0.35);
               vec3 orh = mix(orhY, orhSide, sideW);
               o.nor = normalize(mix(ny, nSide, sideW));
               o.rgh = clamp(orh.g, 0.25, 0.98);
@@ -879,7 +900,8 @@ function rebuildTerrainMesh(){
           int m = int(params.y + 0.5);
           if(m == 0) return strength;
           float v = 0.0;
-          float liveSlope = 1.0 - clamp(abs(vRtaWorldNrm.y), 0.0, 1.0);
+          vec3 rtaMaskNrm = gl_FrontFacing ? normalize(vRtaWorldNrm) : -normalize(vRtaWorldNrm);
+          float liveSlope = clamp(sqrt(max(0.0, 1.0 - rtaMaskNrm.y * rtaMaskNrm.y)) * 1.15, 0.0, 1.0);
           if(m == 1) v = vRtaMasks.x;
           else if(m == 2) v = max(vRtaMasks.y, liveSlope);
           else if(m == 3) v = max(vRtaMasks.y, liveSlope);
@@ -922,7 +944,7 @@ function rebuildTerrainMesh(){
           }
           diffuseColor.rgb = col;
           rtaBlendNor = normalize(vec3(nrm.xy * uNormalStrength, max(0.25, nrm.z)));
-          rtaBlendRgh = rgh;
+          rtaBlendRgh = clamp(rgh, 0.85, 0.99);
         }
       `)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -930,7 +952,7 @@ function rebuildTerrainMesh(){
       `)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if(uUseMultiMat > 0.5 && uNormalStrength > 0.001){
-          vec3 rtaN = normalize(vRtaWorldNrm);
+          vec3 rtaN = gl_FrontFacing ? normalize(vRtaWorldNrm) : -normalize(vRtaWorldNrm);
           vec3 rtaUp = abs(rtaN.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
           vec3 rtaT = normalize(cross(rtaUp, rtaN));
           vec3 rtaB = cross(rtaN, rtaT);
@@ -938,7 +960,7 @@ function rebuildTerrainMesh(){
           normal = normalize((viewMatrix * vec4(rtaWorldPerturbed, 0.0)).xyz);
         }
       `)
-      .replace('#include <fog_fragment>', '\n#ifdef USE_FOG\n  #ifdef FOG_EXP2\n    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );\n  #else\n    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );\n  #endif\n  fogFactor = clamp(fogFactor, 0.0, uMaxFog);\n  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );\n#endif\n')
+      .replace('#include <fog_fragment>', '\n#ifdef USE_FOG\n  #ifdef FOG_EXP2\n    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );\n  #else\n    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );\n  #endif\n  fogFactor *= exp(-max(0.0, vRtaWorldPos.y - 35.0) * 0.0011);\n  fogFactor = clamp(fogFactor, 0.0, uMaxFog);\n  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );\n#endif\n')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n        gl_FragColor.a = 1.0;');
   };
 
@@ -973,7 +995,7 @@ function rebuildTerrainMesh(){
   skirtGeo.computeVertexNormals();
   const skirt = new THREE.Mesh(skirtGeo, mat);
   skirt.name = 'Terrain perimeter walls';
-  skirt.userData.rtaTerrainSkirt = true;
+  skirt.userData.rtaTerrainPerimeter = true;
   skirt.castShadow = false;
   skirt.receiveShadow = true;
   mesh.add(skirt);
@@ -992,7 +1014,7 @@ function rebuildTerrainMesh(){
   bottomGeo.computeVertexNormals();
   const bottom = new THREE.Mesh(bottomGeo, mat);
   bottom.name = 'Terrain underside';
-  bottom.userData.rtaTerrainSkirt = true;
+  bottom.userData.rtaTerrainPerimeter = true;
   bottom.castShadow = false;
   bottom.receiveShadow = true;
   mesh.add(bottom);
@@ -1000,12 +1022,12 @@ function rebuildTerrainMesh(){
   mesh.position.set(TERRAIN_3D.offsetX, 0, TERRAIN_3D.offsetZ);
   mesh.receiveShadow = true;
   // Only cast terrain shadows when real mountains/cliffs exist; flat coastal terrain must never shadow the roads!
-  const hasRealMountains = (Number(g.reliefM) || 0) >= 85 && (Number(g.flatPct) ?? 100) < 80;
-  mesh.castShadow = hasRealMountains;
+  const flatPctVal = Number.isFinite(Number(g.flatPct)) ? Number(g.flatPct) : (Array.isArray(g.slopes) && g.slopes.length ? 100 * g.slopes.filter(v => Number.isFinite(Number(v)) && Number(v) < 8).length / g.slopes.length : 100);
+  mesh.castShadow = (Number(g.reliefM) || 0) >= 35 && flatPctVal < 92;
   mesh.visible = TERRAIN_3D.visible;
   mesh.userData.part = 'terrain';
   mesh.userData.rtaTerrain = true;
-  (world || scene).add(mesh);
+  _ensureTerrainRoot().add(mesh);
   TERRAIN_3D.mesh = mesh;
   // Keep the cloud deck above the actual DEM peak instead of using a fixed 480 m
   // altitude that can sit halfway up Saudi mountain ranges.
@@ -1024,6 +1046,7 @@ function rebuildTerrainMesh(){
   placeGround();
   _syncSeaTerrainHeightField();
   if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
+  try{fitShadow();}catch(_){}
   _ensureTerrainLayerPacks();
   try{ draw(); }catch(_){}
   return mesh;
@@ -1067,7 +1090,7 @@ function _syncSeaTerrainHeightField(){
 const _DRAPE_PART_RE = /road|street|sidewalk|kerb|curb|marking|island|block|ground|pave|asphalt|decal|lane|roundabout|crosswalk/i;
 
 function _isDrapeMesh(mesh){
-  if(!mesh || !mesh.isMesh || mesh.userData?.rtaTerrain || mesh.userData?.rtaTerrainSkirt) return false;
+  if(!mesh || !mesh.isMesh || mesh.userData?.rtaTerrain || mesh.userData?.rtaTerrainSkirt || mesh.userData?.rtaTerrainPerimeter) return false;
   const part = String(mesh.userData?.part || mesh.material?.userData?.part || mesh.name || '');
   if(_DRAPE_PART_RE.test(part)) return true;
   if(mesh.parent && _DRAPE_PART_RE.test(String(mesh.parent.name || mesh.parent.userData?.part || ''))) return true;
@@ -1090,7 +1113,9 @@ function _drapeMeshVertices(mesh, enable){
     for(let i = 0; i < pos.count; i++){
       v.set(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]).applyMatrix4(mw);
       const h = sampleTerrainHeight(v.x, v.z);
-      v.y += h + 0.03; // tiny lift above terrain surface to prevent z-fighting
+      const hX = sampleTerrainHeight(v.x+1,v.z)-sampleTerrainHeight(v.x-1,v.z);
+      const hZ = sampleTerrainHeight(v.x,v.z+1)-sampleTerrainHeight(v.x,v.z-1);
+      v.y += h + 0.14 + Math.min(0.45, Math.hypot(hX,hZ)*0.04);
       v.applyMatrix4(inv);
       pos.setXYZ(i, v.x, v.y, v.z);
     }
@@ -1113,13 +1138,12 @@ function _drapeMeshVertices(mesh, enable){
 
 function _removeSkirts(root){
   if(!root) return;
-  const rm = [];
-  root.traverse(n => { if(n.userData?.rtaTerrainSkirt) rm.push(n); });
-  for(const s of rm){
-    s.removeFromParent();
-    s.geometry?.dispose?.();
-    s.material?.dispose?.();
-  }
+  const rm=[]; root.traverse(n=>{if(!n.userData?.rtaTerrain&&!n.userData?.rtaTerrainPerimeter&&n.userData?.rtaTerrainSkirt)rm.push(n);});
+  for(const s of rm){s.removeFromParent();s.geometry?.dispose?.();if(s.material&&s.material!==TERRAIN_3D.mesh?.material)s.material.dispose?.();}
+}
+function _drapeSubtreeToTerrain(root){
+  if(!root||!TERRAIN_3D.grid||!TERRAIN_3D.visible)return 0;
+  let count=0;root.updateWorldMatrix?.(true,true);root.traverse(n=>{if(_isDrapeMesh(n)&&_drapeMeshVertices(n,true))count++;});return count;
 }
 
 function snapObjectsToTerrain(enable){
@@ -1135,8 +1159,8 @@ function snapObjectsToTerrain(enable){
   _removeSkirts(world);
 
   // 2. Drape road/sidewalk/kerb/island/marking meshes vertex-by-vertex, and snap discrete buildings/objects + add foundation skirts
-  for(const child of world.children){
-    if(!child || child.userData?.rtaTerrain || child.userData?.rtaTerrainSkirt) continue;
+  for(const child of [...world.children]){
+    if(!child || !child.visible || child===PATCHES?.flat || child.name==='Map texture (far)' || child.userData?.rtaTerrain || child.userData?.rtaTerrainSkirt || child.userData?.rtaTerrainPerimeter) continue;
     let drapedAny = false;
     child.traverse(n => {
       if(_isDrapeMesh(n)){
@@ -1912,7 +1936,10 @@ function setBloom(t, exposure){
 function fitShadow(){
   const t = TIMES[time], d = sunDir(t);
   const dist = camera.position.distanceTo(controls.target);
-  const r = THREE.MathUtils.clamp(dist * 0.9, 40, Math.max(radius * 1.2, 60));
+  const terrainCasts = !!(TERRAIN_3D.mesh?.visible && TERRAIN_3D.mesh?.castShadow);
+  const terrainSpan = Math.max(Number(TERRAIN_3D.grid?.widthM)||0, Number(TERRAIN_3D.grid?.depthM)||0);
+  const shadowCap = terrainCasts ? Math.max(radius*1.2,60,Math.min(3400,terrainSpan)) : Math.max(radius*1.2,60);
+  const r = THREE.MathUtils.clamp(dist * 0.9, 40, shadowCap);
   const sc = sun.shadow.camera;
   const texel = 2 * r / sun.shadow.mapSize.x;
   // whole shadow-map texels, so shadows do not shimmer as the view moves
@@ -2555,6 +2582,8 @@ window.openLargeRoadScene=async(doc,ids)=>{
   document.querySelector('[data-tab="view3d"]').click();if(!renderer&&!init())throw new Error('3D rendering is unavailable');
   endLargeRoadScene();endPatches();endDots();dropBakes();detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}
   importedScene=null;world=new THREE.Group();world.name='large-road-project';scene.add(world);restoreHTMLImports();roadPreview=null;worldBase=null;worldParts=null;
+   syncTerrainAfterWorldChange(false);
+   window.dispatchEvent(new CustomEvent('scene3d',{detail:{source:'large-road-project'}}));
   const state={id:doc.id,wanted:new Set(ids),loaded:new Map(),timer:null,cancelled:false};LARGE_ROAD_SCENE=state;
   const patches=doc.patches.filter(p=>state.wanted.has(p.id)),bounds=new THREE.Box3();for(const p of patches){bounds.expandByPoint(new THREE.Vector3(p.m[0]-doc.width_m/2,0,p.m[1]-doc.height_m/2));bounds.expandByPoint(new THREE.Vector3(p.m[2]-doc.width_m/2,0,p.m[3]-doc.height_m/2));}
   if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(60,bounds.getSize(new THREE.Vector3()).length()/2));
@@ -2574,7 +2603,7 @@ window.openLargeRoadScene=async(doc,ids)=>{
         }
         const gltf=await new GLTFLoader().loadAsync(patch.model);if(state.cancelled||LARGE_ROAD_SCENE!==state){disposeAreaModel(gltf.scene);return;}
         const previous=state.loaded.get(patch.id);if(previous){world.remove(previous.root);disposeAreaModel(previous.root);}
-        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[],traffic=[];
+        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);_drapeSubtreeToTerrain(gltf.scene);let lamps=[],traffic=[];
         try{const r=await fetch(patch.model.replace('.glb','.json')),report=await r.json();lamps=report.lamps||[];traffic=report.traffic||[];}catch(_){}
         state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,m:patch.m,lamps,traffic});changed=true;
       }
@@ -2729,6 +2758,8 @@ async function startPatches(res, gid, early){
   world = new THREE.Group();
   world.name = 'patches';
   scene.add(world);restoreHTMLImports();
+  syncTerrainAfterWorldChange(false);
+  window.dispatchEvent(new CustomEvent('scene3d',{detail:{source:'generated-patches'}}));
   worldBase = worldParts = null;
   const g = scene.getObjectByName('grid'); if(g) scene.remove(g);
   const [Wm, Hm] = res.size_m, P = res.patch_m;
@@ -2907,6 +2938,7 @@ async function loadPatch(it){
     gltf.scene.name = 'patch_' + it.id;
     const old = it.obj;
     world.add(gltf.scene);
+     _drapeSubtreeToTerrain(gltf.scene);
     it.obj=gltf.scene;it.objUrl=url;it.bytes=estimateObjectBytes(gltf.scene);it.lastUsed=performance.now();
     if(old)dropPatchObject(old);
     evictPatchFor(patchDist(it.m,controls.target.x,controls.target.z),0,it.id);
@@ -3070,6 +3102,7 @@ function endDots(){
 // which squares show dots, which the flat texture: the dots wherever no patch is in
 // (all of them while one whole model is built), else the flat squares as before
 function groundVis(){
+  const terrainCoversMap = !!(TERRAIN_3D.mesh && TERRAIN_3D.mesh.visible && TERRAIN_3D.grid);
   const dots = DOTS && DOTS.group && !DOTS.suspended;
   if(dots){
     for(const [id, pts] of DOTS.cells){
@@ -3081,8 +3114,9 @@ function groundVis(){
   }
   if(PATCHES) for(const sq of PATCHES.flat.children){
     const it = PATCHES.items.get(sq.name.slice(5));
-    sq.visible = !(it && it.obj) && !dots;
+    sq.visible = !terrainCoversMap && !(it && it.obj) && !dots;
   }
+  if(PATCHES?.flat) PATCHES.flat.visible = !terrainCoversMap;
 }
 
 // ----------------------------------------------------------------- build from a point
@@ -5130,7 +5164,7 @@ function loop(){
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   animateSea(performance.now());
   walk();
-  { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); vfxRuntime?.tick(dt, camera); if(!PROBE.skip.clouds) clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff)); }
+  { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); vfxRuntime?.tick(dt, camera); if(!PROBE.skip.clouds) clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff), renderer?.toneMappingExposure || 1); }
   if(!(photo && photo.on) && !floorView?.walk && !walkSim?.on) controls.update();     // the photo's camera stays exactly put; a walk turns the camera itself
   reflectionProbeEditor?.tick();
   dotsTick();
@@ -6856,7 +6890,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       rebuildTerrainMesh();
       return { ok: true, active: !!TERRAIN_3D.mesh };
     },
-    setVisible: (v) => { TERRAIN_3D.visible = !!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible = TERRAIN_3D.visible; draw(); },
+    setVisible: (v) => { TERRAIN_3D.visible=!!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible=TERRAIN_3D.visible; placeGround(); groundVis(); _syncSeaTerrainHeightField(); try{fitShadow();}catch(_){} draw(); },
     setScale: (s) => { TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(s) || 1)); if(TERRAIN_3D.grid) rebuildTerrainMesh(); },
     setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; _syncTerrainUniforms(); try{ draw(); }catch(_){} },
     setMaterials: (cfg = {}) => {

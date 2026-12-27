@@ -344,7 +344,24 @@ class Service:
         if stop.is_set():raise InterruptedError('Stopped')
         t_patch=time.perf_counter()
         if doc['kind']=='coords':
-            settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True,'method':doc.get('method','original')};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register,cancel_event=stop)
+            # Cache one DEM for the complete Large Area. Per-patch coordinate downloads
+            # must not replace WORK/terrain/active with the last 1 km tile.
+            if not doc.get('terrain_ready') and isinstance(doc.get('bounds'), (list, tuple)) and len(doc['bounds']) == 4:
+                try:
+                    from app import terrain as TR
+                    terrain_root = self.coords_root.parent / 'terrain'
+                    h_m, t_meta = TR.fetch_terrarium_dem(tuple(doc['bounds']), zoom=13, cache_dir=terrain_root / 'tile_cache')
+                    t_meta['widthM'] = round(float(doc.get('width_m') or t_meta.get('widthM') or 1000.0), 2)
+                    t_meta['depthM'] = round(float(doc.get('height_m') or t_meta.get('depthM') or 1000.0), 2)
+                    TR.process_and_save_terrain(h_m, t_meta, terrain_root / 'active', grid_res=160, smooth_sigma=1.4, exaggerate=1.0, carve_roads=False)
+                    with self.lock:
+                        cur = self.get(pid)
+                        cur['terrain_ready'] = True
+                        self.save(cur)
+                    doc['terrain_ready'] = True
+                except Exception as exc:
+                    self._log(pid, f'full-area terrain fetch skipped ({exc})')
+            settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True,'skip_active_terrain':True,'method':doc.get('method','original')};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register,cancel_event=stop)
             next(j for k,j in self.jobs.items() if k.startswith(pid+':') and j['stop'] is stop)['child']=jid
             seen_log=0;last_stage=None;last_eta_push=0.0
             while not stop.wait(.25):

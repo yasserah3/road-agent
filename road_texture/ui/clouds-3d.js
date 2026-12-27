@@ -66,14 +66,29 @@ export function createCloudLayer(THREE, scene, initial = {}) {
     { dy: 24,  repeat: 3.2, vx: 0.0060, vz: 0.0020, op: 0.45, seed: 71 },
   ];
 
-  const planeGeo = new THREE.PlaneGeometry(3600, 3600, 1, 1);
+  // Large camera-following cloud deck with a radial alpha falloff so no square
+  // plane edge is visible at the horizon.
+  const planeGeo = new THREE.PlaneGeometry(18000, 18000, 1, 1);
   planeGeo.rotateX(-Math.PI / 2);
+  const radialCanvas = document.createElement('canvas');
+  radialCanvas.width = radialCanvas.height = 512;
+  const radialCtx = radialCanvas.getContext('2d');
+  const radialGradient = radialCtx.createRadialGradient(256, 256, 70, 256, 256, 256);
+  radialGradient.addColorStop(0, 'rgba(255,255,255,1)');
+  radialGradient.addColorStop(0.68, 'rgba(255,255,255,0.92)');
+  radialGradient.addColorStop(1, 'rgba(255,255,255,0)');
+  radialCtx.fillStyle = radialGradient;
+  radialCtx.fillRect(0, 0, 512, 512);
+  const radialAlphaTex = new THREE.CanvasTexture(radialCanvas);
+  radialAlphaTex.colorSpace = THREE.NoColorSpace;
+  radialAlphaTex.needsUpdate = true;
 
   const layers = layerSpecs.map((spec, idx) => {
     const tex = makeCloudTexture(spec.seed);
-    tex.repeat.set(spec.repeat, spec.repeat);
+    tex.repeat.set(spec.repeat * 2.6, spec.repeat * 2.6);
     const mat = new THREE.MeshBasicMaterial({
       map: tex,
+      alphaMap: radialAlphaTex,
       color: new THREE.Color(0xf6f9ff),
       transparent: true,
       opacity: spec.op,
@@ -118,8 +133,13 @@ export function createCloudLayer(THREE, scene, initial = {}) {
   }
   applyVisibility();
 
-  function update(dt, camera, tintColor = null) {
+  const _litTint = new THREE.Color(0xf6f9ff);
+  function update(dt, camera, tintColor = null, exposure = 1.0) {
     if (!group.visible) return;
+    const exp = Number.isFinite(+exposure) && +exposure > 1e-4 ? +exposure : 1.0;
+    const skyGain = Math.min(24.0, Math.max(0.65, 0.92 / exp));
+    _litTint.copy(tintColor && tintColor.isColor ? tintColor : _litTint.setHex(0xf6f9ff));
+    _litTint.multiplyScalar(skyGain);
     const step = Math.min(Math.max(dt || 0, 0), 0.1);
     const speedScale = Math.max(0, settings.speed) / 100;
     const dens = Math.max(0, Math.min(1, settings.density / 100));
@@ -137,7 +157,7 @@ export function createCloudLayer(THREE, scene, initial = {}) {
     for (const l of layers) {
       l.tex.offset.x = (l.tex.offset.x + l.spec.vx * speedScale * step) % 1;
       l.tex.offset.y = (l.tex.offset.y + l.spec.vz * speedScale * step) % 1;
-      if (tintColor) l.mat.color.copy(tintColor);
+      l.mat.color.copy(_litTint);
       // Softly fade individual planes right at camera altitude to avoid harsh clipping edges
       let proximityFade = 1;
       if (camera && !isOrtho) {
@@ -162,7 +182,7 @@ export function createCloudLayer(THREE, scene, initial = {}) {
         veilMesh.quaternion.copy(camera.quaternion);
         veilTex.offset.x = (veilTex.offset.x + 0.015 * speedScale * step) % 1;
         veilTex.offset.y = (veilTex.offset.y + 0.006 * speedScale * step) % 1;
-        if (tintColor) veilMat.color.copy(tintColor);
+        veilMat.color.copy(_litTint);
         veilMat.opacity = veilAlpha;
       }
     } else {
@@ -181,6 +201,7 @@ export function createCloudLayer(THREE, scene, initial = {}) {
   function dispose() {
     scene.remove(group);
     planeGeo.dispose();
+    radialAlphaTex.dispose();
     veilGeo.dispose();
     veilTex.dispose();
     veilMat.dispose();
