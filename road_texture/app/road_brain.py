@@ -441,3 +441,126 @@ def review_and_repair_3d_roads(
                 mesh.sw_owner = keep_so
 
     return report
+
+
+# ------------------------------------------------------------------ 5. Thin & Small Street Detector (Road Brain)
+
+def detect_thin_streets(
+    rgb: np.ndarray,
+    road_base: np.ndarray,
+    water_mask: Optional[np.ndarray] = None,
+    mpp: float = 0.5,
+) -> Tuple[np.ndarray, Dict[str, int]]:
+    """
+    Road Brain Thin-Street Detector:
+    Recovers narrow 1-4 px pale cool-grey local/port/neighborhood streets that
+    standard colour thresholds and binary_opening drop or break into dots.
+
+    Uses:
+      1. Local dark-ridge contrast (local_max_luma - luma >= 4.0) so faint
+         anti-aliased 1-2 px grey lines on bright white land (RGB ~247) stand out cleanly.
+      2. Cool-grey street spectral filter excluding water, coastal shoreline fringe,
+         green parks, and warm buildings/beige sand.
+      3. Micro-gap bridging (3x3 closing) to reconnect dotted thin lines into solid strokes.
+      4. Topology & connectivity filter: keeps components that connect to the main road
+         network (span >= 6 px) OR form elongated linear road segments (span >= 14 px,
+         low solidity/fill ratio so compact specks or square buildings are rejected).
+    """
+    H, W = rgb.shape[:2]
+    stats = {"thin_streets_recovered": 0, "thin_streets_px": 0}
+    if H < 8 or W < 8:
+        return np.zeros((H, W), dtype=bool), stats
+
+    r = rgb[..., 0].astype(np.int16)
+    g = rgb[..., 1].astype(np.int16)
+    b = rgb[..., 2].astype(np.int16)
+    luma = (0.299 * r + 0.587 * g + 0.114 * b).astype(np.float32)
+
+    # Local bright land reference (radius 5 px covers across 1-4 px thin streets)
+    local_bg = ndi.maximum_filter(luma, size=9)
+    ridge = local_bg - luma
+
+    # Cool-grey thin street spectral signature on light land:
+    # - Slightly darker than local bright land (ridge >= 4.0)
+    # - Neutral-to-cool grey (b >= r + 1, b >= g - 1, not warm/yellow/orange, not green park)
+    # - Not dark UI / black border (r >= 135) and not pure white land (r <= 243)
+    not_green = (g - b) <= 2
+    not_warm = (r - b) <= 0
+    not_cyan_water = ~((g - r >= 16) & (b - g <= 26))
+    cool_grey = (
+        (r >= 135) & (r <= 243) & (b <= 247)
+        & (b >= r + 1) & not_green & not_warm & not_cyan_water
+        & (ridge >= 4.0)
+    )
+
+    # Exclude water + a 2-pixel coastal shoreline anti-aliasing fringe
+    if water_mask is not None and np.any(water_mask):
+        wm = np.asarray(water_mask, bool)
+        if wm.shape == (H, W):
+            water_guard = ndi.binary_dilation(wm, structure=np.ones((5, 5), bool))
+            cool_grey &= ~water_guard
+
+    # Exclude pixels already in road_base (we still keep road_base for connectivity checks)
+    base = np.asarray(road_base, bool)
+    cand = cool_grey & ~base
+    if not cand.any():
+        return np.zeros((H, W), dtype=bool), stats
+
+    # Bridge 1-2 px anti-aliasing gaps along thin streets using directional + cross closing
+    cross = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
+    bridged = ndi.binary_closing(cand | base, structure=cross) & ~base
+    if water_mask is not None and np.any(water_mask):
+        bridged &= ~water_guard
+    # Only allow closed pixels that are also somewhat darker than local_bg (ridge >= 2.0)
+    # so closing never bleeds across bright white land between parallel streets
+    cand = cand | (bridged & (ridge >= 2.0) & not_green & not_warm & not_cyan_water)
+
+    # Connected-component topology filter (8-connected)
+    lab, n = ndi.label(cand, structure=np.ones((3, 3), bool))
+    if n == 0:
+        return np.zeros((H, W), dtype=bool), stats
+
+    base_touch = ndi.binary_dilation(base, structure=np.ones((5, 5), bool))
+    slices = ndi.find_objects(lab)
+    keep = np.zeros(n + 1, dtype=bool)
+    kept_count = 0
+
+    for k, sl in enumerate(slices, start=1):
+        if sl is None:
+            continue
+        sub = (lab[sl] == k)
+        px = int(sub.sum())
+        if px < 6:
+            continue
+        bh = sl[0].stop - sl[0].start
+        bw = sl[1].stop - sl[1].start
+        diag = math.hypot(bh, bw)
+        if diag < 6.0:
+            continue
+        touches_main = bool((sub & base_touch[sl]).any())
+        # Fill ratio inside bounding box: thin streets have low fill (or high aspect ratio),
+        # whereas solid square blobs/buildings have high fill & ~1:1 aspect
+        aspect = max(bh, bw) / max(1.0, float(min(bh, bw)))
+        fill = px / max(1.0, float(bh * bw))
+        is_linear = (aspect >= 2.2) or (fill <= 0.42)
+
+        if touches_main and diag >= 6.0 and (is_linear or px <= 24):
+            keep[k] = True
+            kept_count += 1
+        elif diag >= 14.0 and is_linear:
+            keep[k] = True
+            kept_count += 1
+
+    out = keep[lab]
+    if out.any():
+        # Ensure recovered thin streets are at least 2 px thick so downstream skeleton/quadmesh
+        # never breaks a 1 px diagonal street into disconnected dots
+        out = ndi.binary_dilation(out, structure=cross)
+        if water_mask is not None and np.any(water_mask):
+            out &= ~np.asarray(water_mask, bool)
+        out &= ~base
+
+    stats["thin_streets_recovered"] = kept_count
+    stats["thin_streets_px"] = int(out.sum())
+    return out, stats
+
