@@ -1093,6 +1093,7 @@ function initSeaObjects(){
     seaIslandsContainer.name = 'sea_islands_root';
     scene.add(seaIslandsContainer);
   }
+  if(seaDetection && seaDetection.pixels && !seaMaskMesh) applySeaMaskTexture();
   applySeaState();
   _syncSeaTerrainHeightField();
   rebuildSeaIslands();
@@ -1164,7 +1165,7 @@ function applySeaMaskTexture(){
   if(!seaMaskAlphaTex) return;
   const { w, l } = getSeaMaskPlacement();
   seaMaskMat = createSeaMaterial(THREE, SEA, seaSharedTex, { isIsland: false, alphaMap: seaMaskAlphaTex, worldSpanM: Math.max(w, l) });
-  const geo = new THREE.PlaneGeometry(w, l, 1, 1).rotateX(-Math.PI / 2);
+  const geo = new THREE.PlaneGeometry(w, l, 128, 128).rotateX(-Math.PI / 2);
   seaMaskMesh = new THREE.Mesh(geo, seaMaskMat.material);
   seaMaskMesh.receiveShadow = true;
   seaMaskMesh.name = 'sea_mask_plane';
@@ -6159,8 +6160,100 @@ window.rtaSeaAPI = {
   },
   getOverlayCanvas: () => seaOverlayCanvas,
   getDetection: () => seaDetection,
+  loadAreaWaterMask: area => loadAutoSeaForArea(area),
   refresh(){ applySeaState(); rebuildSeaIslands(); },
 };
+
+async function loadAutoSeaForArea(area){
+  if(!area || !area.key) return null;
+  try{
+    const url = `/api/coords/area/${area.key}/water_mask?v=${Date.now().toString(36)}`;
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.crossOrigin = 'anonymous';
+      im.onload = () => resolve(im);
+      im.onerror = reject;
+      im.src = url;
+    });
+    const maxDim = 1024;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(2, Math.round((img.naturalWidth || 1) * scale));
+    const h = Math.max(2, Math.round((img.naturalHeight || 1) * scale));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const idata = ctx.getImageData(0, 0, w, h).data;
+    const mask = new Uint8Array(w * h);
+    const binary = new Uint8Array(w * h);
+    let pixels = 0;
+    for(let i = 0, p = 0; i < w * h; i++, p += 4){
+      const v = idata[p];
+      if(v > 127){
+        mask[i] = 255;
+        binary[i] = 1;
+        pixels++;
+      }
+    }
+    if(pixels === 0) return null;
+    seaDetection = {
+      width: w,
+      height: h,
+      mask,
+      binary,
+      pixels,
+      ratio: pixels / (w * h),
+      components: 1,
+      targetHex: SEA.targetHex || '#94daee',
+      targetHsv: { h: 194, s: 0.37, v: 0.93 },
+      autoServerMask: true,
+    };
+    // Build translucent cyan overlay canvas for Generate tab preview
+    const oc = seaOverlayCanvas || document.createElement('canvas');
+    oc.width = w; oc.height = h;
+    const octx = oc.getContext('2d');
+    const oimg = octx.createImageData(w, h);
+    const od = oimg.data;
+    for(let y = 0; y < h; y++){
+      for(let x = 0; x < w; x++){
+        const i = y * w + x;
+        if(!binary[i]) continue;
+        const p = i * 4;
+        const edge = x === 0 || x + 1 === w || y === 0 || y + 1 === h
+          || !binary[i - 1] || !binary[i + 1] || !binary[i - w] || !binary[i + w];
+        if(edge){ od[p] = 108; od[p + 1] = 238; od[p + 2] = 255; od[p + 3] = 235; }
+        else { od[p] = 14; od[p + 1] = 168; od[p + 2] = 216; od[p + 3] = 115; }
+      }
+    }
+    octx.putImageData(oimg, 0, 0);
+    seaOverlayCanvas = oc;
+
+    const mpp = Number(area.mpp) || Number(area.sea?.mpp) || 1.0;
+    const spanW = Math.round((Number(area.width) || img.naturalWidth) * mpp);
+    const spanL = Math.round((Number(area.height) || img.naturalHeight) * mpp);
+    SEA.maskWidthM = Math.max(10, spanW);
+    SEA.maskLengthM = Math.max(10, spanL);
+    SEA.maskOffsetX = 0;
+    SEA.maskOffsetZ = 0;
+    SEA.mode = 'mask';
+    SEA.show = true;
+    showSea();
+    saveSea();
+    applySeaMaskTexture();
+    const pct = (seaDetection.ratio * 100).toFixed(1);
+    setSeaNote(`Auto-generated ${pct}% sea from map (${SEA.maskWidthM}×${SEA.maskLengthM} m, pixel-aligned with coastline).`);
+    updateSeaDetectButtons();
+    window.dispatchEvent(new CustomEvent('rta:sea-mask-changed', {
+      detail: { hasMask: true, pixels, ratio: seaDetection.ratio, components: 1 },
+    }));
+    return seaDetection;
+  }catch(_e){
+    return null;
+  }
+}
+window.addEventListener('rta:sea-area-updated', e => {
+  if(e && e.detail) loadAutoSeaForArea(e.detail);
+});
 // the Look panel: a change shows at once, in the live view and the photo alike (no new render)
 const currentSkyContext = () => SKY.id === 'physical' ? ('physical:' + (time === 'hdri' ? 'day' : (time || 'day'))) : ('hdri:' + SKY.id);
 // the sky, time of day, sky rotation and strength and the clouds: kept with a saved look, put back with it
