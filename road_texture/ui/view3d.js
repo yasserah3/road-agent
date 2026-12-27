@@ -534,10 +534,10 @@ function getSeaExportObjects(){
 // --- Real Terrain & Elevation 3D Mesh Engine (AWS Terrarium + Custom GeoTIFF/DEM + CC0 PBR Parallax Materials) ---
 function _defaultTerrainLayers(){
   return [
-    { enabled: true, name: 'Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#ffffff', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
-    { enabled: true, name: 'Desert Gravel Hills', mask: 'slope', materialId: 'gravelly_sand', color: '#f3e5cf', min: 0.10, max: 0.42, strength: 0.88, tiling: 1.3, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
-    { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', materialId: 'cliff_rock', color: '#ede3d6', min: 0.28, max: 0.70, strength: 0.96, tiling: 1.8, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
-    { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#e8dfd0', min: 0.14, max: 0.78, strength: 0.90, tiling: 2.0, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
+    { enabled: true, name: 'Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#c49a68', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
+    { enabled: true, name: 'Desert Gravel Hills', mask: 'slope', materialId: 'gravelly_sand', color: '#a9825d', min: 0.10, max: 0.42, strength: 0.82, tiling: 1.3, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
+    { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', materialId: 'cliff_rock', color: '#806047', min: 0.28, max: 0.70, strength: 0.90, tiling: 1.8, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
+    { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#b59a76', min: 0.14, max: 0.78, strength: 0.86, tiling: 2.0, tex: null, norTex: null, orhTex: null, hasTex: false, hasPbr: false },
   ];
 }
 
@@ -619,7 +619,7 @@ const TERRAIN_3D = {
   offsetZ: 0,
   tiling: 4.0,
   parallaxDepth: 0.0,
-  normalStrength: 1.15,
+  normalStrength: 0.72,
   layers: _defaultTerrainLayers(),
   uniforms: null,
 };
@@ -863,8 +863,11 @@ function rebuildTerrainMesh(){
             float side = rtaNoise(vec2(vRtaWorldPos.x + vRtaWorldPos.z, vRtaWorldPos.y * 2.8) * sc * 2.6);
             tri = mix(side, tri, aw.y);
           }
-          float strata = isCliff > 0.5 ? (0.78 + 0.22 * sin(vRtaWorldPos.y * (0.45 * tile) + tri * 4.5)) : (0.88 + 0.24 * tri);
-          o.col = baseCol * strata * (0.88 + 0.24 * tri);
+          float broadVariation = 0.90 + 0.16 * tri;
+          float strata = isCliff > 0.5
+            ? (0.72 + 0.22 * sin(vRtaWorldPos.y * (0.32 * tile) + tri * 3.2))
+            : (0.88 + 0.12 * tri);
+          o.col = baseCol * strata * broadVariation;
           o.h = tri;
           return o;
         }
@@ -6855,7 +6858,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
     resetMaterials: () => {
       TERRAIN_3D.tiling = 4.0;
       TERRAIN_3D.parallaxDepth = 0.0;
-      TERRAIN_3D.normalStrength = 1.15;
+      TERRAIN_3D.normalStrength = 0.72;
       TERRAIN_3D.layers = _defaultTerrainLayers();
       _syncTerrainUniforms();
       _ensureTerrainLayerPacks();
