@@ -1105,6 +1105,9 @@ function initSeaObjects(){
     scene.add(seaIslandsContainer);
   }
   if(seaDetection && seaDetection.pixels && !seaMaskMesh) applySeaMaskTexture();
+  else if(!seaDetection && SEA.show && SEA.areaKey){
+    loadAutoSeaForArea({ key: SEA.areaKey, width: SEA.areaW, height: SEA.areaH, mpp: SEA.areaMpp });
+  }
   applySeaState();
   _syncSeaTerrainHeightField();
   rebuildSeaIslands();
@@ -1179,6 +1182,7 @@ function applySeaMaskTexture(){
   const geo = new THREE.PlaneGeometry(w, l, 128, 128).rotateX(-Math.PI / 2);
   seaMaskMesh = new THREE.Mesh(geo, seaMaskMat.material);
   seaMaskMesh.receiveShadow = true;
+  seaMaskMesh.frustumCulled = false;
   seaMaskMesh.name = 'sea_mask_plane';
   seaMaskMesh.renderOrder = 2;
   scene.add(seaMaskMesh);
@@ -1259,8 +1263,9 @@ function applySeaState(){
   const levelY = Number.isFinite(+SEA.level) ? +SEA.level : -0.18;
   const spanW = Math.max(50, +GROUND.width || 12000);
   const spanL = Math.max(50, +GROUND.length || 12000);
-  const showBase = !!SEA.show && (SEA.mode === 'plane' || SEA.mode === 'both');
   const showMask = !!SEA.show && !!seaMaskMesh && (SEA.mode === 'mask' || SEA.mode === 'both');
+  // Never let the sea vanish silently if Show sea is ON in 'mask' mode before the mask mesh is ready
+  const showBase = !!SEA.show && (SEA.mode === 'plane' || SEA.mode === 'both' || (SEA.mode === 'mask' && !seaMaskMesh));
 
   // Keep the background ground disc safely below the deepest 3D Gerstner wave trough
   // so dark/olive ground NEVER pokes through wave troughs causing camouflage z-fighting
@@ -2604,6 +2609,15 @@ async function startPatches(res, gid, early){
   // the picture is in: the view does not wait for it)
   PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95 });
   syncPatchFlatSeaCutout();
+  if(SEA.show){
+    if(!seaDetection && SEA.areaKey){
+      loadAutoSeaForArea({ key: SEA.areaKey, width: SEA.areaW || Math.round(Wm), height: SEA.areaH || Math.round(Hm), mpp: SEA.areaMpp || 1.0 });
+    } else if(seaDetection && !seaMaskMesh){
+      applySeaMaskTexture();
+    } else {
+      applySeaState();
+    }
+  }
   const mine = PATCHES;
   loadTexture(res.ground).then(tex => {
     if(PATCHES !== mine||mine.cancelled){tex.dispose();tex.source?.data?.close?.();return;}
@@ -6337,6 +6351,10 @@ async function loadAutoSeaForArea(area){
     const mpp = Number(area.mpp) || Number(area.sea?.mpp) || 1.0;
     const spanW = Math.round((Number(area.width) || img.naturalWidth) * mpp);
     const spanL = Math.round((Number(area.height) || img.naturalHeight) * mpp);
+    SEA.areaKey = area.key;
+    SEA.areaW = Number(area.width) || img.naturalWidth;
+    SEA.areaH = Number(area.height) || img.naturalHeight;
+    SEA.areaMpp = mpp;
     SEA.maskWidthM = Math.max(10, spanW);
     SEA.maskLengthM = Math.max(10, spanL);
     SEA.maskOffsetX = 0;
