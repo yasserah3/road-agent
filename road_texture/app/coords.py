@@ -1636,15 +1636,29 @@ def build_area(est, settings, root, register, job=None):
     if water_mask.any():
         road = road & ~water_mask
         road_area = road_area & ~water_mask
-        notes["water_px"] = int(water_mask.sum())
+        wpx = int(water_mask.sum())
+        wpct = round(100.0 * float(wpx) / max(1, int(water_mask.size)), 1)
+        notes["water_px"] = wpx
         notes["road_px"] = int(road.sum())
         _write(Image.fromarray((water_mask * 255).astype(np.uint8), "L"), folder / "water_mask.png", compress_level=1)
-        say(f"sea/water mask detected ({int(water_mask.sum()):,} px) and excluded from road alpha, islands & decals")
+        # Render crisp Sea preview thumbnail (turquoise sea + bright shoreline over muted street map)
+        prev_arr = (street_arr.astype(np.float32) * 0.35).astype(np.uint8)
+        prev_arr[water_mask] = [26, 178, 224]
+        w_edge = water_mask ^ ndi.binary_erosion(water_mask, structure=np.ones((3, 3), bool))
+        prev_arr[w_edge] = [135, 245, 255]
+        prev_im = Image.fromarray(prev_arr, "RGB")
+        if max(prev_im.size) > 1600:
+            prev_im.thumbnail((1600, 1600), Image.BILINEAR)
+        _write(prev_im, folder / "water_preview.png", compress_level=1)
+        area["sea"] = {"water_px": wpx, "pct": wpct, "width": size[0], "height": size[1], "mpp": mpp}
+        say(f"sea/water mask generated ({wpx:,} px, {wpct}%) — saved for Generate viewer & automatic 3D Sea")
     else:
-        try:
-            (folder / "water_mask.png").unlink(missing_ok=True)
-        except OSError:
-            pass
+        area.pop("sea", None)
+        for fn in ("water_mask.png", "water_preview.png"):
+            try:
+                (folder / fn).unlink(missing_ok=True)
+            except OSError:
+                pass
     alpha_path = folder / "alpha.png"
     alpha = (road * 255).astype(np.uint8)
     try:                                       # the same as before: left as it is (it may be open elsewhere)

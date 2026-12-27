@@ -6300,16 +6300,37 @@ def coords_place_decals_settings(gid: str):
 
 @app.get("/api/coords/area/{key}/{name}")
 def coords_file(key: str, name: str):
-    """An area's picture: satellite, street, alpha, check (the alpha's edge over the satellite), overlay."""
+    """An area's picture: satellite, street, alpha, sea, water_mask, check, overlay, terrain, cliffs."""
     files = {"satellite": "satellite_preview.jpg", "street": "street_preview.png", "alpha": "alpha_preview.png",
              "street_low": "street_low_preview.png",
              "check": "check_preview.jpg", "overlay": "overlay.png", "satellite_full": "satellite.png",
              "street_full": "street.png", "alpha_full": "alpha.png", "buildings": "buildings_preview.png",
+             "sea": "water_preview.png", "water_mask": "water_mask.png",
              "terrain": "terrain_preview.png", "cliffs": "cliffs_preview.png",
              "findings": "analysis/findings_preview.jpg", "confidence": "analysis/confidence_preview.jpg"}
     if not re.fullmatch(r"[0-9a-f]{12}", key) or name not in files:
         raise HTTPException(404, "unknown file")
-    path = COORDS / key / files[name]
+    folder = COORDS / key
+    path = folder / files[name]
+    if not path.is_file() and name in ("sea", "water_mask") and (folder / "street.png").is_file():
+        # On-demand sea mask generation for previously downloaded areas
+        try:
+            from scipy import ndimage as _ndi
+            from app import road_brain as _RB
+            s_arr = np.asarray(Image.open(folder / "street.png").convert("RGB"))
+            wm = _RB.detect_water_mask(s_arr, mpp=0.5)
+            if wm.any():
+                Image.fromarray((wm * 255).astype(np.uint8), "L").save(folder / "water_mask.png", compress_level=1)
+                prev_arr = (s_arr.astype(np.float32) * 0.35).astype(np.uint8)
+                prev_arr[wm] = [26, 178, 224]
+                w_edge = wm ^ _ndi.binary_erosion(wm, structure=np.ones((3, 3), bool))
+                prev_arr[w_edge] = [135, 245, 255]
+                prev_im = Image.fromarray(prev_arr, "RGB")
+                if max(prev_im.size) > 1600:
+                    prev_im.thumbnail((1600, 1600), Image.BILINEAR)
+                prev_im.save(folder / "water_preview.png", compress_level=1)
+        except Exception:
+            pass
     if not path.is_file():
         raise HTTPException(404, "not made yet")
     return FileResponse(path)
