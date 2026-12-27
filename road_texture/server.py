@@ -3563,7 +3563,7 @@ def generate(payload: dict):
     prog.stage("islands", "numbering the islands")
     from app import road_brain as RB
     _isl_gray = np.array(Image.open(rec["path"]).convert("L"))
-    _isl_water = RB.load_water_mask_for_path(rec["path"], _isl_gray.shape)
+    _isl_water = RB.load_water_mask_for_path(rec["path"], _isl_gray.shape, extra_paths=_water_mask_path_for_rec(rec))
     lab, islands = ISL.find(_isl_gray, float(payload.get("scale", 0.25)), water_mask=_isl_water)
     ISL.save(lab, islands, float(payload.get("scale", 0.25)), ARTIFACTS / f"gen_{gid}_islands.json",
              ARTIFACTS / f"gen_{gid}_islands.npz")
@@ -3976,7 +3976,7 @@ def _ref_islands(rec, mpp, gray, inner_add):
         if inner_add is not None and inner_add.any():
             g[inner_add] = 255
         from app import road_brain as RB
-        _ref_water = RB.load_water_mask_for_path(rec["path"], g.shape)
+        _ref_water = RB.load_water_mask_for_path(rec["path"], g.shape, extra_paths=_water_mask_path_for_rec(rec))
         lab, isl = ISL.find(g, mpp, water_mask=_ref_water)
         ISL.save(lab, isl, mpp, jp, npz)
         got = (lab, isl)
@@ -5176,7 +5176,7 @@ def _tiled_kwargs(payload, gid, art, result, rec, dash_cfg, inner, tileset):
                     "ramp_m": float(payload.get("bridge_ramp_m", 120.0)),
                     "deck_m": float(payload.get("bridge_deck_m", 1.0))},
         inner=inner, surface=_surface_choice(payload.get("surface_detail", "scan")), islands=islands,
-        decals=decals), islands
+        decals=decals, water_mask_path=_water_mask_path_for_rec(rec)), islands
 
 
 def _export3d(payload):
@@ -5272,7 +5272,8 @@ def _export3d(payload):
                 int(art["meta"].get("output_scale", 1)), out,
                 straightness=float(payload.get("straightness", 70)) / 100.0,
                 spacing_m=float(payload.get("spacing_m", 2.0)),
-                optimise=payload.get("mesh_detail") == "optimised", inner=inner)
+                optimise=payload.get("mesh_detail") == "optimised", inner=inner,
+                water_mask_path=_water_mask_path_for_rec(rec))
     except ValueError as e:
         out.unlink(missing_ok=True)
         lanes_out.unlink(missing_ok=True)
@@ -6004,14 +6005,53 @@ def coords_estimate(payload: dict):
         raise HTTPException(400, str(e))
 
 
+def _water_mask_path_for_rec(rec):
+    """Resolve the water_mask.png path associated with a street mask record (works for uploads & coords areas)."""
+    if not rec:
+        return None
+    meta = rec.get("meta") or {}
+    cands = []
+    if meta.get("water_mask_path"):
+        cands.append(Path(meta["water_mask_path"]))
+    if rec.get("path"):
+        p = Path(rec["path"])
+        cands.append(p.with_name(f"{p.stem}_water_mask.png"))
+        cands.append(p.parent / "water_mask.png")
+    ckey = (meta.get("coords") or {}).get("key")
+    if ckey and re.fullmatch(r"[0-9a-f]{12}", str(ckey)):
+        folder = COORDS / str(ckey)
+        wm = folder / "water_mask.png"
+        if not wm.is_file() and (folder / "street.png").is_file():
+            try:
+                from app import road_brain as _RB
+                s_arr = np.asarray(Image.open(folder / "street.png").convert("RGB"))
+                arr = _RB.detect_water_mask(s_arr, mpp=float((meta.get("coords") or {}).get("mpp") or 0.5))
+                if arr.any():
+                    Image.fromarray((arr * 255).astype(np.uint8), "L").save(wm, compress_level=1)
+            except Exception:
+                pass
+        cands.append(wm)
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    return None
+
+
 def _coords_register(alpha_path, info):
     """An area's alpha as a street mask (a copy, so asking for the area again leaves this one as it was)."""
     image_id = uuid.uuid4().hex[:12]
     path = UPLOADS / f"{image_id}.png"
     import shutil
     shutil.copyfile(alpha_path, path)
+    wm_src = Path(alpha_path).parent / "water_mask.png"
+    wm_dst = None
+    if wm_src.is_file():
+        wm_dst = UPLOADS / f"{image_id}_water_mask.png"
+        shutil.copyfile(wm_src, wm_dst)
     w, h = I.size_of(path)
     meta = {"pair": "", "road_px": I.road_pixels(path), "coords": info}
+    if wm_dst is not None:
+        meta["water_mask_path"] = str(wm_dst)
     l, r, t, b = info["bounds"]
     name = f"area {t:.5f}N {l:.5f}E, zoom {info['zoom']}.png"
     mem.add_image(image_id, "gen_mask", name, path, w, h, I.sha256_file(path), meta)

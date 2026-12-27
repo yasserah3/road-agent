@@ -268,7 +268,8 @@ def _kerb_cov(inner):
 
 
 def export_road_quads_glb(mask_path, texture_path, metres_per_pixel, output_scale, out_path,
-                          straightness=0.7, spacing_m=2.0, optimise=False, inner=None):
+                          straightness=0.7, spacing_m=2.0, optimise=False, inner=None,
+                          water_mask_path=None):
     """
     The road as quads with straightened edges. Each quad is written as two
     triangles split along the same diagonal, so Blender's Triangles to Quads
@@ -279,7 +280,7 @@ def export_road_quads_glb(mask_path, texture_path, metres_per_pixel, output_scal
     gray = np.array(Image.open(mask_path).convert("L"))
     exact = inner["shapes"] if inner and inner.get("shapes") else None
     mask1, cov1 = prepare_mask(np.array(Image.open(inner["base_mask_path"]).convert("L")) if inner else gray, 1)
-    water_mask = RB.load_water_mask_for_path(mask_path, mask1.shape)
+    water_mask = RB.load_water_mask_for_path(mask_path, mask1.shape, extra_paths=water_mask_path)
     mesh, det, rep = QM.build(mask1, output_scale, metres_per_pixel, straightness, spacing_m,
                               coverage=cov1, optimise=optimise, exact=exact, kerb_coverage=_kerb_cov(inner),
                               water_mask=water_mask)
@@ -663,7 +664,7 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
                           variation=1.0, seed=7, dash_cfg=None, paint_rgb=(235, 232, 222),
                           sidewalk=None, bridges=None, bridge_cfg=None, markings="strips",
                           optimise=False, blocks=None, scatter=None, inner=None, surface="scan", islands=None,
-                          decals=None, shared=None, window=None, keep=None):
+                          decals=None, shared=None, window=None, keep=None, water_mask_path=None):
     """
     The road with repeating material tiles laid along each street, a large
     variation layer as vertex colours, and dashes as their own strips.
@@ -697,7 +698,7 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
         kcov = _kerb_cov(inner)
     else:
         mask1, cov1, kcov = shared["mask1"], shared["cov1"], shared.get("cov_k")
-    water_mask = RB.load_water_mask_for_path(mask_path, mask1.shape) if mask_path else None
+    water_mask = RB.load_water_mask_for_path(mask_path, mask1.shape, extra_paths=water_mask_path) if (mask_path or water_mask_path) else None
     mesh, det, rep = QM.build(mask1, output_scale, metres_per_pixel, straightness, spacing_m,
                               coverage=cov1, kerb_band=True, dashes=dash_cfg or {},
                               sidewalk=sidewalk if sidewalk and tileset["tiles"].get("sidewalk") else None,
