@@ -82,16 +82,29 @@ def detect_water_mask(rgb: np.ndarray, mpp: float = 0.5, min_area_m2: float = 80
     return water
 
 
-def load_water_mask_for_path(mask_path, target_shape: Tuple[int, int]) -> Optional[np.ndarray]:
+def load_water_mask_for_path(
+    mask_path,
+    target_shape: Tuple[int, int],
+    extra_paths=None,
+) -> Optional[np.ndarray]:
     """
-    Look for a sibling water_mask.png next to alpha.png / mask_path and return a bool (H, W)
-    array matching target_shape, or None if no water mask exists.
+    Look for a matching water_mask.png for mask_path (checking explicit extra_paths,
+    <stem>_water_mask.png in uploads, and sibling water_mask.png in coords folders)
+    and return a bool (H, W) array matching target_shape, or None if none exists.
     """
-    if not mask_path:
-        return None
     try:
-        p = Path(mask_path)
-        candidates = [p.parent / "water_mask.png", p.parent.parent / "water_mask.png"]
+        candidates = []
+        if extra_paths:
+            for ep in (extra_paths if isinstance(extra_paths, (list, tuple)) else [extra_paths]):
+                if ep:
+                    candidates.append(Path(ep))
+        if mask_path:
+            p = Path(mask_path)
+            candidates.extend([
+                p.with_name(f"{p.stem}_water_mask.png"),
+                p.parent / "water_mask.png",
+                p.parent.parent / "water_mask.png",
+            ])
         hit = next((c for c in candidates if c.is_file()), None)
         if hit is None:
             return None
