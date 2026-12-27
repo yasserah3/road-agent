@@ -670,6 +670,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     uSeaWaveStr: { value: preset.waveStrength || 1.05 },
     uSeaFoam: { value: preset.foam ?? 0.18 },
     uSeaSpec: { value: preset.specular ?? 1.35 },
+    uSeaRough: { value: preset.roughness ?? 0.08 },
     uSea3dWaves: { value: settings.waves3d === false ? 0.0 : 1.0 },
     uSeaSwell3d: { value: Number(settings.waveSwell3d ?? 0.75) },
     uSea3dFoam: { value: settings.foam3d === false ? 0.0 : 1.0 },
@@ -797,6 +798,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         uniform float uSeaWaveStr;
         uniform float uSeaFoam;
         uniform float uSeaSpec;
+        uniform float uSeaRough;
         uniform float uSea3dWaves;
         uniform float uSea3dFoam;
         uniform float uSeaShoreFoam;
@@ -932,36 +934,63 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         bodyCol = mix(bodyCol, shallowAqua, clamp(shallowMask * 0.76 + vWaveCrest * 0.28 * uSea3dWaves, 0.0, 0.88));
         bodyCol *= mix(1.0, waveAO, 0.75 * pomFade + 0.25);
 
-        // Open-water caustics + 3D crest whitecap foam + shoreline surf foam
-        float causticVein = (fA.r * 0.6 + fB.r * 0.4) * (1.0 - fresnel * 0.65) * max(microFade, shallowMask);
+        // Open-water caustics + 3D crest whitecap foam + lacy wind-foam streaks + shoreline surf foam
+        float foamVis = mix(0.55, 1.0, farFade);
+        float causticVein = (fA.r * 0.6 + fB.r * 0.4) * (1.0 - fresnel * 0.60) * max(microFade, shallowMask);
+        // High-contrast cellular foam lace (sharpened so individual frothy veins pop against deep water)
+        float foamCells = pow(clamp(fA.g * 0.55 + fB.g * 0.45, 0.0, 1.0), 1.35);
+        float foamFilaments = pow(clamp(fA.r * 0.50 + fB.g * 0.50, 0.0, 1.0), 1.55);
+        float foamAmt = clamp(uSeaFoam, 0.0, 1.0);
+        // Crest signal peaks cleanly on wave ridges (0..1)
+        float crestSignal = clamp(crest * 0.55 + vWaveCrest * 0.65 + waveCrestH * 0.35, 0.0, 1.2);
+        // At foam=0 -> 0%; at foam=0.35 -> subtle ~10% whitecaps on peaks; at foam=1.0 -> rich ~38% frothy whitecaps & wind streaks
+        float capField = crestSignal * 0.52 + foamCells * 0.62;
+        float capLo = mix(0.96, 0.52, pow(foamAmt, 0.9));
+        float capHi = capLo + mix(0.16, 0.22, foamAmt);
+        float whitecap = smoothstep(capLo, capHi, capField) * smoothstep(0.02, 0.16, foamAmt);
+        // Secondary wind-blown lacy foam filaments (only visible when foam > 0.25)
+        float streakField = foamFilaments * 0.72 + foamCells * 0.38;
+        float streakFoam = smoothstep(mix(0.92, 0.50, foamAmt), mix(1.02, 0.72, foamAmt), streakField) * smoothstep(0.18, 0.95, foamAmt) * 0.85;
         float crestFoam3d = (uSea3dFoam > 0.5)
-          ? smoothstep(0.52, 0.92, vWaveCrest * 0.72 + foamNoise * 0.52 + vSurf3dLift * 0.65) * (0.35 + uSeaFoam * 0.85) * farFade
+          ? smoothstep(mix(0.88, 0.48, foamAmt), mix(1.04, 0.70, foamAmt), vWaveCrest * 0.68 + foamCells * 0.52 + vSurf3dLift * 0.65) * smoothstep(0.02, 0.18, foamAmt)
           : 0.0;
-        float whitecap = smoothstep(0.46, 0.92, crest + foamNoise * 0.42) * uSeaFoam * farFade;
-        float totalFoam = clamp(max(whitecap * 0.72, crestFoam3d * 0.85) + shoreFoam * (0.68 + uSeaFoam * 0.55), 0.0, 0.97);
+        float openFoam = clamp(max(max(whitecap, crestFoam3d), streakFoam) * foamVis, 0.0, 0.96);
+        float totalFoam = clamp(openFoam + shoreFoam * (0.72 + foamAmt * 0.55), 0.0, 0.98);
 
-        bodyCol += shallowAqua * (causticVein * (uSeaFoam * 0.55 + shallowMask * 0.45));
-        // Sunlit 3D foam brightening on raised crests & surf curls
-        vec3 litFoamCol = mix(uSeaFoamCol, vec3(1.0), clamp((vSurf3dLift + vWaveCrest) * 0.35 * uSea3dFoam, 0.0, 0.45));
+        bodyCol += shallowAqua * (causticVein * (foamAmt * 0.35 + shallowMask * 0.45));
+        // Crisp bright white sunlit foam on crests, wind streaks & surf curls
+        vec3 baseFoamCol = mix(uSeaFoamCol, vec3(0.97, 0.99, 1.0), 0.65);
+        vec3 litFoamCol = mix(baseFoamCol, vec3(1.0), clamp((vSurf3dLift + vWaveCrest) * 0.35 * uSea3dFoam + openFoam * 0.35, 0.0, 0.55));
         bodyCol = mix(bodyCol, litFoamCol, totalFoam);
 
-        // Grazing Fresnel sky reflection + smooth atmospheric horizon blend
-        vec3 skyRefl = mix(uSeaSkyCol * 0.86, uSeaSkyCol * 1.18, clamp(uSeaSpec * 0.55, 0.0, 1.0));
-        vec3 waterCol = mix(bodyCol, skyRefl, fresnel * 0.74 * (1.0 - totalFoam * 0.85));
+        // Grazing Fresnel sky reflection controlled cleanly by Specular (uSeaSpec) and Roughness (uSeaRough)
+        float roughClamp = clamp(uSeaRough, 0.0, 1.0);
+        float specClamp = clamp(uSeaSpec, 0.0, 3.0);
+        float reflStrength = clamp(specClamp * 0.62, 0.0, 1.15) * (1.0 - roughClamp * 0.80);
+        vec3 skyRefl = mix(uSeaSkyCol * 0.84, uSeaSkyCol * 1.22, clamp(specClamp * 0.45, 0.0, 1.0));
+        vec3 waterCol = mix(bodyCol, skyRefl, clamp(fresnel * 0.76 * reflStrength, 0.0, 0.92) * (1.0 - totalFoam * 0.90));
+
+        // Direct analytical sun specular sparkle (sharp mirror path at low roughness, broad sheen at high roughness)
+        vec3 sunDir = normalize(vec3(0.45, 0.62, 0.64));
+        vec3 halfVec = normalize(sunDir + seaView);
+        float specPow = mix(240.0, 10.0, pow(roughClamp, 0.7));
+        float sunSparkle = pow(max(dot(seaWorldNrm, halfVec), 0.0), specPow) * specClamp * mix(1.35, 0.18, roughClamp) * (1.0 - totalFoam * 0.88);
+        waterCol += vec3(1.0, 0.97, 0.91) * sunSparkle;
+
         float horizonFog = smoothstep(550.0, 3400.0, seaDist);
         waterCol = mix(waterCol, uSeaSkyCol, horizonFog * 0.78);
 
         diffuseColor.rgb = waterCol;
-        diffuseColor.a *= clamp(max(shoreAlpha, shoreFoam * 0.94), 0.0, 1.0);
+        diffuseColor.a *= clamp(max(shoreAlpha, max(shoreFoam * 0.94, totalFoam * 0.92)), 0.0, 1.0);
       `)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor + totalFoam * 0.58 + (1.0 - farFade) * 0.14, 0.03, 0.92);
+        roughnessFactor = clamp(roughnessFactor + totalFoam * 0.62 + (1.0 - farFade) * 0.10, 0.02, 0.98);
       `)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize((viewMatrix * vec4(seaWorldNrm, 0.0)).xyz);
       `);
   };
-  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-3d-gerstner-surf-v4';
+  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-3d-gerstner-surf-v5';
 
   mat.userData = {
     water_surface: true,
@@ -973,8 +1002,8 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
   function applySettings(s = {}, spanM = worldSpanM) {
     const p = SEA_PRESETS[s.preset] || SEA_PRESETS.coastal;
     const waveStr = clamp(Number(s.waveStrength ?? p.waveStrength), 0.05, 2.5);
-    const rough = clamp(Number(s.roughness ?? p.roughness), 0.02, 0.75);
-    const spec = clamp(Number(s.specular ?? p.specular), 0.1, 3.0);
+    const rough = clamp(Number(s.roughness ?? p.roughness), 0.0, 1.0);
+    const spec = clamp(Number(s.specular ?? p.specular), 0.0, 3.0);
     const foam = clamp(Number(s.foam ?? p.foam), 0, 1);
     const op = clamp(Number(s.opacity ?? p.opacity), 0.2, 1);
     const scaleM = clamp(Number(s.waveScale ?? p.waveScale), 5, 400);
@@ -983,6 +1012,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     seaUniforms.uSeaWaveStr.value = waveStr;
     seaUniforms.uSeaFoam.value = foam;
     seaUniforms.uSeaSpec.value = spec;
+    seaUniforms.uSeaRough.value = rough;
     seaUniforms.uSea3dWaves.value = s.waves3d === false ? 0.0 : 1.0;
     seaUniforms.uSeaSwell3d.value = clamp(Number(s.waveSwell3d ?? 0.75), 0.0, 2.5);
     seaUniforms.uSea3dFoam.value = s.foam3d === false ? 0.0 : 1.0;
@@ -992,11 +1022,12 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     seaUniforms.uSeaShallowCol.value.set(p.color);
     seaUniforms.uSeaFoamCol.value.set(p.foamColor);
 
-    mat.roughness = rough;
-    mat.metalness = p.metalness;
-    mat.clearcoat = p.clearcoat;
-    mat.clearcoatRoughness = clamp(rough * 0.72, 0.02, 0.45);
-    mat.envMapIntensity = spec;
+    mat.roughness = clamp(rough, 0.02, 1.0);
+    mat.metalness = p.metalness * clamp(spec, 0.0, 1.0) * (1.0 - rough * 0.7);
+    mat.clearcoat = clamp(p.clearcoat * clamp(spec, 0.0, 1.0) * (1.0 - rough * 0.85), 0.0, 1.0);
+    mat.clearcoatRoughness = clamp(rough, 0.02, 1.0);
+    mat.specularIntensity = clamp(spec, 0.0, 2.0);
+    mat.envMapIntensity = spec * (1.0 - rough * 0.65);
     mat.opacity = op;
     mat.transparent = true;
     mat.depthWrite = false;
