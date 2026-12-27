@@ -14,6 +14,7 @@ import {createSceneDepthController, levelCamera} from './web-navigation.js';
 import {shadowBias,flatGroundCastsNoShadow,createSunCascades,setSunShadowSides,sunShadowSide,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT,pauseRooms} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
+import {remapObjectUVsToAtlas,createDynamicModularMaterial,updateDynamicMaterialLut,applySingleMaterialToRoot,compositeCustomMapsOntoAtlas} from './dynamic-material-engine.js';
 // Scene-layer material overrides are persisted by the layer inspector and applied after each imported GLB loads.
 import {setupHTMLStudio} from './html-studio.js';
 import {physicalSkyPose} from './physical-sky-controls.js';
@@ -2129,7 +2130,7 @@ async function loadImportedScene(result,keep=false){closeFloorView(false);
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);await applySceneEdits(world,result.layers);prepare(world);rememberSceneLayerPoses(world,result.layers);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);if(result.active_level&&result.active_level!=='main')window.applyActiveProjectLevel?.(result);restoreHTMLImports();buildLamps([]);
+    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);await applySceneEdits(world,result.layers);prepare(world);rememberSceneLayerPoses(world,result.layers);applySceneLayerMaterialOverrides(world,result.layers);for(const lyr of result.layers||[]){const dc=lyr.object?.properties?.dynamic_creation;if(dc&&dc.atlasDataUrl)window.applyDynamicCreationToSceneObject?.(lyr.object?.id||lyr.object_id,dc,lyr.id).catch(()=>{});}scene.add(world);if(result.active_level&&result.active_level!=='main')window.applyActiveProjectLevel?.(result);restoreHTMLImports();buildLamps([]);
     plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{for(const g of result.foliage||[])if(g.material_override?.enabled)plants?.applyMaterialOverride?.(g.object_id,g.material_override);if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     window.applyFoliageMaterialOverride=(oid,ov)=>{plants?.applyMaterialOverride?.(oid,ov);dropBakes();};
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
@@ -7730,6 +7731,69 @@ window.applySceneGeometryEdits=async(oid,revision)=>{
  return changed;
 };
 window.__rtaActiveSceneDoc=()=>activeSceneDoc();
+const _dynRuntimeRegistry=new Map();
+window.getSceneObjectLiveRoot=(objectId,copyId=null)=>{
+ const roots=[world,roadObjects?.root].filter(Boolean);
+ for(const r of roots){
+  let found=null;
+  r.traverse(n=>{
+   if(found)return;
+   const ro=n.userData?.road_object;
+   if(!ro)return;
+   if(copyId&&ro.copy_id===copyId)found=n;
+   else if(objectId&&ro.object_id===objectId)found=n;
+  });
+  if(found)return found;
+ }
+ return null;
+};
+window.applyDynamicCreationToSceneObject=async(objectId,dynamicConfig,copyId=null)=>{
+ if(!dynamicConfig?.atlasDataUrl||!Array.isArray(dynamicConfig.uvNodes))return false;
+ const img=await new Promise((res,rej)=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>res(im);im.onerror=rej;im.src=dynamicConfig.atlasDataUrl;});
+ const baseCanvas=document.createElement('canvas');baseCanvas.width=img.naturalWidth||img.width||2048;baseCanvas.height=img.naturalHeight||img.height||2048;
+ baseCanvas.getContext('2d').drawImage(img,0,0,baseCanvas.width,baseCanvas.height);
+ const liveCanvas=document.createElement('canvas');liveCanvas.width=baseCanvas.width;liveCanvas.height=baseCanvas.height;
+ liveCanvas.getContext('2d').drawImage(baseCanvas,0,0);
+ const atlasTex=new THREE.CanvasTexture(liveCanvas);
+ atlasTex.colorSpace=THREE.SRGBColorSpace;atlasTex.wrapS=THREE.ClampToEdgeWrapping;atlasTex.wrapT=THREE.ClampToEdgeWrapping;atlasTex.anisotropy=8;atlasTex.needsUpdate=true;
+ const singleMat=createDynamicModularMaterial(THREE,atlasTex,dynamicConfig.uvNodes,{resolution:dynamicConfig.resolution||baseCanvas.width});
+ await compositeCustomMapsOntoAtlas(baseCanvas,liveCanvas,atlasTex,dynamicConfig.uvNodes);
+ updateDynamicMaterialLut(THREE,singleMat,dynamicConfig.uvNodes);
+ const targets=[];
+ for(const root of new Set([world,roadObjects?.root].filter(Boolean))){
+  root.traverse(n=>{
+   const ro=n.userData?.road_object;
+   if(!ro)return;
+   if((copyId&&ro.copy_id===copyId)||(objectId&&ro.object_id===objectId))targets.push(n);
+  });
+ }
+ for(const t of targets){
+  if(!t.userData.__rtaDynamicRemapped){
+   remapObjectUVsToAtlas(THREE,t,dynamicConfig.uvNodes);
+   t.userData.__rtaDynamicRemapped=true;
+  }
+  applySingleMaterialToRoot(t,singleMat);
+ }
+ if(objectId)_dynRuntimeRegistry.set(objectId,{material:singleMat,atlasTex,baseCanvas,liveCanvas,config:dynamicConfig});
+ for(const doc of [importedScene,roadObjects?.doc].filter(Boolean)){
+  for(const l of doc.layers||[]){
+   const lid=l.object_id||l.object?.id;
+   if(lid===objectId||(copyId&&l.id===copyId)){
+    l.object=l.object||{id:lid,name:l.name,properties:{}};
+    l.object.properties={...(l.object.properties||{}),dynamic_creation:dynamicConfig};
+   }
+  }
+ }
+ if(targets.length){reflectionProbeEditor?.refresh?.();dropBakes();applyBake();}
+ return targets.length>0;
+};
+window.updateDynamicCreationUniforms=async(objectId,uvNodes)=>{
+ const rec=_dynRuntimeRegistry.get(objectId);
+ if(!rec||!Array.isArray(uvNodes))return false;
+ await compositeCustomMapsOntoAtlas(rec.baseCanvas,rec.liveCanvas,rec.atlasTex,uvNodes);
+ updateDynamicMaterialLut(THREE,rec.material,uvNodes);
+ return true;
+};
 window.syncSceneObjectCollider=(objectId,collider)=>{
  const cleanCol=normalizeCollider(collider);
  let count=0;

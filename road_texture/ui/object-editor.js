@@ -745,6 +745,16 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     }
   });
 
+  // ---- Dynamic Creation Objects: hide Materials & Material Package tabs (managed via Dynamic Material Nodes) ----
+  const isDynamicObj = !!object.properties?.dynamic_creation;
+  if (isDynamicObj) {
+    const matTabBtn = $('[data-tab="materials"]');
+    const pkgTabBtn = $('[data-tab="package"]');
+    if (matTabBtn) matTabBtn.hidden = true;
+    if (pkgTabBtn) pkgTabBtn.hidden = true;
+    if (initialTab === 'materials' || initialTab === 'package') initialTab = 'edit';
+  }
+
   // ---- Conditional Simulations Tab (visible ONLY for objects that have simulation data) ----
   const simData = object.properties?.simulation || object.root?.userData?.rta_simulation || null;
   const simTabBtn = $('[data-sim-tab]');

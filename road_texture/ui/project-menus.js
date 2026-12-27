@@ -368,6 +368,7 @@ function initProjectMenus() {
       dataCenter: window.rtaDataCenter?.exportState?.() || null,
       vfx: window.rtaVfxTab?.getState?.() || null,
       vfx3d: window.rtaGetVfxExportData?.() || null,
+      dynamicObjects: window.__rtaDynamicObjects || null,
       tabs,
       storage: captureLocalStorageSubset(),
       preferences: { graphicsQuality: prefs.graphicsQuality, theme: prefs.theme },
@@ -436,6 +437,12 @@ function initProjectMenus() {
     }
     if (proj.vfx && window.rtaVfxTab?.loadState) {
       try { window.rtaVfxTab.loadState(proj.vfx); } catch {}
+    }
+    if (proj.dynamicObjects && typeof proj.dynamicObjects === 'object') {
+      window.__rtaDynamicObjects = { ...(window.__rtaDynamicObjects || {}), ...proj.dynamicObjects };
+      for (const [oid, dc] of Object.entries(proj.dynamicObjects)) {
+        try { await window.applyDynamicCreationToSceneObject?.(oid, dc); } catch {}
+      }
     }
     if (proj.active_tab) {
       const tabBtn = document.querySelector(`.topbar .tab[data-tab="${proj.active_tab}"]`);
