@@ -3561,7 +3561,10 @@ def generate(payload: dict):
 
     # the islands (the areas between the roads) with their numbers, for the island materials
     prog.stage("islands", "numbering the islands")
-    lab, islands = ISL.find(np.array(Image.open(rec["path"]).convert("L")), float(payload.get("scale", 0.25)))
+    from app import road_brain as RB
+    _isl_gray = np.array(Image.open(rec["path"]).convert("L"))
+    _isl_water = RB.load_water_mask_for_path(rec["path"], _isl_gray.shape)
+    lab, islands = ISL.find(_isl_gray, float(payload.get("scale", 0.25)), water_mask=_isl_water)
     ISL.save(lab, islands, float(payload.get("scale", 0.25)), ARTIFACTS / f"gen_{gid}_islands.json",
              ARTIFACTS / f"gen_{gid}_islands.npz")
     mem.add_artifact(f"{gid}_islands", "generated_islands", ARTIFACTS / f"gen_{gid}_islands.json",
@@ -3972,7 +3975,9 @@ def _ref_islands(rec, mpp, gray, inner_add):
         g = gray.copy()
         if inner_add is not None and inner_add.any():
             g[inner_add] = 255
-        lab, isl = ISL.find(g, mpp)
+        from app import road_brain as RB
+        _ref_water = RB.load_water_mask_for_path(rec["path"], g.shape)
+        lab, isl = ISL.find(g, mpp, water_mask=_ref_water)
         ISL.save(lab, isl, mpp, jp, npz)
         got = (lab, isl)
     _REF_ISLANDS[key] = got

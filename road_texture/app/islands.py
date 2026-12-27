@@ -32,10 +32,10 @@ PAVED_AMP = 0.04        # and over paving and concrete, gentler
 
 
 # ------------------------------------------------------------------ finding them
-def find(gray, mpp, min_m2=MIN_M2):
+def find(gray, mpp, min_m2=MIN_M2, water_mask=None):
     """
     The islands of a mask (grey picture, road white) at mpp metres per pixel.
-    Returns a label picture (0 road or too small, 1..N the islands) and the
+    Returns a label picture (0 road, water, or too small, 1..N the islands) and the
     islands: id, area_m2, pt (a point well inside, where its number is drawn
     and what a slot remembers), r_m (how far pt is from the nearest road),
     bbox [x0, y0, x1, y1] and rings (its outline, and any holes, as lists of
@@ -45,7 +45,15 @@ def find(gray, mpp, min_m2=MIN_M2):
     from shapely.geometry import LineString
     from app import junctions as J
     road, _ = J.clean_mask(np.asarray(gray))
-    lab, n = ndi.label(~road)
+    land = ~road
+    if water_mask is not None:
+        wm = np.asarray(water_mask, bool)
+        if wm.shape != road.shape:
+            from PIL import Image as _PILImage
+            wm = np.asarray(_PILImage.fromarray((wm * 255).astype(np.uint8), "L").resize(
+                (road.shape[1], road.shape[0]), _PILImage.NEAREST)) > 127
+        land &= ~wm
+    lab, n = ndi.label(land)
     if n == 0:
         return np.zeros(road.shape, np.int32), []
     area = np.bincount(lab.ravel(), minlength=n + 1)

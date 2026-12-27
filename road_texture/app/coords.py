@@ -236,10 +236,33 @@ def _classic_road(rgb, pal):
 
 
 def _new_colour(rgb, pal):
-    """Google's 2024 colours: the roads' blue-grey (bluer than red, not as light as the land or the buildings)."""
+    """
+    Google's 2024 colours: slate-blue highways, blue-grey arterials, and pale cool-grey
+    local roads — strictly excluding cyan/turquoise sea water, green parks, and warm buildings.
+    """
+    from app import road_brain as RB
     p = {**PALETTE["new"], **(pal.get("new") or {})}
     r, g, b = (rgb[..., i].astype(np.int16) for i in range(3))
-    return (b - r >= int(p["b_minus_r"])) & (r >= int(p["r_min"])) & (r <= int(p["r_max"])) & (b >= g) & (g >= r - 2)
+    water = RB.detect_water_mask(rgb)
+
+    # 1) Primary blue-grey streets & slate-blue highways (r down to 88 for darker highway fills)
+    r_min = min(90, int(p["r_min"]))
+    r_max = max(232, int(p["r_max"]))
+    b_minus_r = min(6, int(p["b_minus_r"]))
+    blue_grey = (b - r >= b_minus_r) & (r >= r_min) & (r <= r_max) & (b >= g) & (g >= r - 2)
+
+    # 2) Pale cool-grey arterial & neighborhood streets (RGB ~212..237, land is >=242 neutral)
+    max_c = np.maximum(np.maximum(r, g), b)
+    pale_grey = (
+        (r >= 190) & (r <= 237)
+        & (g >= 194) & (g <= 239)
+        & (b >= 198) & (b <= 241)
+        & (max_c <= 241)
+        & (b >= r + 3) & (b >= g) & (g >= r - 1)
+    )
+    # Exclude greenery (g > b + 4), warm commercial/buildings (r > b + 4), and sea/water
+    not_park_or_bld = (g <= b + 4) & (r <= b + 4)
+    return (blue_grey | pale_grey) & not_park_or_bld & ~water
 
 
 def street_style(rgb, pal=PALETTE):
@@ -853,17 +876,23 @@ def street_alpha(rgb, mpp, pal=PALETTE, osm_lines=None, _cache=None):
     osm_lines (bool, the OSM roads drawn 1 px wide) the road pieces with no OSM road within
     osm_reach_m dropped too. Returns (road, notes).
     """
+    from app import road_brain as RB
     style = street_style(rgb, pal)
+    water = RB.detect_water_mask(rgb, mpp=mpp)
     if style == "new":
         p = {**PALETTE["new"], **(pal.get("new") or {})}
         road = _new_colour(rgb, pal)
+        if water.any():
+            road &= ~water
         k = max(1, int(round(float(p["open_m"]) / mpp / 2)))
         road = ndi.binary_opening(road, structure=np.ones((2 * k + 1, 2 * k + 1), bool))
         thin = thin_lines(road, mpp, float(p["thin_m"]), float(p["thin_len_m"]))
     else:
         road = _classic_road(rgb, pal)
+        if water.any():
+            road &= ~water
         thin = None
-    notes = {"coloured_px": int(road.sum()), "style": style}
+    notes = {"coloured_px": int(road.sum()), "style": style, "water_px": int(water.sum())}
     px_m2 = mpp * mpp
     if thin is not None and thin.any():
         road &= ~thin
@@ -884,6 +913,8 @@ def street_alpha(rgb, mpp, pal=PALETTE, osm_lines=None, _cache=None):
         road, sn = straighten_edges(road, mpp, float(p["straight_share"]), float(p["straight_min_m"]),
                                     float(p["straight_max_m"]))
         notes.update(sn)
+    if water.any():
+        road &= ~water
     notes["road_px"] = int(road.sum())
     return road, notes
 
@@ -1600,6 +1631,20 @@ def build_area(est, settings, root, register, job=None):
         else:
             say(f"the street map at zoom {sz}: {ln.get('streets_low', 'no streets read')}; the streets from zoom {zoom}'s ({time.perf_counter() - t_low:.2f} s)")
         _low_preview(low_path, folder)
+    from app import road_brain as RB
+    water_mask = RB.detect_water_mask(street_arr, mpp=mpp)
+    if water_mask.any():
+        road = road & ~water_mask
+        road_area = road_area & ~water_mask
+        notes["water_px"] = int(water_mask.sum())
+        notes["road_px"] = int(road.sum())
+        _write(Image.fromarray((water_mask * 255).astype(np.uint8), "L"), folder / "water_mask.png", compress_level=1)
+        say(f"sea/water mask detected ({int(water_mask.sum()):,} px) and excluded from road alpha, islands & decals")
+    else:
+        try:
+            (folder / "water_mask.png").unlink(missing_ok=True)
+        except OSError:
+            pass
     alpha_path = folder / "alpha.png"
     alpha = (road * 255).astype(np.uint8)
     try:                                       # the same as before: left as it is (it may be open elsewhere)

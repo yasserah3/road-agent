@@ -275,11 +275,14 @@ def export_road_quads_glb(mask_path, texture_path, metres_per_pixel, output_scal
     (Alt+J) joins every pair back into the quad it came from. inner: the inner
     streets as exact shapes (see export_road_tiled_glb).
     """
+    from app import road_brain as RB
     gray = np.array(Image.open(mask_path).convert("L"))
     exact = inner["shapes"] if inner and inner.get("shapes") else None
     mask1, cov1 = prepare_mask(np.array(Image.open(inner["base_mask_path"]).convert("L")) if inner else gray, 1)
+    water_mask = RB.load_water_mask_for_path(mask_path, mask1.shape)
     mesh, det, rep = QM.build(mask1, output_scale, metres_per_pixel, straightness, spacing_m,
-                              coverage=cov1, optimise=optimise, exact=exact, kerb_coverage=_kerb_cov(inner))
+                              coverage=cov1, optimise=optimise, exact=exact, kerb_coverage=_kerb_cov(inner),
+                              water_mask=water_mask)
 
     _, coverage = prepare_mask(gray, output_scale)
     H, W = coverage.shape
@@ -687,17 +690,20 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
     """
     from scipy.ndimage import map_coordinates
     exact = inner["shapes"] if inner and inner.get("shapes") else None
+    from app import road_brain as RB
     if shared is None:
         gray = np.array(Image.open(mask_path).convert("L"))
         mask1, cov1 = prepare_mask(np.array(Image.open(inner["base_mask_path"]).convert("L")) if inner else gray, 1)
         kcov = _kerb_cov(inner)
     else:
         mask1, cov1, kcov = shared["mask1"], shared["cov1"], shared.get("cov_k")
+    water_mask = RB.load_water_mask_for_path(mask_path, mask1.shape) if mask_path else None
     mesh, det, rep = QM.build(mask1, output_scale, metres_per_pixel, straightness, spacing_m,
                               coverage=cov1, kerb_band=True, dashes=dash_cfg or {},
                               sidewalk=sidewalk if sidewalk and tileset["tiles"].get("sidewalk") else None,
                               bridges=bridges or None, optimise=optimise, exact=exact, kerb_coverage=kcov,
-                              shared=shared["city"] if shared is not None else None, window=window)
+                              shared=shared["city"] if shared is not None else None, window=window,
+                              water_mask=water_mask)
     coverage = prepare_mask(gray, output_scale)[1] if shared is None else shared["coverage"]
     H, W = coverage.shape
     mpp_out = metres_per_pixel / output_scale
@@ -912,6 +918,13 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
             groups.setdefault((tile_part, vk), []).append((q, owner, part))
 
         prims = []
+        open_ref_mean = None
+        if tiles.get("open"):
+            try:
+                _ref_arr = np.asarray(Image.open(tiles["open"][0]["path"]).convert("RGB"), dtype=np.float32)
+                open_ref_mean = _ref_arr.mean(axis=(0, 1))
+            except Exception:
+                open_ref_mean = None
         for (part, vk), quads in sorted(groups.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
             if part == "marked":
                 info_m = mark_tex[marked[vk]][0]
@@ -920,8 +933,17 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
                               images, materials,
                               mark_size[vk], "asphalt", 0.9, surface, own=mark_own.get(vk))
             else:
+                tile_im = Image.open(tiles[part][vk]["path"])
+                if part == "junction" and open_ref_mean is not None:
+                    # 3D Road Brain: harmonize junction asphalt hue/luminance to open road asphalt
+                    # so intersection patches never stand out as pale/blue-tinted rectangles
+                    _j_arr = np.asarray(tile_im.convert("RGB"), dtype=np.float32)
+                    _j_mean = _j_arr.mean(axis=(0, 1))
+                    if float(np.linalg.norm(_j_mean - open_ref_mean)) > 8.0:
+                        _gain = np.clip(open_ref_mean / np.maximum(_j_mean, 1.0), 0.55, 1.55)
+                        tile_im = Image.fromarray(np.clip(_j_arr * _gain[None, None, :], 0, 255).astype(np.uint8), "RGB")
                 tile_material(f"Road_{'street' if part == 'open' else part}_{vk + 1}",
-                              Image.open(tiles[part][vk]["path"]), images, materials,
+                              tile_im, images, materials,
                               (tile_m, tile_m), "asphalt", 0.9, surface, own=LIB.own_maps(tiles[part][vk]))
             remap, pos, uv, col, idx = {}, [], [], [], []
 
@@ -1111,6 +1133,16 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
         """The decals: an object of their own (Decals), or painted: part of the road object, just above it."""
         imgs, mats, ms = [], [], []
         decal_info = None
+        if decals_now and decals_now.get("placements") and water_mask is not None and np.any(water_mask):
+            wh, ww = water_mask.shape
+            kept_d = []
+            for p in decals_now["placements"]:
+                px = int(round(float(p.get("x", -1))))
+                py = int(round(float(p.get("y", -1))))
+                if 0 <= py < wh and 0 <= px < ww and water_mask[py, px]:
+                    continue
+                kept_d.append(p)
+            decals_now = dict(decals_now, placements=kept_d)
         if decals_now and decals_now.get("placements") and window is not None:
             # a patch: the decals reaching into it (the cut at its edges takes the rest off)
             reach = max([math.hypot(p.get("w_m", 1.0), p.get("h_m", 1.0)) for p in decals_now["placements"]] + [1.0])

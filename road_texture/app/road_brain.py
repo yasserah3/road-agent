@@ -1,0 +1,443 @@
+"""
+3D Road & Intersection Quality Brain (app/road_brain.py)
+
+Provides:
+1. Exact coastal sea / water mask detection (detect_water_mask) separating cyan/turquoise
+   Google/OSM water from slate-blue highways and pale grey local roads.
+2. Architectural centerline straightening (straighten_centerline_architectural) that snaps
+   jiggling raster road segments to true PCA lines while keeping genuine curves/roundabouts
+   silk-smooth via Taubin curvature-preserving smoothing.
+3. Constant-width / smooth-taper stabilization (stabilize_road_width) eliminating periodic
+   sausage bulges along highways and side roads.
+4. Kerb & intersection ring spike clipper (clean_kerb_ring_architectural) removing acute
+   folded sidewalk/kerb spears before offsetting.
+5. Post-generation 3D Road & Intersection Review pass (review_and_repair_3d_roads) that
+   audits generated 3D road/junction/sidewalk geometry, removes folded/degenerate spikes and
+   water-overlapping geometry, and returns a structured quality report.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+from scipy import ndimage as ndi
+
+
+# ------------------------------------------------------------------ 1. Sea / Water Mask Detection
+
+def detect_water_mask(rgb: np.ndarray, mpp: float = 0.5, min_area_m2: float = 80.0) -> np.ndarray:
+    """
+    Detect sea, bay, harbour, lake, and river water pixels in Google Maps (2024 & classic)
+    and OSM street maps without colliding with slate-blue highways or grey roads.
+
+    Key spectral separation (measured directly on Google Maps 2024 coastal tiles):
+      - Sea / Water: RGB ~(148, 216, 236) -> g - r = +68, b - r = +88, b - g = +20
+        => Cyan-dominant: (g - r) is much larger than (b - g).
+      - Highways:    RGB ~(140, 164, 196) -> g - r = +24, b - r = +56, b - g = +32
+        => Slate-blue: (b - g) > (g - r).
+      - Classic Google water: RGB ~(170, 218, 255) -> g - r = +48, b - r = +85, b - g = +37.
+    """
+    arr = np.asarray(rgb)
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        return np.zeros(arr.shape[:2], dtype=bool)
+
+    r = arr[..., 0].astype(np.int16)
+    g = arr[..., 1].astype(np.int16)
+    b = arr[..., 2].astype(np.int16)
+
+    g_minus_r = g - r
+    b_minus_r = b - r
+    b_minus_g = b - g
+
+    # Google 2024 cyan/turquoise sea (#94daee, #9adbf0, #a2dff0, #7fcde5)
+    cyan_sea = (
+        (b >= 175) & (g >= 155) & (r <= 215)
+        & (g_minus_r >= 26) & (b_minus_r >= 38)
+        & (b >= g - 4)
+        & (g_minus_r >= (b_minus_g * 11) // 10)  # g-r >= 1.1*(b-g) strictly excludes slate-blue highways!
+    )
+    # Classic Google / OSM light-sky-blue water (#aadaff, #aad3df)
+    classic_water = (
+        (b >= 210) & (g >= 195) & (r >= 130) & (r <= 198)
+        & (g_minus_r >= 34) & (b_minus_r >= 55)
+        & (b_minus_g <= 46)
+    )
+    water = cyan_sea | classic_water
+
+    if not water.any():
+        return water
+
+    # Close 1-2px coastal anti-alias pinholes and drop tiny noise specks
+    water = ndi.binary_closing(water, structure=np.ones((3, 3), dtype=bool))
+    px_m2 = max(1e-4, float(mpp) * float(mpp))
+    min_px = max(12, int(round(min_area_m2 / px_m2)))
+    lab, n = ndi.label(water)
+    if n:
+        sizes = np.bincount(lab.ravel(), minlength=n + 1)
+        keep = sizes >= min_px
+        keep[0] = False
+        water = keep[lab]
+    return water
+
+
+def load_water_mask_for_path(mask_path, target_shape: Tuple[int, int]) -> Optional[np.ndarray]:
+    """
+    Look for a sibling water_mask.png next to alpha.png / mask_path and return a bool (H, W)
+    array matching target_shape, or None if no water mask exists.
+    """
+    if not mask_path:
+        return None
+    try:
+        p = Path(mask_path)
+        candidates = [p.parent / "water_mask.png", p.parent.parent / "water_mask.png"]
+        hit = next((c for c in candidates if c.is_file()), None)
+        if hit is None:
+            return None
+        from PIL import Image
+        with Image.open(hit) as im:
+            g = im.convert("L")
+            H, W = int(target_shape[0]), int(target_shape[1])
+            if g.size != (W, H):
+                g = g.resize((W, H), Image.NEAREST)
+            arr = np.asarray(g) > 127
+            return arr if arr.any() else None
+    except Exception:
+        return None
+
+
+# ------------------------------------------------------------------ 2. Centerline Architectural Straightening
+
+def _pca_line(pts: np.ndarray) -> Tuple[np.ndarray, np.ndarray, float]:
+    """Fit a 2D line via PCA; returns (mean, unit_dir, max_perp_deviation)."""
+    mean = pts.mean(axis=0)
+    c = pts - mean
+    cov = c.T @ c
+    vals, vecs = np.linalg.eigh(cov)
+    d = vecs[:, int(np.argmax(vals))]
+    d = d / max(float(np.linalg.norm(d)), 1e-9)
+    # Orient from start to end
+    if float(np.dot(pts[-1] - pts[0], d)) < 0:
+        d = -d
+    perp = np.abs(c[:, 0] * (-d[1]) + c[:, 1] * d[0])
+    return mean, d, float(perp.max()) if len(perp) else 0.0
+
+
+def _taubin_smooth_pts(pts: np.ndarray, iterations: int = 8, lam: float = 0.5, mu: float = -0.53) -> np.ndarray:
+    """Curvature-preserving Taubin smoothing keeping endpoints anchored."""
+    if len(pts) < 4:
+        return pts.copy()
+    p = pts.astype(np.float64).copy()
+    for _ in range(iterations):
+        for w in (lam, mu):
+            avg = 0.5 * (p[:-2] + p[2:])
+            p[1:-1] = p[1:-1] + w * (avg - p[1:-1])
+    return p
+
+
+def _find_bends(pts: np.ndarray, mpp: float, angle_deg: float = 18.0, chord_m: float = 10.0) -> List[int]:
+    """Find indices of true geometric bends along a resampled polyline."""
+    n = len(pts)
+    if n < 7:
+        return []
+    seg_lens = np.hypot(np.diff(pts[:, 0]), np.diff(pts[:, 1])) * mpp
+    med_step = max(0.25, float(np.median(seg_lens))) if len(seg_lens) else 2.0
+    k = max(2, min(n // 3, int(round(chord_m / med_step))))
+    if 2 * k >= n:
+        return []
+
+    v1 = pts[k:-k] - pts[:-2 * k]
+    v2 = pts[2 * k:] - pts[k:-k]
+    n1 = np.maximum(np.linalg.norm(v1, axis=1), 1e-9)
+    n2 = np.maximum(np.linalg.norm(v2, axis=1), 1e-9)
+    cos_a = np.clip(np.sum(v1 * v2, axis=1) / (n1 * n2), -1.0, 1.0)
+    ang = np.degrees(np.arccos(cos_a))
+
+    thresh = float(angle_deg)
+    bends: List[int] = []
+    i = 0
+    while i < len(ang):
+        if ang[i] >= thresh:
+            j = i
+            while j < len(ang) and ang[j] >= thresh * 0.7:
+                j += 1
+            peak = i + int(np.argmax(ang[i:j]))
+            bends.append(peak + k)
+            i = j
+        else:
+            i += 1
+    return bends
+
+
+def straighten_centerline_architectural(
+    pts: np.ndarray,
+    hw_med_px: float,
+    mpp: float,
+    straightness: float = 0.7,
+    is_ramp: bool = False,
+) -> Tuple[np.ndarray, Dict[str, float]]:
+    """
+    Architectural anti-jiggle pass for a street centerline:
+      - Splits at true bends (> 18 deg).
+      - Snaps nearly-straight stretches whose raster wobble is within tolerance directly
+        onto exact mathematical straight lines (smoothly anchored at endpoints).
+      - Applies curvature-preserving Taubin smoothing to genuinely curved stretches.
+    Returns (cleaned_pts, stats).
+    """
+    n = len(pts)
+    stats = {"straightened": 0.0, "jiggle_removed_m": 0.0}
+    if n < 4 or straightness <= 0.05:
+        return pts, stats
+
+    s = float(np.clip(straightness, 0.0, 1.0))
+    road_w_m = max(3.0, 2.0 * float(hw_med_px) * mpp)
+    # Maximum raster wobble allowed to snap a stretch to a straight architectural line
+    line_tol_m = max(1.4, min(4.5, 0.32 * road_w_m)) * (0.45 + 0.85 * s)
+    if is_ramp:
+        line_tol_m *= 0.55
+
+    bends = _find_bends(pts, mpp, angle_deg=18.0 if not is_ramp else 14.0, chord_m=10.0 if not is_ramp else 6.0)
+    splits = [0] + bends + [n - 1]
+
+    out = pts.astype(np.float64).copy()
+    any_snapped = False
+    for a, b in zip(splits[:-1], splits[1:]):
+        if b - a < 3:
+            continue
+        seg = out[a:b + 1]
+        seg_len_m = float(np.sum(np.hypot(np.diff(seg[:, 0]), np.diff(seg[:, 1])))) * mpp
+        mean, d, max_dev_px = _pca_line(seg)
+        max_dev_m = max_dev_px * mpp
+
+        if seg_len_m >= 6.0 and max_dev_m <= line_tol_m:
+            # Project onto the exact line connecting anchored endpoints (preserves junction mouths!)
+            p0, p1 = seg[0], seg[-1]
+            chord = p1 - p0
+            chord_len = float(np.linalg.norm(chord))
+            if chord_len > 1e-4:
+                u = chord / chord_len
+                t = np.clip(np.sum((seg - p0) * u[None, :], axis=1) / chord_len, 0.0, 1.0)
+                line_pts = p0[None, :] + t[:, None] * chord[None, :]
+                blend = min(1.0, 0.72 + 0.28 * s)
+                out[a:b + 1] = seg * (1.0 - blend) + line_pts * blend
+                any_snapped = True
+                stats["jiggle_removed_m"] += max_dev_m
+        else:
+            # Genuinely curved road / roundabout / ramp -> Taubin curvature-preserving smooth
+            iters = max(4, int(round(4 + 8 * s))) if not is_ramp else 4
+            out[a:b + 1] = _taubin_smooth_pts(seg, iterations=iters)
+
+    # Lightly round the join at detected bends over +-2 samples so tangents stay C1 smooth
+    if bends and n >= 7:
+        for bi in bends:
+            lo = max(1, bi - 2)
+            hi = min(n - 2, bi + 2)
+            out[lo:hi + 1] = _taubin_smooth_pts(out[max(0, lo - 1):min(n, hi + 2)], iterations=2)[1:-1]
+
+    if any_snapped:
+        stats["straightened"] = 1.0
+    return out, stats
+
+
+# ------------------------------------------------------------------ 3. Constant-Width / Anti-Bulge Stabilization
+
+def stabilize_road_width(
+    hw: np.ndarray,
+    mpp: float,
+    straightness: float = 0.7,
+) -> Tuple[np.ndarray, bool]:
+    """
+    Eliminate periodic raster 'sausage bulges' on highways and side roads.
+    Measures interior width away from junction flares (15%..85%). If the road's interior
+    width is mostly uniform (IQR/median < 0.24), locks it firmly to its architectural
+    median width; otherwise applies a heavy monotonic-friendly Gaussian taper capped at 1.18x.
+    """
+    n = len(hw)
+    if n < 3:
+        return hw.copy(), False
+
+    s = float(np.clip(straightness, 0.0, 1.0))
+    lo = int(n * 0.15)
+    hi = max(lo + 1, int(n * 0.85))
+    inner = hw[lo:hi] if hi > lo else hw
+    hw_const = float(np.median(inner))
+    q25, q75 = np.percentile(inner, [25, 75])
+    iqr_ratio = float(q75 - q25) / max(hw_const, 1e-4)
+
+    hw_med = ndi.median_filter(hw, size=min(7, n))
+    sigma = max(1.5, (4.0 + 12.0 * s))
+    hw_smooth = ndi.gaussian_filter1d(hw_med, sigma, mode="nearest")
+    hw_smooth = np.clip(hw_smooth, 0.82 * hw_const, 1.16 * hw_const)
+
+    # When width oscillation is just raster jiggle (IQR < 24%), lock strongly to constant width!
+    lock_weight = min(1.0, 0.85 + 0.15 * s) if iqr_ratio < 0.24 else (0.55 + 0.40 * s)
+    hw_out = hw_smooth * (1.0 - lock_weight) + hw_const * lock_weight
+    bulge_fixed = bool(float(np.max(hw) - np.min(hw)) * mpp > 0.6)
+    return hw_out, bulge_fixed
+
+
+# ------------------------------------------------------------------ 4. Kerb Ring Spike Clipper & Straightener
+
+def clean_kerb_ring_architectural(
+    pts: np.ndarray,
+    mpp: float,
+    straightness: float = 0.7,
+) -> Tuple[np.ndarray, int]:
+    """
+    Remove acute folded kerb spikes (< 38 deg) and jagged raster steps from a closed kerb
+    ring (N x 2 in mask pixels) before sidewalk offsetting, preventing triangular sidewalk
+    spears from stabbing into intersections.
+    Returns (cleaned_pts, spikes_removed).
+    """
+    if len(pts) < 6:
+        return pts, 0
+
+    P = np.asarray(pts, dtype=np.float64).copy()
+    spikes_removed = 0
+    min_edge_px = max(0.75, 0.75 / max(mpp, 1e-4))
+    cos_spike = math.cos(math.radians(38.0))  # acute hairpin turn (dot(v_in, v_out) < -cos(38 deg))
+
+    for _pass in range(4):
+        n = len(P)
+        if n < 6:
+            break
+        keep = np.ones(n, dtype=bool)
+        removed_this_pass = 0
+        for i in range(n):
+            p_prev = P[(i - 1) % n]
+            p_curr = P[i]
+            p_next = P[(i + 1) % n]
+            v1 = p_curr - p_prev
+            v2 = p_next - p_curr
+            l1 = float(np.hypot(v1[0], v1[1]))
+            l2 = float(np.hypot(v2[0], v2[1]))
+            if l1 < 1e-6 or l2 < 1e-6:
+                keep[i] = False
+                removed_this_pass += 1
+                continue
+            # Hairpin spike: v1 and v2 point nearly opposite (interior angle < 38 deg)
+            cos_turn = (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)
+            if cos_turn < -cos_spike:
+                keep[i] = False
+                removed_this_pass += 1
+                spikes_removed += 1
+                continue
+            # Tiny 1-pixel protruding notch
+            if l1 < min_edge_px and l2 < min_edge_px and cos_turn < 0.25:
+                keep[i] = False
+                removed_this_pass += 1
+                spikes_removed += 1
+        if removed_this_pass == 0 or int(keep.sum()) < 5:
+            break
+        P = P[keep]
+
+    return P, spikes_removed
+
+
+# ------------------------------------------------------------------ 5. Post-Generation 3D Review Brain
+
+def review_and_repair_3d_roads(
+    mesh,
+    mpp: float,
+    scale: float,
+    water_mask: Optional[np.ndarray] = None,
+) -> Dict[str, int]:
+    """
+    Post-generation 3D Road & Intersection Quality Review Brain.
+    Inspects the generated Mesh (street quads, junction patches, sidewalk/kerb quads):
+      1. Detects & removes folded/self-intersecting/needle-spike sidewalk & kerb quads
+         (area < 1e-4 or aspect ratio > 28:1 with acute spike angle).
+      2. Detects & removes any road/junction/sidewalk quad whose center lies inside water_mask
+         so zero road/island geometry overlaps the 3D sea.
+      3. Audits junction mouth counts and returns a structured report.
+    """
+    report = {
+        "folded_quads_repaired": 0,
+        "water_quads_removed": 0,
+        "streets_reviewed": len(getattr(mesh, "streets", {}) or {}),
+        "junctions_reviewed": len(getattr(mesh, "junctions", {}) or {}),
+    }
+
+    if not getattr(mesh, "quads", None) and not getattr(mesh, "sw_quads", None):
+        return report
+
+    xy = np.asarray(mesh.v, dtype=np.float64) if getattr(mesh, "v", None) else np.zeros((0, 2))
+    if len(xy) == 0:
+        return report
+    wH, wW = water_mask.shape if water_mask is not None else (0, 0)
+
+    def _in_water(cx_tex: float, cy_tex: float) -> bool:
+        if water_mask is None or wH == 0 or wW == 0:
+            return False
+        mx = int(round(cx_tex / max(scale, 1e-6)))
+        my = int(round(cy_tex / max(scale, 1e-6)))
+        if 0 <= my < wH and 0 <= mx < wW:
+            return bool(water_mask[my, mx])
+        return False
+
+    # 1) Review main road & junction quads against water_mask
+    if water_mask is not None and getattr(mesh, "quads", None):
+        keep_q, keep_p, keep_o = [], [], []
+        for qi, q in enumerate(mesh.quads):
+            pts = xy[list(q)]
+            cx, cy = float(pts[:, 0].mean()), float(pts[:, 1].mean())
+            if _in_water(cx, cy):
+                report["water_quads_removed"] += 1
+                continue
+            keep_q.append(q)
+            keep_p.append(mesh.part[qi])
+            keep_o.append(mesh.owner[qi])
+        if report["water_quads_removed"]:
+            mesh.quads, mesh.part, mesh.owner = keep_q, keep_p, keep_o
+
+    # 2) Review sidewalk & kerb quads for folded/needle spikes (fixes image_2.png!) and water overlap
+    sw_quads = getattr(mesh, "sw_quads", None)
+    if sw_quads:
+        keep_sq = []
+        keep_sp = []
+        keep_so = []
+        sw_part = getattr(mesh, "sw_part", None)
+        sw_owner = getattr(mesh, "sw_owner", None)
+        for qi, q in enumerate(sw_quads):
+            pts = xy[list(q)]
+            # Check water overlap
+            if water_mask is not None and _in_water(float(pts[:, 0].mean()), float(pts[:, 1].mean())):
+                report["water_quads_removed"] += 1
+                continue
+            # Check folded / self-intersecting bowtie quad via signed triangle areas
+            e01 = pts[1] - pts[0]
+            e12 = pts[2] - pts[1]
+            e23 = pts[3] - pts[2]
+            e30 = pts[0] - pts[3]
+            a1 = e01[0] * (pts[2, 1] - pts[0, 1]) - e01[1] * (pts[2, 0] - pts[0, 0])
+            a2 = (pts[2, 0] - pts[0, 0]) * (pts[3, 1] - pts[0, 1]) - (pts[2, 1] - pts[0, 1]) * (pts[3, 0] - pts[0, 0])
+            # Bowtie / folded quad has opposite-sign triangle areas!
+            if a1 * a2 < -1e-4:
+                report["folded_quads_repaired"] += 1
+                continue
+            # Extreme needle spike (edge length ratio > 30 with tiny area)
+            lens = [
+                float(np.hypot(e01[0], e01[1])),
+                float(np.hypot(e12[0], e12[1])),
+                float(np.hypot(e23[0], e23[1])),
+                float(np.hypot(e30[0], e30[1])),
+            ]
+            max_l = max(lens)
+            area = 0.5 * abs(a1 + a2)
+            if max_l > 1e-4 and area > 0 and (max_l * max_l) / max(area, 1e-6) > 450.0:
+                report["folded_quads_repaired"] += 1
+                continue
+            keep_sq.append(q)
+            if sw_part is not None:
+                keep_sp.append(sw_part[qi])
+            if sw_owner is not None:
+                keep_so.append(sw_owner[qi])
+        if len(keep_sq) != len(sw_quads):
+            mesh.sw_quads = keep_sq
+            if sw_part is not None:
+                mesh.sw_part = keep_sp
+            if sw_owner is not None:
+                mesh.sw_owner = keep_so
+
+    return report

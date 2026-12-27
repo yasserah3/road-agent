@@ -264,7 +264,8 @@ def _in_window(window, x0, y0, x1, y1):
 
 def build(gray_mask, scale, metres_per_pixel, straightness=0.7, spacing_m=2.0, across=2,
           divider_limit=J.DIVIDER_LIMIT_PX, coverage=None, kerb_band=False, dashes=None,
-          sidewalk=None, bridges=None, optimise=False, exact=None, shared=None, window=None, kerb_coverage=None):
+          sidewalk=None, bridges=None, optimise=False, exact=None, shared=None, window=None,
+          kerb_coverage=None, water_mask=None):
     """
     gray_mask: the road mask at its own size (already smooth-thresholded is fine)
     scale:     texture size / mask size (the output scale)
@@ -282,8 +283,10 @@ def build(gray_mask, scale, metres_per_pixel, straightness=0.7, spacing_m=2.0, a
                map's pixels, from shared; the rest of the map is left out. The
                streets are worked out whole (their centrelines, widths and
                lines are the same seen from any window) and laid only inside.
+    water_mask: optional HxW bool mask of sea/water to exclude from 3D roads, sidewalks & blocks.
     Returns the mesh in texture pixels, and a short report.
     """
+    from app import road_brain as RB
     if shared is None:
         prog.stage("junctions", "finding the junctions and streets")
         det = J.detect(gray_mask, divider_limit)
@@ -301,6 +304,14 @@ def build(gray_mask, scale, metres_per_pixel, straightness=0.7, spacing_m=2.0, a
     width_sigma = max(0.5, _lerp(1.0, 30.0, s_) / mpp) / spacing_px   # in samples
 
     mesh = Mesh()
+    mesh.water_mask = water_mask
+    mesh.has_kerb_cov = kerb_coverage is not None
+    brain_acc = {
+        "streets_straightened": 0,
+        "jiggle_removed_m": 0.0,
+        "bulges_stabilized": 0,
+        "kerb_spikes_clipped": 0,
+    }
     if shared is None:
         prog.stage("groups", "grouping close junctions")
         clusters = find_clusters(det, mpp, coverage if coverage is not None else (gray_mask > 127).astype(float))
@@ -393,15 +404,19 @@ def build(gray_mask, scale, metres_per_pixel, straightness=0.7, spacing_m=2.0, a
         win = int(round(cw / spacing_px))
         pts = _smooth_line(pts, win if win % 2 == 1 else win + 1) if win >= 3 else pts
 
-        # the width flares where a street opens into a junction; that belongs to
-        # the junction's corners, not to the street, so it is measured away from the ends
-        n = len(hw)
-        inner = hw[int(n * 0.15): max(int(n * 0.85), int(n * 0.15) + 1)]
-        hw_const = float(np.median(inner if len(inner) else hw))
-        hw_med = ndi.median_filter(hw, size=min(5, n)) if n >= 3 else hw
-        hw_smooth = ndi.gaussian_filter1d(hw_med, width_sigma, mode="nearest") if n >= 3 else hw_med
-        hw_smooth = np.minimum(hw_smooth, 1.25 * hw_const)
-        hw_final = _lerp(hw_smooth, np.full_like(hw_smooth, hw_const), s_)
+        # 3D Road Brain: snap noisy straight stretches onto exact architectural lines
+        # and eliminate periodic width/sausage bulges along straight streets and ramps
+        pts, st_info = RB.straighten_centerline_architectural(
+            pts, float(np.median(hw)) if len(hw) else 4.0, mpp,
+            straightness=s_, is_ramp=(sid in piece_of),
+        )
+        if st_info.get("straightened", 0) > 0:
+            brain_acc["streets_straightened"] += 1
+            brain_acc["jiggle_removed_m"] += float(st_info.get("jiggle_removed_m", 0.0))
+
+        hw_final, bulge_fixed = RB.stabilize_road_width(hw, mpp, straightness=s_)
+        if bulge_fixed:
+            brain_acc["bulges_stabilized"] += 1
 
         # direction and the sideways normal at each row
         tang = np.gradient(pts, axis=0)
@@ -589,9 +604,15 @@ def build(gray_mask, scale, metres_per_pixel, straightness=0.7, spacing_m=2.0, a
             _inner_band(mesh, sid, pts, side, arc, float(hw), layout, road, mpp, scale)
     if mesh.sw_cfg and mesh.sw_mode == "kerb_line":
         _kerb_line_sidewalks(mesh, gray_mask.shape, scale, s_, window=window)
+        brain_acc["kerb_spikes_clipped"] = int(getattr(mesh, "_brain_kerb_spikes", 0))
     if window is not None:
         _dashes_in(mesh, window, scale)
     mesh.window = window
+
+    # 3D Road Brain: post-generation audit & repair (strips folded/bowtie/needle quads & water overlap)
+    brain_rep = RB.review_and_repair_3d_roads(mesh, mpp, scale, water_mask=water_mask)
+    brain_acc["jiggle_removed_m"] = round(float(brain_acc["jiggle_removed_m"]), 2)
+    road_brain_report = {**brain_acc, **brain_rep}
 
     return mesh, det, {
         "streets": streets, "junctions_patched": patched, "junctions_skipped": skipped,
@@ -601,6 +622,7 @@ def build(gray_mask, scale, metres_per_pixel, straightness=0.7, spacing_m=2.0, a
         "clusters": [{"centre": [round(c["centre"][0]), round(c["centre"][1])], "junctions": len(c["members"]),
                       "islands": c["islands"]} for c in clusters],
         "straightness": round(s_, 2), "spacing_m": spacing_m, "exact_shapes": exact_n,
+        "road_brain": road_brain_report,
     }
 
 
@@ -2002,13 +2024,16 @@ def _kerb_line_sidewalks(mesh, shape, scale, straightness=0.7, window=None):
     # raised sidewalk
     cov = getattr(mesh, "sw_cov", None)
     traced_src = False
-    if cov is not None:
+    use_traced = cov is not None and (straightness < 0.6 or getattr(mesh, "has_kerb_cov", False))
+    if use_traced:
         from app.model3d import outline_polygons
         traced = [_scale_poly(g, scale) for g in (outline_polygons(cov, 0.0) if window is None
                                                    else _outline_in(cov, window, 1, 0.0))]
         src = unary_union(traced + list(getattr(mesh, "exact_roads", None) or []))
         if not src.is_empty:
             raw, traced_src = src, True
+    elif getattr(mesh, "exact_roads", None):
+        raw = unary_union([raw] + list(mesh.exact_roads))
 
     # the kerb line, straightened: every ring is smoothed, in mask pixels, a little
     # more the higher the straightness setting: enough to take out the pixel steps,
@@ -2030,16 +2055,23 @@ def _kerb_line_sidewalks(mesh, shape, scale, straightness=0.7, window=None):
         import shapely
         return _sharp(pts) & shapely.dwithin(keep, shapely.points(pts), 0.05)
 
+    from app import road_brain as RB
+    mesh._brain_kerb_spikes = 0
+    fit_px = max(KERB_FIT_PX, 1.35 * straightness) if straightness >= 0.55 else KERB_FIT_PX
+
     def straightened(coords):
         pts = np.array(coords)[:-1] / scale
         if traced_src and len(pts) >= 4:
             # straight lines through the pixel steps (each point of the traced edge within
-            # KERB_FIT_PX of them); the smoothing then only rounds their joins a little
+            # fit_px of them); the smoothing then only rounds their joins a little
             from shapely.geometry import LinearRing
-            Q = (np.array(LinearRing(pts).simplify(KERB_FIT_PX).coords)[:-1] if grid is None
-                 else _simplify_anchored(pts, KERB_FIT_PX, fixed(pts)))
+            Q = (np.array(LinearRing(pts).simplify(fit_px).coords)[:-1] if grid is None
+                 else _simplify_anchored(pts, fit_px, fixed(pts)))
             if len(Q) >= 3:
                 pts = Q
+        if len(pts) >= 4:
+            pts, spk = RB.clean_kerb_ring_architectural(pts, mpp, straightness=straightness)
+            mesh._brain_kerb_spikes += int(spk)
         kp = corners(pts)
         if grid is not None:
             kp = fixed(pts) if kp is None else (kp | fixed(pts))
@@ -2648,6 +2680,23 @@ def block_polygons(mesh, shape, scale, mpp, min_area_m2=4.0, window=None):
         x0, y0, x1, y1 = _frame_px(window, shape)
         frame = box(x0 * scale, y0 * scale, x1 * scale, y1 * scale)
     rest = frame.difference(surface)
+    wm = getattr(mesh, "water_mask", None)
+    if wm is not None and np.any(wm):
+        try:
+            from app.model3d import outline_polygons
+            from shapely.ops import unary_union
+            w_arr = np.asarray(wm, bool)
+            if w_arr.shape != (H, W):
+                from PIL import Image as _PILImage
+                w_arr = np.asarray(_PILImage.fromarray((w_arr * 255).astype(np.uint8), "L").resize(
+                    (W, H), _PILImage.NEAREST)) > 127
+            w_polys = [_scale_poly(g, scale) for g in outline_polygons(w_arr.astype(float), 0.35)]
+            if w_polys:
+                w_union = unary_union(w_polys).buffer(1.0 * scale)
+                if not w_union.is_empty:
+                    rest = rest.difference(w_union)
+        except Exception:
+            pass
     geoms = rest.geoms if hasattr(rest, "geoms") else [rest]
     px_area = (mpp / scale) ** 2                      # square metres per texture pixel
     out = []
