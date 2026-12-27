@@ -108,8 +108,8 @@ const TIMES = {
   dawn:  { elev: 4, azim: 100, sky: true, bias: 0.7, env: 1, lamps: 0.6, bloom: [0.25, 0.35, 3.0],
            fog: [0x8a7f7c, 0.00035], ground: 0x4a4d3c },
   // golden hour: warm luminous raking sun (14°), rich golden glow/bloom and long soft shadows
-  golden: { elev: 14, azim: 255, sky: true, bias: 1.08, env: 1.25, lamps: 0, bloom: [0.34, 0.58, 1.35],
-           fog: [0xd8a878, 0.00014], ground: 0x6b644a },
+  golden: { elev: 14, azim: 255, sky: true, bias: 0.96, env: 1.05, lamps: 0, bloom: [0.18, 0.38, 3.6],
+           fog: [0xd8a878, 0.00010], ground: 0x6b644a },
   day:   { elev: 52, azim: 215, sky: true, bias: 1.0, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
            fog: [0xc9d6e0, 0.00012], ground: 0x5c6648 },
   // night: the blue hour of architectural renders (web-lighting.js NIGHT, the same in the viewer):
@@ -218,32 +218,74 @@ let walkSim = null;   // the walk simulation from the scene's start point (walk-
 // a 4K still or a fly-through video being made (the live loop waits, the size is held)
 const CAPTURE = { busy: false, stop: false };
 try{ Object.assign(VIEW, JSON.parse(localStorage.getItem('rta.view3d.view') || '{}')); }catch(e){}
-const WEATHER = { mode: 'sky', density: 100 };
-try{ Object.assign(WEATHER, JSON.parse(localStorage.getItem('rta.view3d.weather') || '{}')); }catch(e){}
+const WEATHER_VER = 2;
+const WEATHER = { mode: 'sky', density: 100, ver: WEATHER_VER };
+try{
+  const savedW = JSON.parse(localStorage.getItem('rta.view3d.weather') || 'null');
+  if(savedW && savedW.ver === WEATHER_VER) Object.assign(WEATHER, savedW);
+}catch(e){}
 if(!['sky','clear','haze','dust','fog','dense'].includes(WEATHER.mode)) WEATHER.mode='sky';
 WEATHER.density=THREE.MathUtils.clamp(Number.isFinite(+WEATHER.density)?+WEATHER.density:100,0,200);
 let weatherBaseFog = null;
 const WEATHER_PRESETS = {
-  sky: { multiplier: 1 }, clear: { multiplier: 0 }, haze: { multiplier: 2.5 },
-  dust: { multiplier: 5, colour: 0xc8ad87 }, fog: { multiplier: 12, colour: 0xbac5cc },
-  dense: { multiplier: 28, colour: 0xb8c2c9 },
+  sky:   { near: 2800, far: 24000, maxTerrainFog: 0.38 },
+  clear: { near: 0,    far: 0,     maxTerrainFog: 0.0  },
+  haze:  { near: 1800, far: 14000, maxTerrainFog: 0.48 },
+  dust:  { near: 900,  far: 8500,  maxTerrainFog: 0.65, colour: 0xc8ad87 },
+  fog:   { near: 350,  far: 4200,  maxTerrainFog: 0.80, colour: 0xbac5cc },
+  dense: { near: 120,  far: 1600,  maxTerrainFog: 0.92, colour: 0xb8c2c9 },
 };
+function safeSceneFogColor(rawColor, presetHex, exposure, maxExposedLum = 0.66){
+  const exp = Math.max(Number(exposure) || 1, 1e-4);
+  const c = rawColor.clone ? rawColor.clone() : new THREE.Color(rawColor);
+  let r = c.r * exp, g = c.g * exp, b = c.b * exp;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  if(lum > maxExposedLum){
+    const scale = maxExposedLum / lum;
+    r *= scale; g *= scale; b *= scale;
+  }
+  if(presetHex != null){
+    const p = new THREE.Color(presetHex);
+    r = THREE.MathUtils.lerp(r, p.r, 0.35);
+    g = THREE.MathUtils.lerp(g, p.g, 0.35);
+    b = THREE.MathUtils.lerp(b, p.b, 0.35);
+  }
+  return new THREE.Color().setRGB(r / exp, g / exp, b / exp, THREE.LinearSRGBColorSpace);
+}
 function applyWeatherFog(){
   if(!scene) return;
-  if(camera?.isOrthographicCamera || camera?._ortho?.active){ scene.fog = null; return; }
+  const isOrtho = !!(camera?.isOrthographicCamera || camera?._ortho?.active);
   const preset = WEATHER_PRESETS[WEATHER.mode] || WEATHER_PRESETS.sky;
-  if(!weatherBaseFog || preset.multiplier === 0){ scene.fog = null; return; }
-  const density = weatherBaseFog.density * preset.multiplier * THREE.MathUtils.clamp((+WEATHER.density || 0) / 100, 0, 2);
-  scene.fog = density > 0 ? new THREE.FogExp2(preset.colour ? new THREE.Color(preset.colour) : weatherBaseFog.colour, density) : null;
+  const uMaxFog = TERRAIN_3D?.uniforms?.uMaxFog;
+  if(isOrtho || !weatherBaseFog || preset.far === 0){
+    scene.fog = null;
+    if(uMaxFog) uMaxFog.value = 0.0;
+    return;
+  }
+  const scale = THREE.MathUtils.clamp((+WEATHER.density || 0) / 100, 0, 2);
+  if(scale <= 0.001){
+    scene.fog = null;
+    if(uMaxFog) uMaxFog.value = 0.0;
+    return;
+  }
+  const near = preset.near / Math.max(0.5, scale * 0.75 + 0.25);
+  const far = Math.max(near + 600, preset.far / Math.max(0.35, scale));
+  const exp = Math.max(renderer?.toneMappingExposure || 1, 1e-4);
+  const fogCol = preset.colour ? new THREE.Color(preset.colour).multiplyScalar(0.75 / exp) : weatherBaseFog.colour;
+  scene.fog = new THREE.Fog(fogCol, near, far);
+  if(uMaxFog) uMaxFog.value = Math.min(0.92, preset.maxTerrainFog * Math.min(1.15, scale));
 }
-function setWeatherBaseFog(fog){
-  weatherBaseFog = { colour: fog.color.clone(), density: fog.density };
+function setWeatherBaseFog(fog, exposure = renderer?.toneMappingExposure || 1, seaTintHex = null){
+  weatherBaseFog = { colour: fog.color.clone(), density: fog.density || 0.00012 };
+  const tint = seaTintHex != null ? new THREE.Color(seaTintHex) : new THREE.Color(TIMES[time]?.fog?.[0] || 0x8eaec4);
+  seaPlaneMat?.setSkyColor?.(tint);
+  seaMaskMat?.setSkyColor?.(tint);
   applyWeatherFog();
 }
 try{ Object.assign(DOF, JSON.parse(localStorage.getItem('rta.view3d.dof') || '{}')); }catch(e){}
 const saveDof = () => { try{ localStorage.setItem('rta.view3d.dof', JSON.stringify(DOF)); }catch(e){} };
 const CLOUDS = (() => {
-  const def = { enabled: true, height: 140, density: 60, speed: 100 };
+  const def = { enabled: true, height: 480, density: 60, speed: 100 };
   try{ const saved = JSON.parse(localStorage.getItem('rta.view3d.clouds') || 'null'); if(saved && typeof saved === 'object') return { ...def, ...saved }; }catch(e){}
   return def;
 })();
@@ -463,7 +505,7 @@ function init(){
 // length differ), turned round the up axis
 function placeGround(){
   if(!ground) return;
-  ground.visible = !!GROUND.show;
+  ground.visible = !!GROUND.show && !(TERRAIN_3D && TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
   let gy = Number.isFinite(+GROUND.y) ? +GROUND.y : -0.3;
   if(SEA && SEA.show){
     const levelY = Number.isFinite(+SEA.level) ? +SEA.level : -0.18;
@@ -614,6 +656,8 @@ function getTerrainExportObjects(){
   return TERRAIN_3D.mesh && TERRAIN_3D.mesh.visible ? [TERRAIN_3D.mesh] : [];
 }
 
+function _terrainDatumShift(g){ return (g && Number.isFinite(Number(g.minElevM)) && Number(g.minElevM) < 0) ? -Number(g.minElevM) : 0; }
+
 function sampleTerrainHeight(x, z){
   const g = TERRAIN_3D.grid;
   if(!g || !g.heights?.length) return 0;
@@ -634,13 +678,13 @@ function sampleTerrainHeight(x, z){
   const h11 = g.heights[y1 * cols + x1] || 0;
   const h0 = h00 + (h10 - h00) * fx;
   const h1 = h01 + (h11 - h01) * fx;
-  return (h0 + (h1 - h0) * fy) * TERRAIN_3D.scale;
+  return (h0 + (h1 - h0) * fy - _terrainDatumShift(g)) * TERRAIN_3D.scale;
 }
 
 function rebuildTerrainMesh(){
   if(!scene) return null;
   if(TERRAIN_3D.mesh){
-    scene.remove(TERRAIN_3D.mesh);
+    TERRAIN_3D.mesh.parent?.remove(TERRAIN_3D.mesh);
     TERRAIN_3D.mesh.geometry?.dispose?.();
     TERRAIN_3D.mesh.material?.dispose?.();
     TERRAIN_3D.mesh = null;
@@ -674,7 +718,7 @@ function rebuildTerrainMesh(){
   const baseCol = new THREE.Color(TERRAIN_3D.layers[0]?.color || '#c4b496');
   // When coastal bathymetry dips below 0 m (e.g. -10 m sea floor), anchor y=0 at sea level
   // so flat coastal land sits cleanly beneath the roads instead of floating +10 m overhead
-  const seaDatumShift = (Number.isFinite(Number(g.minElevM)) && Number(g.minElevM) < 0) ? -Number(g.minElevM) : 0;
+  const seaDatumShift = _terrainDatumShift(g);
 
   for(let i = 0; i < count; i++){
     const rawH = (g.heights[i] || 0) - seaDatumShift;
@@ -705,6 +749,7 @@ function rebuildTerrainMesh(){
     uUseMultiMat: { value: TERRAIN_3D.cliffShading ? 1.0 : 0.0 },
     uParallaxDepth: { value: TERRAIN_3D.parallaxDepth },
     uNormalStrength: { value: TERRAIN_3D.normalStrength },
+    uMaxFog: { value: 0.38 },
     uL0Col: { value: new THREE.Color() }, uL0Params: { value: new THREE.Vector4() }, uL0Extra: { value: new THREE.Vector4() }, uL0Tex: { value: _DUMMY_1X1_TEX }, uL0Nor: { value: _DUMMY_NOR_TEX }, uL0Orh: { value: _DUMMY_ORH_TEX },
     uL1Col: { value: new THREE.Color() }, uL1Params: { value: new THREE.Vector4() }, uL1Extra: { value: new THREE.Vector4() }, uL1Tex: { value: _DUMMY_1X1_TEX }, uL1Nor: { value: _DUMMY_NOR_TEX }, uL1Orh: { value: _DUMMY_ORH_TEX },
     uL2Col: { value: new THREE.Color() }, uL2Params: { value: new THREE.Vector4() }, uL2Extra: { value: new THREE.Vector4() }, uL2Tex: { value: _DUMMY_1X1_TEX }, uL2Nor: { value: _DUMMY_NOR_TEX }, uL2Orh: { value: _DUMMY_ORH_TEX },
@@ -712,12 +757,15 @@ function rebuildTerrainMesh(){
   };
   TERRAIN_3D.uniforms = uniforms;
   _syncTerrainUniforms();
+  applyWeatherFog();
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 1.0,
     metalness: 0.02,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
+    transparent: false,
+    depthWrite: true,
   });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -730,6 +778,7 @@ function rebuildTerrainMesh(){
         uniform float uUseMultiMat;
         uniform float uParallaxDepth;
         uniform float uNormalStrength;
+        uniform float uMaxFog;
         uniform vec3 uL0Col; uniform vec4 uL0Params; uniform vec4 uL0Extra; uniform sampler2D uL0Tex; uniform sampler2D uL0Nor; uniform sampler2D uL0Orh;
         uniform vec3 uL1Col; uniform vec4 uL1Params; uniform vec4 uL1Extra; uniform sampler2D uL1Tex; uniform sampler2D uL1Nor; uniform sampler2D uL1Orh;
         uniform vec3 uL2Col; uniform vec4 uL2Params; uniform vec4 uL2Extra; uniform sampler2D uL2Tex; uniform sampler2D uL2Nor; uniform sampler2D uL2Orh;
@@ -880,7 +929,8 @@ function rebuildTerrainMesh(){
           vec3 rtaWorldPerturbed = normalize(rtaT * rtaBlendNor.x + rtaB * rtaBlendNor.y + rtaN * rtaBlendNor.z);
           normal = normalize((viewMatrix * vec4(rtaWorldPerturbed, 0.0)).xyz);
         }
-      `);
+      `)
+      .replace('#include <fog_fragment>', '\n#ifdef USE_FOG\n  #ifdef FOG_EXP2\n    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );\n  #else\n    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );\n  #endif\n  fogFactor = clamp(fogFactor, 0.0, uMaxFog);\n  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );\n#endif\n');
   };
 
   const mesh = new THREE.Mesh(geom, mat);
@@ -893,7 +943,7 @@ function rebuildTerrainMesh(){
   mesh.visible = TERRAIN_3D.visible;
   mesh.userData.part = 'terrain';
   mesh.userData.rtaTerrain = true;
-  scene.add(mesh);
+  (world || scene).add(mesh);
   TERRAIN_3D.mesh = mesh;
   placeGround();
   _syncSeaTerrainHeightField();
@@ -914,13 +964,13 @@ function _syncSeaTerrainHeightField(){
   const cols = g.cols | 0, rows = g.rows | 0;
   let maxH = 1.0;
   for(let i = 0; i < g.heights.length; i++){
-    const v = (g.heights[i] || 0) * TERRAIN_3D.scale;
+    const v = ((g.heights[i] || 0) - _terrainDatumShift(g)) * TERRAIN_3D.scale;
     if(v > maxH) maxH = v;
   }
   const rgba = new Uint8Array(cols * rows * 4);
   const invMax = 1.0 / maxH;
   for(let i = 0; i < cols * rows; i++){
-    const v = Math.max(0, Math.min(255, Math.round(((g.heights[i] || 0) * TERRAIN_3D.scale) * invMax * 255)));
+    const v = Math.max(0, Math.min(255, Math.round((((g.heights[i] || 0) - _terrainDatumShift(g)) * TERRAIN_3D.scale) * invMax * 255)));
     const p = i * 4;
     rgba[p] = rgba[p + 1] = rgba[p + 2] = v;
     rgba[p + 3] = 255;
@@ -1693,7 +1743,7 @@ function setTime(name, render = true){
   if(name === 'golden'){
     hemi.color.setHex(0xffd6a0);
     hemi.groundColor.setHex(0x6b5642);
-    hemi.intensity = 0.24;
+    hemi.intensity = 0.36;
   } else {
     hemi.color.setHex(0xc8dcff);
     hemi.groundColor.setHex(0x3a3e38);
@@ -1711,7 +1761,6 @@ function setTime(name, render = true){
     scene.background = h.bg.texture; scene.backgroundIntensity = s;
     scene.environment = h.pmrem.texture; scene.environmentIntensity = s;
     scene.backgroundRotation.set(0, r, 0); scene.environmentRotation.set(0, r, 0);
-    setWeatherBaseFog(new THREE.FogExp2(new THREE.Color().setRGB(h.horizon[0] * s, h.horizon[1] * s, h.horizon[2] * s, THREE.LinearSRGBColorSpace), t.fog[1]));
     const y = h.sun.Y || 1;
     sun.color.setRGB(h.sun.rgb[0] / y, h.sun.rgb[1] / y, h.sun.rgb[2] / y, THREE.LinearSRGBColorSpace);
     sunBase = t.elev > -1 ? h.sun.Y * s : 0;                            // a sun under the horizon gives no light
@@ -1722,6 +1771,7 @@ function setTime(name, render = true){
     const rawExposure=kind.exposure||(Number.isFinite(rawLevel)&&rawLevel>1e-4?kind.bias*Math.PI/rawLevel:1.0);
     const exposure=THREE.MathUtils.clamp(Number.isFinite(rawExposure)?rawExposure:1.0,0.002,4.0);
     renderer.toneMappingExposure = exposure;
+    setWeatherBaseFog(new THREE.Fog(safeSceneFogColor(new THREE.Color().setRGB(h.horizon[0] * s, h.horizon[1] * s, h.horizon[2] * s, THREE.LinearSRGBColorSpace), t.fog[0] || 0xb8c8d8, exposure, 0.64), 2800, 24000), exposure, t.fog[0] || 0x8eaec4);
     setBloom(t, exposure);
     msg.textContent = '';
     return;
@@ -1736,12 +1786,12 @@ function setTime(name, render = true){
     scene.background = nightSky();
     scene.backgroundIntensity=physicalSkyPose(t,SKY).gain;
     scene.backgroundRotation.y=scene.environmentRotation.y=physicalSkyPose(t,SKY).rotation;
-    setWeatherBaseFog(new THREE.FogExp2(horizon(), t.fog[1]));
     sun.color.set(t.color);
     sunBase = t.sun * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
     const exposure=THREE.MathUtils.clamp(Number.isFinite(Number(t.exposure))?Number(t.exposure):1.0,0.002,4.0);
     renderer.toneMappingExposure=exposure;
+    setWeatherBaseFog(new THREE.Fog(horizon(), 1800, 16000), t.exposure, TIMES.night.fog[0]);
     setBloom(t,exposure);
     return;
   }
@@ -1758,7 +1808,6 @@ function setTime(name, render = true){
     scene.environment = sk.env.texture;
     scene.environmentIntensity = t.env * physicalSkyPose(t,SKY).gain;
     // the haze takes the sky's own colour at the horizon, so the land fades into it
-    setWeatherBaseFog(new THREE.FogExp2(sk.horizon, t.fog[1]));
     sun.color.copy(sk.sunColor);
     sunBase = sk.sunIrradiance * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
@@ -1766,6 +1815,7 @@ function setTime(name, render = true){
     // mid grey; bias makes the time brighter or darker than that
     const exposure = t.bias * Math.PI / Math.max(sk.level, 1e-6);
     renderer.toneMappingExposure = exposure;
+    setWeatherBaseFog(new THREE.Fog(safeSceneFogColor(sk.horizon, t.fog[0], exposure, 0.64), 2800, 24000), exposure, t.fog[0]);
     setBloom(t, exposure);
     msg.textContent = '';
     if(photo && photo.on) stopPhoto();
@@ -6444,6 +6494,7 @@ function showWeather(){
 function weatherChanged(){
   WEATHER.mode=$('#weatherMode').value;
   WEATHER.density=THREE.MathUtils.clamp( +$('#weatherDensity').value || 0, 0, 200);
+  WEATHER.ver = WEATHER_VER;
   try{localStorage.setItem('rta.view3d.weather',JSON.stringify(WEATHER));}catch(e){}
   showWeather();applyWeatherFog();
 }

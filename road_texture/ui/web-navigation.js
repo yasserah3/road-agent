@@ -3,7 +3,7 @@
 // Camera clip: 'auto' fits near/far to the model; 'manual' uses the near and far given (metres).
 // Flat layers a few centimetres apart (road, pavement, ground) only stay apart on screen when
 // near is not tiny: depth precision falls with far/near.
-export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=9000,target=null,clip=null,closest=null}={}) {
+export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=26000,target=null,clip=null,closest=null}={}) {
   const bounds=new THREE.Box3(),center=new THREE.Vector3(),size=new THREE.Vector3();
   let radius=0,mode='auto',manualNear=1,manualFar=20000;
   function setClip(value={}){

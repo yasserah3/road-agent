@@ -963,22 +963,24 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         vec3 litFoamCol = mix(baseFoamCol, vec3(1.0), clamp((vSurf3dLift + vWaveCrest) * 0.35 * uSea3dFoam + openFoam * 0.35, 0.0, 0.55));
         bodyCol = mix(bodyCol, litFoamCol, totalFoam);
 
-        // Grazing Fresnel sky reflection controlled cleanly by Specular (uSeaSpec) and Roughness (uSeaRough)
+        // Grazing Fresnel sky reflection — capped so deep/shallow blue-turquoise water never washes out to white
         float roughClamp = clamp(uSeaRough, 0.0, 1.0);
         float specClamp = clamp(uSeaSpec, 0.0, 3.0);
-        float reflStrength = clamp(specClamp * 0.62, 0.0, 1.15) * (1.0 - roughClamp * 0.80);
-        vec3 skyRefl = mix(uSeaSkyCol * 0.84, uSeaSkyCol * 1.22, clamp(specClamp * 0.45, 0.0, 1.0));
-        vec3 waterCol = mix(bodyCol, skyRefl, clamp(fresnel * 0.76 * reflStrength, 0.0, 0.92) * (1.0 - totalFoam * 0.90));
+        float reflStrength = clamp(specClamp * 0.50, 0.0, 0.88) * (1.0 - roughClamp * 0.80);
+        vec3 skyRefl = mix(uSeaSkyCol * 0.65, uSeaSkyCol * 0.98, clamp(specClamp * 0.35, 0.0, 1.0));
+        float reflMix = clamp(fresnel * 0.52 * reflStrength, 0.0, 0.48) * (1.0 - totalFoam * 0.90);
+        vec3 waterCol = mix(bodyCol, skyRefl, reflMix);
 
-        // Direct analytical sun specular sparkle (sharp mirror path at low roughness, broad sheen at high roughness)
+        // Direct analytical sun specular sparkle (kept restrained inside albedo slot)
         vec3 sunDir = normalize(vec3(0.45, 0.62, 0.64));
         vec3 halfVec = normalize(sunDir + seaView);
-        float specPow = mix(240.0, 10.0, pow(roughClamp, 0.7));
-        float sunSparkle = pow(max(dot(seaWorldNrm, halfVec), 0.0), specPow) * specClamp * mix(1.35, 0.18, roughClamp) * (1.0 - totalFoam * 0.88);
+        float specPow = mix(260.0, 12.0, pow(roughClamp, 0.7));
+        float sunSparkle = pow(max(dot(seaWorldNrm, halfVec), 0.0), specPow) * specClamp * mix(0.65, 0.12, roughClamp) * (1.0 - totalFoam * 0.88);
         waterCol += vec3(1.0, 0.97, 0.91) * sunSparkle;
 
-        float horizonFog = smoothstep(550.0, 3400.0, seaDist);
-        waterCol = mix(waterCol, uSeaSkyCol, horizonFog * 0.78);
+        // Subtle far-distance horizon blend only — avoids double-fogging on top of scene.fog
+        float horizonFog = smoothstep(4500.0, 20000.0, seaDist);
+        waterCol = mix(waterCol, uSeaSkyCol * 0.85, horizonFog * 0.25);
 
         diffuseColor.rgb = waterCol;
         diffuseColor.a *= clamp(max(shoreAlpha, max(shoreFoam * 0.94, totalFoam * 0.92)), 0.0, 1.0);
@@ -990,7 +992,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
         normal = normalize((viewMatrix * vec4(seaWorldNrm, 0.0)).xyz);
       `);
   };
-  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-3d-gerstner-surf-v5';
+  mat.customProgramCacheKey = () => 'rta-zero-tiling-ocean-3d-gerstner-surf-v6';
 
   mat.userData = {
     water_surface: true,
@@ -1027,7 +1029,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     mat.clearcoat = clamp(p.clearcoat * clamp(spec, 0.0, 1.0) * (1.0 - rough * 0.85), 0.0, 1.0);
     mat.clearcoatRoughness = clamp(rough, 0.02, 1.0);
     mat.specularIntensity = clamp(spec, 0.0, 2.0);
-    mat.envMapIntensity = spec * (1.0 - rough * 0.65);
+    mat.envMapIntensity = clamp(spec * (1.0 - rough * 0.65) * 0.42, 0.0, 0.55);
     mat.opacity = op;
     mat.transparent = true;
     mat.depthWrite = false;
@@ -1046,6 +1048,14 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     }
   }
 
+  function setSkyColor(color) {
+    if (!color) return;
+    const c = color.clone ? color.clone() : new THREE.Color(color);
+    const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    const scale = lum > 0.42 ? (0.42 / lum) : 1.0;
+    seaUniforms.uSeaSkyCol.value.setRGB(c.r * scale, c.g * scale, c.b * scale);
+  }
+
   function animate(timeMs, s = {}) {
     if (s.animate === false) return;
     const speed = clamp(Number(s.waveSpeed ?? 1.0), 0.1, 4.0);
@@ -1060,6 +1070,7 @@ export function createSeaMaterial(THREE, settings = {}, sharedTextures = null, {
     uniforms: seaUniforms,
     applySettings,
     setTerrainHeightField,
+    setSkyColor,
     animate,
     dispose() {
       mat.dispose();
