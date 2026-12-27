@@ -334,13 +334,17 @@ void main() {
   vec3 lit = hdr * (valleyGain * aoFactor * contactVis) + giBounce;
 
   // 5. Lumen-Style Screen-Space Reflections (SSR)
-  if (uSSRStrength > 0.001) {
+  // Keep reflections local to architecture; fade them before distant matte terrain
+  // can mirror cloud layers and read as a transparent surface.
+  if (uSSRStrength > 0.001 && viewDist < 360.0) {
     vec3 R = reflect(-V, N);
     if (R.z < 0.45) { // Prefer rays pointing away from camera or grazing forward
+      float ssrDistFade = 1.0 - smoothstep(110.0, 340.0, viewDist);
+      float ssrTerrainGuard = 1.0 - smoothstep(0.55, 0.92, abs(N.y)) * smoothstep(45.0, 160.0, viewDist);
       float fresnel = 0.03 + 0.97 * pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 4.2);
       // Higher reflection affinity on dark glass/metal & grazing architectural angles
-      float darkGlassAffinity = mix(1.0, 0.25, smoothstep(0.10, 0.55, expLuma));
-      float ssrWeight = clamp(fresnel * mix(0.32, 1.15, darkGlassAffinity), 0.0, 0.85) * uSSRStrength;
+      float darkGlassAffinity = mix(1.0, 0.22, smoothstep(0.10, 0.55, expLuma));
+      float ssrWeight = clamp(fresnel * mix(0.28, 1.10, darkGlassAffinity), 0.0, 0.78) * uSSRStrength * ssrDistFade * ssrTerrainGuard;
       if (ssrWeight > 0.025) {
         float marchDist = clamp(viewDist * 0.95, 10.0, 65.0);
         vec3 startP = P + N * (0.03 + viewDist * 0.002);
