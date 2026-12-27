@@ -207,8 +207,12 @@ export function precomputeTexture(sun_elevation, { altitude = 100, air = 1, aero
       const l = (y + 0.5) / height * 2 - 1;
       const el = Math.sign(l) * l * l * Math.PI / 2;               // more texels toward the horizon
       const dir = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
-      const atmos = ray_sphere_intersection(o, dir, ATMOSPHERE_RADIUS), ground = ray_sphere_intersection(o, dir, EARTH_RADIUS);
-      const xyz = spectral_to_xyz(sms.inscattering(sun_dir, o, dir, ground < 0 ? atmos : ground));
+      // Blend smoothly below the horizon instead of dropping to dark navy where rays hit EARTH_RADIUS
+      const dirSample = el < 0 ? [Math.cos(az), Math.sin(az), 0] : dir;
+      const atmos = ray_sphere_intersection(o, dirSample, ATMOSPHERE_RADIUS);
+      const xyzRaw = spectral_to_xyz(sms.inscattering(sun_dir, o, dirSample, atmos));
+      const subFade = el < 0 ? Math.max(0.58, 1.0 - Math.min(1, (-el) / (Math.PI * 0.22)) * 0.42) : 1.0;
+      const xyz = [xyzRaw[0] * subFade, xyzRaw[1] * subFade, xyzRaw[2] * subFade];
       const a = (y * width + x) * 3, b = (y * width + (width - x - 1)) * 3;           // mirrored
       px[a] = px[b] = xyz[0]; px[a + 1] = px[b + 1] = xyz[1]; px[a + 2] = px[b + 2] = xyz[2];
     }
