@@ -913,6 +913,11 @@ def street_alpha(rgb, mpp, pal=PALETTE, osm_lines=None, _cache=None):
         road, sn = straighten_edges(road, mpp, float(p["straight_share"]), float(p["straight_min_m"]),
                                     float(p["straight_max_m"]))
         notes.update(sn)
+        # Road Brain: recover thin 1-4 px cool-grey local/side streets that binary_opening dropped
+        thin_rec, tr_notes = RB.detect_thin_streets(rgb, road, water_mask=water, mpp=mpp)
+        if thin_rec.any():
+            road |= thin_rec
+        notes.update(tr_notes)
     if water.any():
         road &= ~water
     notes["road_px"] = int(road.sum())
@@ -1609,10 +1614,19 @@ def build_area(est, settings, root, register, job=None):
         notes = {"style": "vector", "coloured_px": int(road.sum()), "road_px": int(road.sum()),
                  "fast_vector": True, "osm_roads": len(roads)}
     elif fast:
+        from app import road_brain as RB
         style = street_style(street_arr, pal)
+        water_fast = RB.detect_water_mask(street_arr, mpp=mpp)
         road = _new_colour(street_arr, pal) if style == "new" else _classic_road(street_arr, pal)
-        notes = {"style": style, "coloured_px": int(road.sum()), "fast_vector": True}
+        if water_fast.any():
+            road &= ~water_fast
+        notes = {"style": style, "coloured_px": int(road.sum()), "fast_vector": True, "water_px": int(water_fast.sum())}
         road = _tidy(road, mpp, pal, osm_lines, notes)
+        if style == "new":
+            thin_rec, tr_notes = RB.detect_thin_streets(street_arr, road, water_mask=water_fast, mpp=mpp)
+            if thin_rec.any():
+                road |= thin_rec
+            notes.update(tr_notes)
         notes["road_px"] = int(road.sum())
     else:
         road, notes = street_alpha(street_arr, mpp, pal, osm_lines, _cache=alpha_cache)
