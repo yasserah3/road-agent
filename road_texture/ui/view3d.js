@@ -1022,7 +1022,7 @@ function rebuildTerrainMesh(){
   mesh.position.set(TERRAIN_3D.offsetX, 0, TERRAIN_3D.offsetZ);
   mesh.receiveShadow = true;
   // Only cast terrain shadows when real mountains/cliffs exist; flat coastal terrain must never shadow the roads!
-  const flatPctVal = Number.isFinite(Number(g.flatPct)) ? Number(g.flatPct) : (Array.isArray(g.slopes) && g.slopes.length ? 100 * g.slopes.filter(v => Number.isFinite(Number(v)) && Number(v) < 5).length / g.slopes.length : 100);
+  const flatPctVal = Number.isFinite(Number(g.flatPct)) ? Number(g.flatPct) : (Array.isArray(g.slopes) && g.slopes.length ? 100 * g.slopes.filter(v => Number.isFinite(Number(v)) && Number(v) < 8).length / g.slopes.length : 100);
   mesh.castShadow = (Number(g.reliefM) || 0) >= 35 && flatPctVal < 92;
   mesh.visible = TERRAIN_3D.visible;
   mesh.userData.part = 'terrain';
