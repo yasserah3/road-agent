@@ -228,12 +228,12 @@ if(!['sky','clear','haze','dust','fog','dense'].includes(WEATHER.mode)) WEATHER.
 WEATHER.density=THREE.MathUtils.clamp(Number.isFinite(+WEATHER.density)?+WEATHER.density:100,0,200);
 let weatherBaseFog = null;
 const WEATHER_PRESETS = {
-  sky:   { near: 2800, far: 24000, maxTerrainFog: 0.38 },
+  sky:   { near: 4200, far: 32000, maxTerrainFog: 0.08 },
   clear: { near: 0,    far: 0,     maxTerrainFog: 0.0  },
-  haze:  { near: 1800, far: 14000, maxTerrainFog: 0.48 },
-  dust:  { near: 900,  far: 8500,  maxTerrainFog: 0.65, colour: 0xc8ad87 },
-  fog:   { near: 350,  far: 4200,  maxTerrainFog: 0.80, colour: 0xbac5cc },
-  dense: { near: 120,  far: 1600,  maxTerrainFog: 0.92, colour: 0xb8c2c9 },
+  haze:  { near: 2800, far: 22000, maxTerrainFog: 0.14 },
+  dust:  { near: 1600, far: 14000, maxTerrainFog: 0.22, colour: 0xc8ad87 },
+  fog:   { near: 900,  far: 9000,  maxTerrainFog: 0.32, colour: 0xbac5cc },
+  dense: { near: 350,  far: 4200,  maxTerrainFog: 0.48, colour: 0xb8c2c9 },
 };
 function safeSceneFogColor(rawColor, presetHex, exposure, maxExposedLum = 0.66){
   const exp = Math.max(Number(exposure) || 1, 1e-4);
@@ -618,7 +618,7 @@ const TERRAIN_3D = {
   offsetX: 0,
   offsetZ: 0,
   tiling: 4.0,
-  parallaxDepth: 0.06,
+  parallaxDepth: 0.0,
   normalStrength: 1.15,
   layers: _defaultTerrainLayers(),
   uniforms: null,
@@ -629,7 +629,9 @@ function _syncTerrainUniforms(){
   if(!u) return;
   u.uGlobalTiling.value = Math.max(0.2, Math.min(30, Number(TERRAIN_3D.tiling) || 4.0));
   u.uUseMultiMat.value = TERRAIN_3D.cliffShading ? 1.0 : 0.0;
-  u.uParallaxDepth.value = Math.max(0, Math.min(0.2, Number(TERRAIN_3D.parallaxDepth) ?? 0.06));
+  // Terrain POM shifts texture coordinates across steep slopes and makes distant relief look unstable.
+  // Keep PBR normal/roughness maps, but do not apply parallax occlusion to the terrain surface.
+  u.uParallaxDepth.value = 0.0;
   u.uNormalStrength.value = Math.max(0, Math.min(3.0, Number(TERRAIN_3D.normalStrength) ?? 1.15));
   for(let i = 0; i < 4; i++){
     const L = TERRAIN_3D.layers[i] || TERRAIN_3D.layers[0];
@@ -749,7 +751,7 @@ function rebuildTerrainMesh(){
     uUseMultiMat: { value: TERRAIN_3D.cliffShading ? 1.0 : 0.0 },
     uParallaxDepth: { value: TERRAIN_3D.parallaxDepth },
     uNormalStrength: { value: TERRAIN_3D.normalStrength },
-    uMaxFog: { value: 0.38 },
+    uMaxFog: { value: 0.08 },
     uL0Col: { value: new THREE.Color() }, uL0Params: { value: new THREE.Vector4() }, uL0Extra: { value: new THREE.Vector4() }, uL0Tex: { value: _DUMMY_1X1_TEX }, uL0Nor: { value: _DUMMY_NOR_TEX }, uL0Orh: { value: _DUMMY_ORH_TEX },
     uL1Col: { value: new THREE.Color() }, uL1Params: { value: new THREE.Vector4() }, uL1Extra: { value: new THREE.Vector4() }, uL1Tex: { value: _DUMMY_1X1_TEX }, uL1Nor: { value: _DUMMY_NOR_TEX }, uL1Orh: { value: _DUMMY_ORH_TEX },
     uL2Col: { value: new THREE.Color() }, uL2Params: { value: new THREE.Vector4() }, uL2Extra: { value: new THREE.Vector4() }, uL2Tex: { value: _DUMMY_1X1_TEX }, uL2Nor: { value: _DUMMY_NOR_TEX }, uL2Orh: { value: _DUMMY_ORH_TEX },
@@ -825,7 +827,7 @@ function rebuildTerrainMesh(){
           float sc = max(0.005, uGlobalTiling * tile * 0.028);
           vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
           if(hasTex > 0.5){
-            float depth = (hasPbr > 0.5) ? (uParallaxDepth * pomFade) : 0.0;
+            float depth = 0.0; // Deliberately disabled for terrain; retain normal maps without POM distortion.
             vec2 pDirXZ = viewDir.xz / max(abs(viewDir.y), 0.38);
             vec2 uvXZ = rtaParallaxUV(vRtaWorldPos.xz * sc, pDirXZ, orhTex, depth);
             vec3 ty = texture2D(tex, uvXZ).rgb;
@@ -6852,7 +6854,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
     }),
     resetMaterials: () => {
       TERRAIN_3D.tiling = 4.0;
-      TERRAIN_3D.parallaxDepth = 0.06;
+      TERRAIN_3D.parallaxDepth = 0.0;
       TERRAIN_3D.normalStrength = 1.15;
       TERRAIN_3D.layers = _defaultTerrainLayers();
       _syncTerrainUniforms();
