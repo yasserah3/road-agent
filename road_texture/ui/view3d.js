@@ -962,6 +962,14 @@ function rebuildTerrainMesh(){
   }
   const skirtGeo = new THREE.BufferGeometry();
   skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPositions, 3));
+  const skirtVertexCount = skirtPositions.length / 3;
+  const skirtColors = new Float32Array(skirtVertexCount * 3);
+  const skirtMasks = new Float32Array(skirtVertexCount * 4);
+  for(let i = 0; i < skirtVertexCount; i++){
+    skirtColors[i * 3] = baseCol.r; skirtColors[i * 3 + 1] = baseCol.g; skirtColors[i * 3 + 2] = baseCol.b;
+  }
+  skirtGeo.setAttribute('color', new THREE.BufferAttribute(skirtColors, 3));
+  skirtGeo.setAttribute('aTerrainMasks', new THREE.BufferAttribute(skirtMasks, 4));
   skirtGeo.computeVertexNormals();
   const skirt = new THREE.Mesh(skirtGeo, mat);
   skirt.name = 'Terrain perimeter walls';
@@ -975,6 +983,12 @@ function rebuildTerrainMesh(){
     -halfW,skirtBottomY,-halfD, halfW,skirtBottomY,-halfD, halfW,skirtBottomY,halfD,
     -halfW,skirtBottomY,-halfD, halfW,skirtBottomY,halfD, -halfW,skirtBottomY,halfD
   ],3));
+  const bottomColors = new Float32Array(18), bottomMasks = new Float32Array(24);
+  for(let i = 0; i < 6; i++){
+    bottomColors[i * 3] = baseCol.r; bottomColors[i * 3 + 1] = baseCol.g; bottomColors[i * 3 + 2] = baseCol.b;
+  }
+  bottomGeo.setAttribute('color', new THREE.BufferAttribute(bottomColors, 3));
+  bottomGeo.setAttribute('aTerrainMasks', new THREE.BufferAttribute(bottomMasks, 4));
   bottomGeo.computeVertexNormals();
   const bottom = new THREE.Mesh(bottomGeo, mat);
   bottom.name = 'Terrain underside';
