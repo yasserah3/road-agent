@@ -285,7 +285,7 @@ function setWeatherBaseFog(fog, exposure = renderer?.toneMappingExposure || 1, s
 try{ Object.assign(DOF, JSON.parse(localStorage.getItem('rta.view3d.dof') || '{}')); }catch(e){}
 const saveDof = () => { try{ localStorage.setItem('rta.view3d.dof', JSON.stringify(DOF)); }catch(e){} };
 const CLOUDS = (() => {
-  const def = { enabled: true, height: 480, density: 60, speed: 100 };
+  const def = { enabled: true, height: 1800, density: 60, speed: 100 };
   try{ const saved = JSON.parse(localStorage.getItem('rta.view3d.clouds') || 'null'); if(saved && typeof saved === 'object') return { ...def, ...saved }; }catch(e){}
   return def;
 })();
@@ -765,8 +765,11 @@ function rebuildTerrainMesh(){
     vertexColors: true,
     roughness: 1.0,
     metalness: 0.02,
-    side: THREE.FrontSide,
+    // The DEM is a heightfield, not a closed solid. Render both faces so the sky
+    // cannot show through when the camera passes below a steep slope or ridge.
+    side: THREE.DoubleSide,
     transparent: false,
+    opacity: 1.0,
     depthWrite: true,
   });
   mat.onBeforeCompile = (shader) => {
@@ -935,10 +938,50 @@ function rebuildTerrainMesh(){
           normal = normalize((viewMatrix * vec4(rtaWorldPerturbed, 0.0)).xyz);
         }
       `)
-      .replace('#include <fog_fragment>', '\n#ifdef USE_FOG\n  #ifdef FOG_EXP2\n    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );\n  #else\n    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );\n  #endif\n  fogFactor = clamp(fogFactor, 0.0, uMaxFog);\n  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );\n#endif\n');
+      .replace('#include <fog_fragment>', '\n#ifdef USE_FOG\n  #ifdef FOG_EXP2\n    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );\n  #else\n    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );\n  #endif\n  fogFactor = clamp(fogFactor, 0.0, uMaxFog);\n  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );\n#endif\n')
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n        gl_FragColor.a = 1.0;');
   };
 
   const mesh = new THREE.Mesh(geom, mat);
+  // Close the perimeter of the DEM heightfield. Without skirts, distant steep
+  // terrain ends as an infinitely thin sheet and exposes the sky at its edges.
+  const boundary = [];
+  for(let x = 0; x < cols; x++) boundary.push(x);
+  for(let z = 1; z < rows; z++) boundary.push(z * cols + cols - 1);
+  for(let x = cols - 2; x >= 0; x--) boundary.push((rows - 1) * cols + x);
+  for(let z = rows - 2; z > 0; z--) boundary.push(z * cols);
+  let minTerrainY = Infinity;
+  for(let i = 0; i < count; i++) minTerrainY = Math.min(minTerrainY, pos.getY(i));
+  const skirtBottomY = minTerrainY - Math.max(80, (Number(g.reliefM) || 0) * 0.15);
+  const skirtPositions = [];
+  for(let i = 0; i < boundary.length; i++){
+    const a = pos.getX(boundary[i]), az = pos.getZ(boundary[i]), ay = pos.getY(boundary[i]);
+    const next = boundary[(i + 1) % boundary.length];
+    const b = pos.getX(next), bz = pos.getZ(next), by = pos.getY(next);
+    skirtPositions.push(a, ay, az, b, by, bz, b, skirtBottomY, bz, a, skirtBottomY, az);
+  }
+  const skirtGeo = new THREE.BufferGeometry();
+  skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPositions, 3));
+  skirtGeo.computeVertexNormals();
+  const skirt = new THREE.Mesh(skirtGeo, mat);
+  skirt.name = 'Terrain perimeter walls';
+  skirt.userData.rtaTerrainSkirt = true;
+  skirt.castShadow = false;
+  skirt.receiveShadow = true;
+  mesh.add(skirt);
+  const halfW = w * 0.5, halfD = d * 0.5;
+  const bottomGeo = new THREE.BufferGeometry();
+  bottomGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+    -halfW,skirtBottomY,-halfD, halfW,skirtBottomY,-halfD, halfW,skirtBottomY,halfD,
+    -halfW,skirtBottomY,-halfD, halfW,skirtBottomY,halfD, -halfW,skirtBottomY,halfD
+  ],3));
+  bottomGeo.computeVertexNormals();
+  const bottom = new THREE.Mesh(bottomGeo, mat);
+  bottom.name = 'Terrain underside';
+  bottom.userData.rtaTerrainSkirt = true;
+  bottom.castShadow = false;
+  bottom.receiveShadow = true;
+  mesh.add(bottom);
   mesh.name = 'RealTerrainMesh';
   mesh.position.set(TERRAIN_3D.offsetX, 0, TERRAIN_3D.offsetZ);
   mesh.receiveShadow = true;
@@ -950,6 +993,20 @@ function rebuildTerrainMesh(){
   mesh.userData.rtaTerrain = true;
   (world || scene).add(mesh);
   TERRAIN_3D.mesh = mesh;
+  // Keep the cloud deck above the actual DEM peak instead of using a fixed 480 m
+  // altitude that can sit halfway up Saudi mountain ranges.
+  let terrainPeak = 0;
+  for(let i = 0; i < g.heights.length; i++) terrainPeak = Math.max(terrainPeak, ((g.heights[i] || 0) - seaDatumShift) * TERRAIN_3D.scale);
+  const safeCloudHeight = Math.min(12000, Math.max(1800, terrainPeak + 500, Number(CLOUDS.height) || 0));
+  if(safeCloudHeight > Number(CLOUDS.height || 0) + 1){
+    CLOUDS.height = safeCloudHeight;
+    saveClouds();
+    clouds3D?.setSettings?.(CLOUDS);
+    const cloudHeightInput = $('#cloudsHeight');
+    if(cloudHeightInput) cloudHeightInput.value = String(Math.round(safeCloudHeight));
+    const cloudHeightLabel = $('#cloudsHeightVal');
+    if(cloudHeightLabel) cloudHeightLabel.textContent = `${Math.round(safeCloudHeight)} m`;
+  }
   placeGround();
   _syncSeaTerrainHeightField();
   if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
