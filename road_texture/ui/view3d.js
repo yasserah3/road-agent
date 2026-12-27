@@ -5907,6 +5907,9 @@ const showSea = () => {
   for(const [id, k] of Object.entries(SEA_FIELDS)){
     if(el(id) && SEA[k] != null) el(id).value = SEA[k];
   }
+  if(el('seaSpecVal')) el('seaSpecVal').textContent = Number(SEA.specular ?? 1.35).toFixed(2);
+  if(el('seaRoughVal')) el('seaRoughVal').textContent = Number(SEA.roughness ?? 0.08).toFixed(2);
+  if(el('seaFoamVal')) el('seaFoamVal').textContent = Number(SEA.foam ?? 0.16).toFixed(2);
 };
 const seaChanged = () => {
   saveSea();
@@ -6058,6 +6061,8 @@ if($('#seaShow')){
       const v = parseFloat(el.value);
       if(!Number.isFinite(v)) return;
       SEA[k] = v;
+      const badge = $('#' + id + 'Val');
+      if(badge) badge.textContent = v.toFixed(2);
       if(k === 'waveScale') rebuildSeaIslands();
       seaChanged();
     });
