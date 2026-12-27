@@ -464,7 +464,13 @@ function init(){
 function placeGround(){
   if(!ground) return;
   ground.visible = !!GROUND.show;
-  ground.position.set(+GROUND.x || 0, Number.isFinite(+GROUND.y) ? +GROUND.y : -0.3, +GROUND.z || 0);
+  let gy = Number.isFinite(+GROUND.y) ? +GROUND.y : -0.3;
+  if(SEA && SEA.show){
+    const levelY = Number.isFinite(+SEA.level) ? +SEA.level : -0.18;
+    const swell = SEA.waves3d !== false ? Math.max(0, Number(SEA.waveSwell3d ?? 0.75)) : 0;
+    gy = Math.min(gy, levelY - (swell * 1.5 + 0.65));
+  }
+  ground.position.set(+GROUND.x || 0, gy, +GROUND.z || 0);
   ground.rotation.y = THREE.MathUtils.degToRad(+GROUND.turn || 0);
   ground.scale.set(Math.max(1, +GROUND.width || 1) / 2, 1, Math.max(1, +GROUND.length || 1) / 2);
   ground.material.color.set(GROUND.colour || TIMES[time].ground);
@@ -1171,7 +1177,41 @@ function applySeaMaskTexture(){
   seaMaskMesh.name = 'sea_mask_plane';
   seaMaskMesh.renderOrder = 2;
   scene.add(seaMaskMesh);
+  syncPatchFlatSeaCutout();
   applySeaState();
+}
+
+function syncPatchFlatSeaCutout(){
+  if(!PATCHES || !PATCHES.flatMat) return;
+  if(PATCHES.flatAlphaTex){
+    PATCHES.flatAlphaTex.dispose();
+    PATCHES.flatAlphaTex = null;
+  }
+  if(SEA.show && seaDetection && seaDetection.mask && seaDetection.width && seaDetection.height && seaDetection.pixels > 0){
+    const { width, height, mask } = seaDetection;
+    const rgba = new Uint8Array(width * height * 4);
+    for(let i = 0, p = 0; i < width * height; i++, p += 4){
+      // Inverted: 0 where sea is (punched out cleanly), 255 where land is (kept)
+      const v = mask[i] > 127 ? 0 : 255;
+      rgba[p] = v; rgba[p + 1] = v; rgba[p + 2] = v; rgba[p + 3] = 255;
+    }
+    const tex = new THREE.DataTexture(rgba, width, height, THREE.RGBAFormat);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.flipY = true;
+    tex.needsUpdate = true;
+    PATCHES.flatAlphaTex = tex;
+    PATCHES.flatMat.alphaMap = tex;
+    PATCHES.flatMat.alphaTest = 0.5;
+    PATCHES.flatMat.transparent = false;
+  } else {
+    PATCHES.flatMat.alphaMap = null;
+    PATCHES.flatMat.alphaTest = 0;
+  }
+  PATCHES.flatMat.needsUpdate = true;
 }
 
 function applySeaState(){
@@ -1180,6 +1220,20 @@ function applySeaState(){
   const spanL = Math.max(50, +GROUND.length || 12000);
   const showBase = !!SEA.show && (SEA.mode === 'plane' || SEA.mode === 'both');
   const showMask = !!SEA.show && !!seaMaskMesh && (SEA.mode === 'mask' || SEA.mode === 'both');
+
+  // Keep the background ground disc safely below the deepest 3D Gerstner wave trough
+  // so dark/olive ground NEVER pokes through wave troughs causing camouflage z-fighting
+  if(typeof ground !== 'undefined' && ground){
+    const baseGroundY = Number.isFinite(+GROUND.y) ? +GROUND.y : -0.3;
+    if(showBase || showMask){
+      const swell = SEA.waves3d !== false ? Math.max(0, Number(SEA.waveSwell3d ?? 0.75)) : 0;
+      const safeY = Math.min(baseGroundY, levelY - (swell * 1.5 + 0.65));
+      ground.position.y = safeY;
+    } else {
+      ground.position.y = baseGroundY;
+    }
+  }
+  syncPatchFlatSeaCutout();
 
   if(seaPlaneMat) seaPlaneMat.applySettings(SEA, Math.max(spanW, spanL));
   if(seaPlaneMesh){
@@ -2469,6 +2523,7 @@ function endPatches(){
   for(const m of mats)disposeMaterialSafe(m);
   P.mats.clear();P.oldMats?.clear?.();
   if(P.flat)P.flat.traverse(o=>{if(o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose?.();}});
+  if(P.flatAlphaTex){P.flatAlphaTex.dispose();P.flatAlphaTex=null;}
   if(P.flatMat){if(P.flatMat.map){P.flatMat.map.dispose();P.flatMat.map.source?.data?.close?.();}P.flatMat.dispose();}
   PATCHES = null;
   endDots();
@@ -2493,12 +2548,13 @@ async function startPatches(res, gid, early){
   const [Wm, Hm] = res.size_m, P = res.patch_m;
   const hugeMap=Wm*Hm>LARGE_MAP_DOTS_MAX_M2;
   PATCHES = { gid, plan: res.plan, base: res.base_sig, size: [Wm, Hm], items: new Map(), mats: new Map(), oldMats:new Set(), loading: 0,
-              flat: new THREE.Group(), flatMat: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
+              flat: new THREE.Group(), flatMat: null, flatAlphaTex: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
   PATCHES.flat.name = 'Map texture (far)';
   world.add(PATCHES.flat);
   // the flat map: every 1 km square of it, the texture's part on each (plain grey until
   // the picture is in: the view does not wait for it)
   PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95 });
+  syncPatchFlatSeaCutout();
   const mine = PATCHES;
   loadTexture(res.ground).then(tex => {
     if(PATCHES !== mine||mine.cancelled){tex.dispose();tex.source?.data?.close?.();return;}
