@@ -5,7 +5,7 @@
 export function createCloudLayer(THREE, scene, initial = {}) {
   const settings = {
     enabled: initial.enabled !== false,
-    height: Number.isFinite(+initial.height) ? +initial.height : 480,
+    height: Number.isFinite(+initial.height) ? +initial.height : 1800,
     density: Number.isFinite(+initial.density) ? +initial.density : 65,
     speed: Number.isFinite(+initial.speed) ? +initial.speed : 60,
   };
@@ -172,7 +172,7 @@ export function createCloudLayer(THREE, scene, initial = {}) {
 
   function setSettings(next = {}) {
     if ('enabled' in next) settings.enabled = !!next.enabled;
-    if (Number.isFinite(+next.height)) settings.height = Math.max(15, Math.min(800, +next.height));
+    if (Number.isFinite(+next.height)) settings.height = Math.max(15, Math.min(12000, +next.height));
     if (Number.isFinite(+next.density)) settings.density = Math.max(0, Math.min(100, +next.density));
     if (Number.isFinite(+next.speed)) settings.speed = Math.max(0, Math.min(400, +next.speed));
     applyVisibility();
