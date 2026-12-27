@@ -73,12 +73,12 @@ const CC0_TERRAIN_PACKS = [
 
 const BIOME_PRESETS = {
   tuwaiq: {
-    tiling: 4.0, parallaxDepth: 0.06, normalStrength: 1.15,
+    tiling: 4.0, parallaxDepth: 0.0, normalStrength: 1.15,
     layers: [
-      { enabled: true, name: 'Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#ffffff', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0 },
-      { enabled: true, name: 'Desert Gravel Hills', mask: 'slope', materialId: 'gravelly_sand', color: '#f3e5cf', min: 0.10, max: 0.42, strength: 0.88, tiling: 1.3 },
-      { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', materialId: 'cliff_rock', color: '#ede3d6', min: 0.28, max: 0.70, strength: 0.96, tiling: 1.8 },
-      { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#e8dfd0', min: 0.14, max: 0.78, strength: 0.90, tiling: 2.0 },
+      { enabled: true, name: 'Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#f5ead6', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0 },
+      { enabled: true, name: 'Desert Gravel Hills', mask: 'slope', materialId: 'gravelly_sand', color: '#e9d9c0', min: 0.10, max: 0.42, strength: 0.88, tiling: 1.3 },
+      { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', materialId: 'cliff_rock', color: '#dcd0be', min: 0.34, max: 0.74, strength: 0.96, tiling: 1.8 },
+      { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#e8dcc8', min: 0.14, max: 0.78, strength: 0.90, tiling: 2.0 },
     ],
   },
   alula: {
@@ -773,7 +773,8 @@ function initTerrainPanel() {
       const d = await r.json();
       if (d.active && d.terrain) {
         const stamp = d.terrain.updatedAt || '1';
-        if (force || stamp !== lastSyncedAt) {
+        const meshActive = !!window.view3dControl?.terrain?.getState?.()?.active;
+        if (force || stamp !== lastSyncedAt || !meshActive) {
           lastSyncedAt = stamp;
           await renderActiveTerrain(d.terrain, true);
         }
