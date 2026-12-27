@@ -107,9 +107,9 @@ const host = $('#view3d'), msg = $('#view3dMsg');
 const TIMES = {
   dawn:  { elev: 4, azim: 100, sky: true, bias: 0.7, env: 1, lamps: 0.6, bloom: [0.25, 0.35, 3.0],
            fog: [0x8a7f7c, 0.00035], ground: 0x4a4d3c },
-  // golden hour: the sun low in the west (10°), warm light and long soft shadows, lamps still off
-  golden: { elev: 10, azim: 255, sky: true, bias: 0.85, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
-           fog: [0xb89c80, 0.00035], ground: 0x5a5c44 },
+  // golden hour: warm luminous raking sun (14°), rich golden glow/bloom and long soft shadows
+  golden: { elev: 14, azim: 255, sky: true, bias: 1.08, env: 1.25, lamps: 0, bloom: [0.34, 0.58, 1.35],
+           fog: [0xd8a878, 0.00028], ground: 0x6b644a },
   day:   { elev: 52, azim: 215, sky: true, bias: 1.0, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
            fog: [0xc9d6e0, 0.00035], ground: 0x5c6648 },
   // night: the blue hour of architectural renders (web-lighting.js NIGHT, the same in the viewer):
@@ -667,11 +667,14 @@ function rebuildTerrainMesh(){
   const masks = new Float32Array(count * 4); // (elevNorm, slopeNorm, flowMask, sedimentMask)
   const maxRel = Math.max(1, Number(g.reliefM) || 1);
   const baseCol = new THREE.Color(TERRAIN_3D.layers[0]?.color || '#c4b496');
+  // When coastal bathymetry dips below 0 m (e.g. -10 m sea floor), anchor y=0 at sea level
+  // so flat coastal land sits cleanly beneath the roads instead of floating +10 m overhead
+  const seaDatumShift = (Number.isFinite(Number(g.minElevM)) && Number(g.minElevM) < 0) ? -Number(g.minElevM) : 0;
 
   for(let i = 0; i < count; i++){
-    const rawH = g.heights[i] || 0;
+    const rawH = (g.heights[i] || 0) - seaDatumShift;
     const h = rawH * TERRAIN_3D.scale;
-    pos.setY(i, h - 0.04);
+    pos.setY(i, h - 0.06);
     const slopeDeg = (g.slopes && g.slopes[i] != null) ? g.slopes[i] : 0;
     const elevT = Math.max(0, Math.min(1, rawH / maxRel));
     const slopeT = Math.max(0, Math.min(1, slopeDeg / 90.0));
@@ -879,7 +882,9 @@ function rebuildTerrainMesh(){
   mesh.name = 'RealTerrainMesh';
   mesh.position.set(TERRAIN_3D.offsetX, 0, TERRAIN_3D.offsetZ);
   mesh.receiveShadow = true;
-  mesh.castShadow = true;
+  // Only cast terrain shadows when real mountains/cliffs exist; flat coastal terrain must never shadow the roads!
+  const hasRealMountains = (Number(g.reliefM) || 0) >= 85 && (Number(g.flatPct) ?? 100) < 80;
+  mesh.castShadow = hasRealMountains;
   mesh.visible = TERRAIN_3D.visible;
   mesh.userData.part = 'terrain';
   mesh.userData.rtaTerrain = true;
@@ -1181,6 +1186,41 @@ function applySeaMaskTexture(){
   applySeaState();
 }
 
+function smoothBinarySeaMask(mask, w, h, radius = 2){
+  let src = new Float32Array(w * h);
+  for(let i = 0; i < w * h; i++) src[i] = mask[i] > 127 ? 1.0 : 0.0;
+  const tmp = new Float32Array(w * h);
+  for(let pass = 0; pass < 2; pass++){
+    // Horizontal pass
+    for(let y = 0; y < h; y++){
+      const row = y * w;
+      for(let x = 0; x < w; x++){
+        let sum = 0, cnt = 0;
+        const x0 = Math.max(0, x - radius), x1 = Math.min(w - 1, x + radius);
+        for(let k = x0; k <= x1; k++){ sum += src[row + k]; cnt++; }
+        tmp[row + x] = sum / cnt;
+      }
+    }
+    // Vertical pass
+    for(let y = 0; y < h; y++){
+      const y0 = Math.max(0, y - radius), y1 = Math.min(h - 1, y + radius);
+      const cnt = y1 - y0 + 1;
+      for(let x = 0; x < w; x++){
+        let sum = 0;
+        for(let k = y0; k <= y1; k++) sum += tmp[k * w + x];
+        src[y * w + x] = sum / cnt;
+      }
+    }
+  }
+  const out = new Uint8Array(w * h);
+  for(let i = 0; i < w * h; i++){
+    // Smooth S-curve around 0.5 for crisp yet anti-aliased coastline
+    const t = Math.max(0, Math.min(1, (src[i] - 0.30) / 0.40));
+    out[i] = Math.round((t * t * (3 - 2 * t)) * 255);
+  }
+  return out;
+}
+
 function syncPatchFlatSeaCutout(){
   if(!PATCHES || !PATCHES.flatMat) return;
   if(PATCHES.flatAlphaTex){
@@ -1189,10 +1229,11 @@ function syncPatchFlatSeaCutout(){
   }
   if(SEA.show && seaDetection && seaDetection.mask && seaDetection.width && seaDetection.height && seaDetection.pixels > 0){
     const { width, height, mask } = seaDetection;
+    const smooth = smoothBinarySeaMask(mask, width, height, 2);
     const rgba = new Uint8Array(width * height * 4);
     for(let i = 0, p = 0; i < width * height; i++, p += 4){
-      // Inverted: 0 where sea is (punched out cleanly), 255 where land is (kept)
-      const v = mask[i] > 127 ? 0 : 255;
+      // Inverted smooth alpha: 0 where sea is, 255 where land is
+      const v = 255 - smooth[i];
       rgba[p] = v; rgba[p + 1] = v; rgba[p + 2] = v; rgba[p + 3] = 255;
     }
     const tex = new THREE.DataTexture(rgba, width, height, THREE.RGBAFormat);
@@ -1205,7 +1246,7 @@ function syncPatchFlatSeaCutout(){
     tex.needsUpdate = true;
     PATCHES.flatAlphaTex = tex;
     PATCHES.flatMat.alphaMap = tex;
-    PATCHES.flatMat.alphaTest = 0.5;
+    PATCHES.flatMat.alphaTest = 0.45;
     PATCHES.flatMat.transparent = false;
   } else {
     PATCHES.flatMat.alphaMap = null;
@@ -1638,7 +1679,15 @@ function setTime(name, render = true){
   ground.material.color.set(GROUND.colour || t.ground);
   const st = starField();
   if(t.sky) scene.remove(st); else scene.add(st);
-  hemi.intensity = t.sky ? 0 : 0.06;
+  if(name === 'golden'){
+    hemi.color.setHex(0xffd6a0);
+    hemi.groundColor.setHex(0x6b5642);
+    hemi.intensity = 0.24;
+  } else {
+    hemi.color.setHex(0xc8dcff);
+    hemi.groundColor.setHex(0x3a3e38);
+    hemi.intensity = t.sky ? 0 : 0.06;
+  }
   if(name === 'night' && LIGHT.lamps <= 0){ LIGHT.lamps = 1; showLight(); saveLight(); }
   if(lamps) lampLevel(t.lamps);
   applyBake();                                                        // this time's bake, if there is one
@@ -6252,10 +6301,11 @@ async function loadAutoSeaForArea(area){
       }
     }
     if(pixels === 0) return null;
+    const smoothMask = smoothBinarySeaMask(mask, w, h, 2);
     seaDetection = {
       width: w,
       height: h,
-      mask,
+      mask: smoothMask,
       binary,
       pixels,
       ratio: pixels / (w * h),
