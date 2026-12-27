@@ -873,6 +873,23 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
       const row=document.createElement('div');
       row.style.cssText='display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 0;border-top:1px solid rgba(255,255,255,.06);font-size:11px';
       const lbl=document.createElement('span');lbl.style.cssText='min-width:92px;color:#7dd3fc;font-weight:600';lbl.textContent=ch.label+(attr.mapDataUrl?' 🖼':'');
+      if(ch.kind==='tile'){
+       const tv=Number(attr.value??uvNode.tileScale??ch.defaultValue)||1.0;
+       const rng=document.createElement('input');rng.type='range';rng.min=ch.min;rng.max=ch.max;rng.step=ch.step;rng.value=tv;rng.style.cssText='flex:1;min-width:80px';
+       const num=document.createElement('input');num.type='number';num.min=ch.min;num.max=ch.max;num.step=ch.step;num.value=tv.toFixed(1);num.style.cssText='width:54px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px;font-size:11px;text-align:right';
+       const setTile=v=>{
+        const clamped=Math.max(ch.min,Math.min(ch.max,Number(v)||1.0));
+        attr.value=clamped;uvNode.tileScale=clamped;uvNode.tileScaleX=clamped;uvNode.tileScaleY=clamped;
+        if(Math.abs(Number(rng.value)-clamped)>1e-3)rng.value=clamped;
+        if(document.activeElement!==num)num.value=clamped.toFixed(1);
+        syncLive();
+       };
+       rng.oninput=()=>setTile(rng.value);
+       num.oninput=()=>setTile(num.value);
+       row.append(lbl,rng,num);
+       grp.append(row);
+       continue;
+      }
       const modeSel=document.createElement('select');modeSel.style.cssText='font-size:10.5px;padding:2px 4px';
       for(const bm of BLEND_MODES)modeSel.append(new Option(bm.label,bm.id,false,attr.blendMode===bm.id));
       modeSel.onchange=()=>{attr.blendMode=modeSel.value;syncLive();};

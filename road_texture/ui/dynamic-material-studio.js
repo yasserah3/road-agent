@@ -366,6 +366,9 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
         const prev = existingDyn.uvNodes[i];
         if (!prev) continue;
         if (prev.name) baked.uvNodes[i].name = prev.name;
+        if (prev.tileScale != null) baked.uvNodes[i].tileScale = Number(prev.tileScale);
+        if (prev.tileScaleX != null) baked.uvNodes[i].tileScaleX = Number(prev.tileScaleX);
+        if (prev.tileScaleY != null) baked.uvNodes[i].tileScaleY = Number(prev.tileScaleY);
         if (prev.extraction) baked.uvNodes[i].extraction = { ...baked.uvNodes[i].extraction, ...prev.extraction };
         if (Array.isArray(prev.attributes)) baked.uvNodes[i].attributes = prev.attributes.map(a => ({ ...a }));
       }
@@ -522,12 +525,31 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
       const menuOpen = openPlusMenuNodeId === uvNode.id;
       el.style.cssText = `left:${pos.x}px;top:${pos.y}px;width:320px;${menuOpen ? 'z-index:40' : ''}`;
 
+      const maxAttrs = ATTRIBUTE_CHANNELS.length;
       const addedSet = new Set((uvNode.attributes || []).map(a => a.channel));
-      const canAddMore = addedSet.size < 7;
+      const canAddMore = addedSet.size < maxAttrs;
+      const curTile = Number(uvNode.tileScale ?? 1.0) || 1.0;
 
       const attrsHtml = (uvNode.attributes || []).length
         ? uvNode.attributes.map((attr, aIdx) => {
             const ch = ATTRIBUTE_CHANNEL_MAP[attr.channel];
+            if (!ch) return '';
+            if (ch.kind === 'tile') {
+              const tv = Number(attr.value ?? curTile) || 1.0;
+              return `
+                <div class="dms-attr-row" data-attr-idx="${aIdx}">
+                  <div class="dms-attr-row-top">
+                    <span class="dms-attr-tag">📐 ${esc(ch.label)} (Texel Density)</span>
+                    <button type="button" class="dms-mini-btn" data-attr-del="${aIdx}" title="Remove attribute">×</button>
+                  </div>
+                  <div class="dms-range-row">
+                    <span style="min-width:34px">Scale</span>
+                    <input type="range" data-attr-val="${aIdx}" min="${ch.min}" max="${ch.max}" step="${ch.step}" value="${tv}">
+                    <input type="number" data-attr-num="${aIdx}" min="${ch.min}" max="${ch.max}" step="${ch.step}" value="${tv.toFixed(1)}" style="width:48px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:1px 4px;font-size:10.5px;text-align:right">
+                  </div>
+                </div>
+              `;
+            }
             const modeOpts = BLEND_MODES.map(m => `<option value="${m.id}" ${attr.blendMode === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('');
             const valCtrl = ch.kind === 'color'
               ? `<input type="color" data-attr-val="${aIdx}" value="${esc(attr.value || ch.defaultValue)}" style="width:42px;height:22px;border:none;background:none;cursor:pointer">`
@@ -554,7 +576,7 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
               </div>
             `;
           }).join('')
-        : `<div class="dms-hint">No attributes yet — click + to add up to 7 attributes.</div>`;
+        : `<div class="dms-hint">No attributes yet — click + to add up to ${maxAttrs} attributes (including Tile Size).</div>`;
 
       el.innerHTML = `
         <div class="dms-node-hdr uv" title="Double-click to inspect RGB → 6 Maps extraction">
@@ -567,15 +589,20 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
             <div style="flex:1;min-width:0">
               <input class="dms-uv-name" data-uv-name value="${esc(uvNode.name)}" placeholder="UV Node name">
               <div class="dms-uv-meta">
-                <span>${uvNode.areaM2} m² · ${uvNode.texelDensityPxPerM} px/m</span>
+                <span data-uv-density>${uvNode.areaM2} m² · ${Math.round((uvNode.texelDensityPxPerM || 1) * curTile)} px/m</span>
                 <span>${uvNode.rect.pw}×${uvNode.rect.ph}px</span>
               </div>
             </div>
           </div>
+          <div class="dms-range-row" style="margin:6px 0 4px;padding:4px 6px;background:rgba(15,23,42,.55);border:1px solid rgba(148,163,184,.16);border-radius:6px">
+            <span style="min-width:54px;font-weight:600;color:#93c5fd">Tile Size</span>
+            <input type="range" data-uv-tile min="0.1" max="32" step="0.1" value="${curTile}" title="Adjust UV tiling / texel density scale for this UV Node">
+            <input type="number" data-uv-tile-num min="0.1" max="32" step="0.1" value="${curTile.toFixed(1)}" style="width:48px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:1px 4px;font-size:10.5px;text-align:right" title="Tile repeat multiplier">
+          </div>
           <div class="dms-attr-hdr">
-            <span>Attributes (${uvNode.attributes.length} / 7)</span>
+            <span>Attributes (${uvNode.attributes.length} / ${maxAttrs})</span>
             <div class="dms-plus-wrap">
-              <button type="button" class="dms-plus-btn" data-plus-btn ${canAddMore ? '' : 'disabled'} title="Add attribute (up to 7)">+</button>
+              <button type="button" class="dms-plus-btn" data-plus-btn ${canAddMore ? '' : 'disabled'} title="Add attribute (up to ${maxAttrs})">+</button>
               ${menuOpen ? `
                 <div class="dms-plus-menu" data-plus-menu>
                   ${ATTRIBUTE_CHANNELS.map(c => `<button type="button" data-add-ch="${c.id}" ${addedSet.has(c.id) ? 'disabled' : ''}><span>${esc(c.label)}</span><span style="font-size:10px;opacity:.6">${addedSet.has(c.id) ? 'Added' : '+'}</span></button>`).join('')}
@@ -617,6 +644,30 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
         uvNode.name = e.target.value.trim() || `UV Region ${idx + 1}`;
         drawAtlasPreview();
       });
+      const applyNodeTileScale = val => {
+        const v = Math.max(0.1, Math.min(32, Number(val) || 1.0));
+        uvNode.tileScale = v;
+        uvNode.tileScaleX = v;
+        uvNode.tileScaleY = v;
+        const tsAttr = (uvNode.attributes || []).find(a => a.channel === 'tileSize');
+        if (tsAttr) tsAttr.value = v;
+        const rng = el.querySelector('[data-uv-tile]');
+        const num = el.querySelector('[data-uv-tile-num]');
+        const dens = el.querySelector('[data-uv-density]');
+        if (rng && Math.abs(Number(rng.value) - v) > 1e-3) rng.value = v;
+        if (num && document.activeElement !== num) num.value = v.toFixed(1);
+        if (dens) dens.textContent = `${uvNode.areaM2} m² · ${Math.round((uvNode.texelDensityPxPerM || 1) * v)} px/m`;
+        if (tsAttr) {
+          const aIdx = uvNode.attributes.indexOf(tsAttr);
+          const aRng = el.querySelector(`[data-attr-val="${aIdx}"]`);
+          const aNum = el.querySelector(`[data-attr-num="${aIdx}"]`);
+          if (aRng && Math.abs(Number(aRng.value) - v) > 1e-3) aRng.value = v;
+          if (aNum && document.activeElement !== aNum) aNum.value = v.toFixed(1);
+        }
+        syncShaderAndPreviews();
+      };
+      el.querySelector('[data-uv-tile]')?.addEventListener('input', e => applyNodeTileScale(e.target.value));
+      el.querySelector('[data-uv-tile-num]')?.addEventListener('input', e => applyNodeTileScale(e.target.value));
       el.querySelector('[data-plus-btn]').onclick = e => {
         e.stopPropagation();
         openPlusMenuNodeId = (openPlusMenuNodeId === uvNode.id) ? null : uvNode.id;
@@ -627,12 +678,12 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
           e.stopPropagation();
           const chId = btn.dataset.addCh;
           const ch = ATTRIBUTE_CHANNEL_MAP[chId];
-          if (!ch || uvNode.attributes.some(a => a.channel === chId) || uvNode.attributes.length >= 7) return;
+          if (!ch || uvNode.attributes.some(a => a.channel === chId) || uvNode.attributes.length >= maxAttrs) return;
           uvNode.attributes.push({
             channel: chId,
             blendMode: ch.kind === 'color' ? 'multiply' : 'normal',
             opacity: 0.85,
-            value: ch.defaultValue,
+            value: ch.kind === 'tile' ? (Number(uvNode.tileScale ?? 1.0) || 1.0) : ch.defaultValue,
             mapDataUrl: null,
           });
           openPlusMenuNodeId = null;
@@ -651,8 +702,20 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
           const a = uvNode.attributes[Number(inp.dataset.attrVal)];
           if (!a) return;
           a.value = inp.type === 'color' ? inp.value : Number(inp.value);
+          if (a.channel === 'tileSize') {
+            applyNodeTileScale(a.value);
+            return;
+          }
           if (inp.nextElementSibling) inp.nextElementSibling.textContent = Number(a.value).toFixed(2);
           syncShaderAndPreviews();
+        });
+      });
+      el.querySelectorAll('[data-attr-num]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          const a = uvNode.attributes[Number(inp.dataset.attrNum)];
+          if (!a) return;
+          a.value = Number(inp.value);
+          if (a.channel === 'tileSize') applyNodeTileScale(a.value);
         });
       });
       el.querySelectorAll('[data-attr-op]').forEach(inp => {
@@ -905,6 +968,9 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
           areaM2: n.areaM2,
           faceCount: n.faceCount,
           texelDensityPxPerM: n.texelDensityPxPerM,
+          tileScale: Number(n.tileScale ?? 1.0) || 1.0,
+          tileScaleX: Number(n.tileScaleX ?? n.tileScale ?? 1.0) || 1.0,
+          tileScaleY: Number(n.tileScaleY ?? n.tileScale ?? 1.0) || 1.0,
           rect: { ...n.rect },
           extraction: { ...n.extraction },
           attributes: (n.attributes || []).map(a => ({ ...a })),

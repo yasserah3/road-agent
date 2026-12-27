@@ -14,6 +14,7 @@ export const ATTRIBUTE_CHANNELS = [
   { id: 'ao', label: 'Ambient Occlusion', kind: 'scalar', min: 0, max: 1, step: 0.02, defaultValue: 0.85, desc: 'Adjust crevice ambient occlusion darkening' },
   { id: 'alpha', label: 'Alpha Map', kind: 'scalar', min: 0, max: 1, step: 0.02, defaultValue: 1.0, desc: 'Control opacity / cutout alpha on this UV region' },
   { id: 'metalness', label: 'Metalness', kind: 'scalar', min: 0, max: 1, step: 0.02, defaultValue: 0.15, desc: 'Adjust metallic vs dielectric response' },
+  { id: 'tileSize', label: 'Tile Size', kind: 'tile', min: 0.1, max: 32, step: 0.1, defaultValue: 1.0, desc: 'Control UV tile repeat / texel density scale on this UV region' },
 ];
 
 export const ATTRIBUTE_CHANNEL_MAP = Object.fromEntries(ATTRIBUTE_CHANNELS.map(c => [c.id, c]));
@@ -538,6 +539,9 @@ export function remapObjectUVsToAtlas(THREE, root, uvNodes, meshEntries = null) 
       const spanU = Math.max(1e-4, maxU - minU);
       const spanV = Math.max(1e-4, maxV - minV);
       const uniformSpan = Math.max(spanU, spanV);
+      const autoRepeat = uniformSpan > 1.25 ? Math.max(1.0, Math.min(24.0, Math.round(uniformSpan * 10) / 10)) : 1.0;
+      uvNode.detectedTileScale = Math.max(uvNode.detectedTileScale || 1.0, autoRepeat);
+      if (uvNode.tileScale == null) uvNode.tileScale = uvNode.detectedTileScale;
 
       for (let t = 0; t < triStarts.length; t++) {
         const i = triStarts[t];
@@ -626,6 +630,14 @@ export function packUvNodesDataTexture(THREE, uvNodes, existingTex = null) {
     packScalarAttr(9, 'ao', 1.0);
     packScalarAttr(10, 'alpha', 1.0);
     packScalarAttr(11, 'metalness', 1.0);
+
+    // col 12: UV Tile Size / Repeat (tileSize attribute overrides node.tileScale; encoded / 32.0)
+    const tsAttr = findAttr('tileSize');
+    const baseTileX = Number(node.tileScaleX ?? node.tileScale ?? 1.0) || 1.0;
+    const baseTileY = Number(node.tileScaleY ?? node.tileScale ?? 1.0) || 1.0;
+    const finalTileX = tsAttr ? Math.max(0.05, Math.min(32.0, Number(tsAttr.value ?? baseTileX) || 1.0)) : Math.max(0.05, Math.min(32.0, baseTileX));
+    const finalTileY = tsAttr ? Math.max(0.05, Math.min(32.0, Number(tsAttr.valueY ?? tsAttr.value ?? baseTileY) || 1.0)) : Math.max(0.05, Math.min(32.0, baseTileY));
+    setTexel(12, finalTileX / 32.0, finalTileY / 32.0, 1.0, 1.0);
   }
 
   if (existingTex) {
@@ -746,17 +758,26 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
         float dynMetSm    = max(0.03, dynExC.b);
         float dynAoRad    = max(0.5, dynExC.a * 4.0);
 
-        vec2 dynUv = vMapUv;
         vec2 dynMinUv = dynRect.xy + vec2(1.5 / uDynAtlasSize);
         vec2 dynMaxUv = max(dynMinUv, dynRect.zw - vec2(1.5 / uDynAtlasSize));
+        vec2 dynTileSpan = max(vec2(1e-4), dynMaxUv - dynMinUv);
         float dynPx = 1.0 / max(256.0, uDynAtlasSize);
 
-        // Extract RGB neighborhood from ONLY the single modular atlas texture (clamped inside this UV node's tile!)
+        // Live per-UV-Node Tile Size / Texel Density repeat inside this UV node's atlas sub-rect
+        vec4 dynTileCfg = dynLut(vDynNodeId, 12.0);
+        vec2 dynTileRep = (dynTileCfg.a > 0.5) ? max(vec2(0.05), dynTileCfg.rg * 32.0) : vec2(1.0);
+        vec2 dynLocal0 = clamp((vMapUv - dynMinUv) / dynTileSpan, 0.0, 1.0);
+        vec2 dynTiledLocal = fract(dynLocal0 * dynTileRep);
+        vec2 dynUv = dynMinUv + dynTiledLocal * dynTileSpan;
+
+        // Resample modular atlas at tiled UV + wrapped neighborhood for seamless Normal/AO extraction
+        diffuseColor.rgb = texture2D(map, dynUv).rgb;
         vec3 dynC0 = diffuseColor.rgb;
-        vec3 dynCL = texture2D(map, clamp(dynUv + vec2(-dynPx * dynNorRad, 0.0), dynMinUv, dynMaxUv)).rgb;
-        vec3 dynCR = texture2D(map, clamp(dynUv + vec2( dynPx * dynNorRad, 0.0), dynMinUv, dynMaxUv)).rgb;
-        vec3 dynCD = texture2D(map, clamp(dynUv + vec2(0.0, -dynPx * dynNorRad), dynMinUv, dynMaxUv)).rgb;
-        vec3 dynCU = texture2D(map, clamp(dynUv + vec2(0.0,  dynPx * dynNorRad), dynMinUv, dynMaxUv)).rgb;
+        vec2 dynStepLocal = vec2(dynPx * dynNorRad) / dynTileSpan;
+        vec3 dynCL = texture2D(map, dynMinUv + fract(dynTiledLocal + vec2(-dynStepLocal.x, 0.0)) * dynTileSpan).rgb;
+        vec3 dynCR = texture2D(map, dynMinUv + fract(dynTiledLocal + vec2( dynStepLocal.x, 0.0)) * dynTileSpan).rgb;
+        vec3 dynCD = texture2D(map, dynMinUv + fract(dynTiledLocal + vec2(0.0, -dynStepLocal.y)) * dynTileSpan).rgb;
+        vec3 dynCU = texture2D(map, dynMinUv + fract(dynTiledLocal + vec2(0.0,  dynStepLocal.y)) * dynTileSpan).rgb;
 
         float l0 = dynLuma(dynC0);
         float lL = dynLuma(dynCL), lR = dynLuma(dynCR), lD = dynLuma(dynCD), lU = dynLuma(dynCU);
