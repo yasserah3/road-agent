@@ -5,7 +5,7 @@
 export function createCloudLayer(THREE, scene, initial = {}) {
   const settings = {
     enabled: initial.enabled !== false,
-    height: Number.isFinite(+initial.height) ? +initial.height : 140,
+    height: Number.isFinite(+initial.height) ? +initial.height : 480,
     density: Number.isFinite(+initial.density) ? +initial.density : 65,
     speed: Number.isFinite(+initial.speed) ? +initial.speed : 60,
   };
@@ -79,7 +79,7 @@ export function createCloudLayer(THREE, scene, initial = {}) {
       opacity: spec.op,
       depthWrite: false,
       side: THREE.DoubleSide,
-      fog: true,
+      fog: false,
     });
     const mesh = new THREE.Mesh(planeGeo, mat);
     mesh.position.y = spec.dy;
@@ -154,7 +154,7 @@ export function createCloudLayer(THREE, scene, initial = {}) {
       const distFromBand = Math.abs(camera.position.y - settings.height);
       const bandHalf = 32;
       const immersion = Math.max(0, 1 - distFromBand / bandHalf);
-      const veilAlpha = immersion * immersion * 0.42 * dens;
+      const veilAlpha = immersion * immersion * 0.08 * dens;
       veilMesh.visible = veilAlpha > 0.005;
       if (veilMesh.visible) {
         camera.getWorldDirection(forward);
