@@ -2690,9 +2690,11 @@ def block_polygons(mesh, shape, scale, mpp, min_area_m2=4.0, window=None):
                 from PIL import Image as _PILImage
                 w_arr = np.asarray(_PILImage.fromarray((w_arr * 255).astype(np.uint8), "L").resize(
                     (W, H), _PILImage.NEAREST)) > 127
-            w_polys = [_scale_poly(g, scale) for g in outline_polygons(w_arr.astype(float), 0.35)]
+            # Smooth binary sea mask with Gaussian SDF so coastline curves cleanly without pixel staircases
+            w_smooth = ndi.gaussian_filter(w_arr.astype(np.float32), sigma=2.5)
+            w_polys = [_scale_poly(g, scale) for g in outline_polygons(w_smooth, 0.45)]
             if w_polys:
-                w_union = unary_union(w_polys).buffer(1.0 * scale)
+                w_union = unary_union(w_polys).buffer(0.8 * scale).simplify(0.65 * scale, preserve_topology=True)
                 if not w_union.is_empty:
                     rest = rest.difference(w_union)
         except Exception:

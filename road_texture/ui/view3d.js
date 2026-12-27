@@ -107,11 +107,11 @@ const host = $('#view3d'), msg = $('#view3dMsg');
 const TIMES = {
   dawn:  { elev: 4, azim: 100, sky: true, bias: 0.7, env: 1, lamps: 0.6, bloom: [0.25, 0.35, 3.0],
            fog: [0x8a7f7c, 0.00035], ground: 0x4a4d3c },
-  // golden hour: the sun low in the west (10°), warm light and long soft shadows, lamps still off
-  golden: { elev: 10, azim: 255, sky: true, bias: 0.85, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
-           fog: [0xb89c80, 0.00035], ground: 0x5a5c44 },
+  // golden hour: warm luminous raking sun (14°), rich golden glow/bloom and long soft shadows
+  golden: { elev: 14, azim: 255, sky: true, bias: 1.08, env: 1.25, lamps: 0, bloom: [0.34, 0.58, 1.35],
+           fog: [0xd8a878, 0.00014], ground: 0x6b644a },
   day:   { elev: 52, azim: 215, sky: true, bias: 1.0, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
-           fog: [0xc9d6e0, 0.00035], ground: 0x5c6648 },
+           fog: [0xc9d6e0, 0.00012], ground: 0x5c6648 },
   // night: the blue hour of architectural renders (web-lighting.js NIGHT, the same in the viewer):
   // a deep blue sky still bright enough to read the buildings, a cool moon, warm windows
   night: { elev: 38, azim: 300, color: 0xa8c0ff, sun: NIGHT.moon, sky: false, exposure: NIGHT.exposure, env: NIGHT.env, lamps: 1,
@@ -282,7 +282,7 @@ function init(){
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b1120);
-  camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
+  camera = new THREE.PerspectiveCamera(45, 1, 0.5, 24000);
   const origUpdateCameraProj = camera.updateProjectionMatrix.bind(camera);
   camera._ortho = { active: false, halfH: 25 };
   camera.updateProjectionMatrix = function(){
@@ -320,7 +320,7 @@ function init(){
       camera.isOrthographicCamera = true;
       camera.zoom = 1;
       camera.near = -4000;
-      camera.far = 8000;
+      camera.far = 24000;
       if(host?.clientWidth && host?.clientHeight) camera.aspect = host.clientWidth / host.clientHeight;
       controls.maxPolarAngle = Math.PI * 0.505;
       applyWeatherFog();
@@ -336,7 +336,7 @@ function init(){
       camera.isOrthographicCamera = false;
       camera.isPerspectiveCamera = true;
       camera.near = 0.5;
-      camera.far = 8000;
+      camera.far = 24000;
       camera.zoom = 1;
       controls.maxPolarAngle = Math.PI * 0.495;
       applyWeatherFog();
@@ -469,6 +469,11 @@ function placeGround(){
     const levelY = Number.isFinite(+SEA.level) ? +SEA.level : -0.18;
     const swell = SEA.waves3d !== false ? Math.max(0, Number(SEA.waveSwell3d ?? 0.75)) : 0;
     gy = Math.min(gy, levelY - (swell * 1.5 + 0.65));
+  }
+  if(TERRAIN_3D && TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid){
+    const minElev = Number(TERRAIN_3D.grid.minElevM);
+    const lowestY = Number.isFinite(minElev) && minElev < 0 ? (minElev * (TERRAIN_3D.scale || 1)) : 0;
+    gy = Math.min(gy, lowestY - 12.0);
   }
   ground.position.set(+GROUND.x || 0, gy, +GROUND.z || 0);
   ground.rotation.y = THREE.MathUtils.degToRad(+GROUND.turn || 0);
@@ -667,11 +672,14 @@ function rebuildTerrainMesh(){
   const masks = new Float32Array(count * 4); // (elevNorm, slopeNorm, flowMask, sedimentMask)
   const maxRel = Math.max(1, Number(g.reliefM) || 1);
   const baseCol = new THREE.Color(TERRAIN_3D.layers[0]?.color || '#c4b496');
+  // When coastal bathymetry dips below 0 m (e.g. -10 m sea floor), anchor y=0 at sea level
+  // so flat coastal land sits cleanly beneath the roads instead of floating +10 m overhead
+  const seaDatumShift = (Number.isFinite(Number(g.minElevM)) && Number(g.minElevM) < 0) ? -Number(g.minElevM) : 0;
 
   for(let i = 0; i < count; i++){
-    const rawH = g.heights[i] || 0;
+    const rawH = (g.heights[i] || 0) - seaDatumShift;
     const h = rawH * TERRAIN_3D.scale;
-    pos.setY(i, h - 0.04);
+    pos.setY(i, h - 0.06);
     const slopeDeg = (g.slopes && g.slopes[i] != null) ? g.slopes[i] : 0;
     const elevT = Math.max(0, Math.min(1, rawH / maxRel));
     const slopeT = Math.max(0, Math.min(1, slopeDeg / 90.0));
@@ -879,12 +887,15 @@ function rebuildTerrainMesh(){
   mesh.name = 'RealTerrainMesh';
   mesh.position.set(TERRAIN_3D.offsetX, 0, TERRAIN_3D.offsetZ);
   mesh.receiveShadow = true;
-  mesh.castShadow = true;
+  // Only cast terrain shadows when real mountains/cliffs exist; flat coastal terrain must never shadow the roads!
+  const hasRealMountains = (Number(g.reliefM) || 0) >= 85 && (Number(g.flatPct) ?? 100) < 80;
+  mesh.castShadow = hasRealMountains;
   mesh.visible = TERRAIN_3D.visible;
   mesh.userData.part = 'terrain';
   mesh.userData.rtaTerrain = true;
   scene.add(mesh);
   TERRAIN_3D.mesh = mesh;
+  placeGround();
   _syncSeaTerrainHeightField();
   if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
   _ensureTerrainLayerPacks();
@@ -1100,6 +1111,9 @@ function initSeaObjects(){
     scene.add(seaIslandsContainer);
   }
   if(seaDetection && seaDetection.pixels && !seaMaskMesh) applySeaMaskTexture();
+  else if(!seaDetection && SEA.show && SEA.areaKey){
+    loadAutoSeaForArea({ key: SEA.areaKey, width: SEA.areaW, height: SEA.areaH, mpp: SEA.areaMpp });
+  }
   applySeaState();
   _syncSeaTerrainHeightField();
   rebuildSeaIslands();
@@ -1174,11 +1188,47 @@ function applySeaMaskTexture(){
   const geo = new THREE.PlaneGeometry(w, l, 128, 128).rotateX(-Math.PI / 2);
   seaMaskMesh = new THREE.Mesh(geo, seaMaskMat.material);
   seaMaskMesh.receiveShadow = true;
+  seaMaskMesh.frustumCulled = false;
   seaMaskMesh.name = 'sea_mask_plane';
   seaMaskMesh.renderOrder = 2;
   scene.add(seaMaskMesh);
   syncPatchFlatSeaCutout();
   applySeaState();
+}
+
+function smoothBinarySeaMask(mask, w, h, radius = 2){
+  let src = new Float32Array(w * h);
+  for(let i = 0; i < w * h; i++) src[i] = mask[i] > 127 ? 1.0 : 0.0;
+  const tmp = new Float32Array(w * h);
+  for(let pass = 0; pass < 2; pass++){
+    // Horizontal pass
+    for(let y = 0; y < h; y++){
+      const row = y * w;
+      for(let x = 0; x < w; x++){
+        let sum = 0, cnt = 0;
+        const x0 = Math.max(0, x - radius), x1 = Math.min(w - 1, x + radius);
+        for(let k = x0; k <= x1; k++){ sum += src[row + k]; cnt++; }
+        tmp[row + x] = sum / cnt;
+      }
+    }
+    // Vertical pass
+    for(let y = 0; y < h; y++){
+      const y0 = Math.max(0, y - radius), y1 = Math.min(h - 1, y + radius);
+      const cnt = y1 - y0 + 1;
+      for(let x = 0; x < w; x++){
+        let sum = 0;
+        for(let k = y0; k <= y1; k++) sum += tmp[k * w + x];
+        src[y * w + x] = sum / cnt;
+      }
+    }
+  }
+  const out = new Uint8Array(w * h);
+  for(let i = 0; i < w * h; i++){
+    // Smooth S-curve around 0.5 for crisp yet anti-aliased coastline
+    const t = Math.max(0, Math.min(1, (src[i] - 0.30) / 0.40));
+    out[i] = Math.round((t * t * (3 - 2 * t)) * 255);
+  }
+  return out;
 }
 
 function syncPatchFlatSeaCutout(){
@@ -1189,10 +1239,11 @@ function syncPatchFlatSeaCutout(){
   }
   if(SEA.show && seaDetection && seaDetection.mask && seaDetection.width && seaDetection.height && seaDetection.pixels > 0){
     const { width, height, mask } = seaDetection;
+    const smooth = smoothBinarySeaMask(mask, width, height, 2);
     const rgba = new Uint8Array(width * height * 4);
     for(let i = 0, p = 0; i < width * height; i++, p += 4){
-      // Inverted: 0 where sea is (punched out cleanly), 255 where land is (kept)
-      const v = mask[i] > 127 ? 0 : 255;
+      // Inverted smooth alpha: 0 where sea is, 255 where land is
+      const v = 255 - smooth[i];
       rgba[p] = v; rgba[p + 1] = v; rgba[p + 2] = v; rgba[p + 3] = 255;
     }
     const tex = new THREE.DataTexture(rgba, width, height, THREE.RGBAFormat);
@@ -1205,7 +1256,7 @@ function syncPatchFlatSeaCutout(){
     tex.needsUpdate = true;
     PATCHES.flatAlphaTex = tex;
     PATCHES.flatMat.alphaMap = tex;
-    PATCHES.flatMat.alphaTest = 0.5;
+    PATCHES.flatMat.alphaTest = 0.45;
     PATCHES.flatMat.transparent = false;
   } else {
     PATCHES.flatMat.alphaMap = null;
@@ -1218,8 +1269,9 @@ function applySeaState(){
   const levelY = Number.isFinite(+SEA.level) ? +SEA.level : -0.18;
   const spanW = Math.max(50, +GROUND.width || 12000);
   const spanL = Math.max(50, +GROUND.length || 12000);
-  const showBase = !!SEA.show && (SEA.mode === 'plane' || SEA.mode === 'both');
   const showMask = !!SEA.show && !!seaMaskMesh && (SEA.mode === 'mask' || SEA.mode === 'both');
+  // Never let the sea vanish silently if Show sea is ON in 'mask' mode before the mask mesh is ready
+  const showBase = !!SEA.show && (SEA.mode === 'plane' || SEA.mode === 'both' || (SEA.mode === 'mask' && !seaMaskMesh));
 
   // Keep the background ground disc safely below the deepest 3D Gerstner wave trough
   // so dark/olive ground NEVER pokes through wave troughs causing camouflage z-fighting
@@ -1638,7 +1690,15 @@ function setTime(name, render = true){
   ground.material.color.set(GROUND.colour || t.ground);
   const st = starField();
   if(t.sky) scene.remove(st); else scene.add(st);
-  hemi.intensity = t.sky ? 0 : 0.06;
+  if(name === 'golden'){
+    hemi.color.setHex(0xffd6a0);
+    hemi.groundColor.setHex(0x6b5642);
+    hemi.intensity = 0.24;
+  } else {
+    hemi.color.setHex(0xc8dcff);
+    hemi.groundColor.setHex(0x3a3e38);
+    hemi.intensity = t.sky ? 0 : 0.06;
+  }
   if(name === 'night' && LIGHT.lamps <= 0){ LIGHT.lamps = 1; showLight(); saveLight(); }
   if(lamps) lampLevel(t.lamps);
   applyBake();                                                        // this time's bake, if there is one
@@ -2555,6 +2615,15 @@ async function startPatches(res, gid, early){
   // the picture is in: the view does not wait for it)
   PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95 });
   syncPatchFlatSeaCutout();
+  if(SEA.show){
+    if(!seaDetection && SEA.areaKey){
+      loadAutoSeaForArea({ key: SEA.areaKey, width: SEA.areaW || Math.round(Wm), height: SEA.areaH || Math.round(Hm), mpp: SEA.areaMpp || 1.0 });
+    } else if(seaDetection && !seaMaskMesh){
+      applySeaMaskTexture();
+    } else {
+      applySeaState();
+    }
+  }
   const mine = PATCHES;
   loadTexture(res.ground).then(tex => {
     if(PATCHES !== mine||mine.cancelled){tex.dispose();tex.source?.data?.close?.();return;}
@@ -6252,10 +6321,11 @@ async function loadAutoSeaForArea(area){
       }
     }
     if(pixels === 0) return null;
+    const smoothMask = smoothBinarySeaMask(mask, w, h, 2);
     seaDetection = {
       width: w,
       height: h,
-      mask,
+      mask: smoothMask,
       binary,
       pixels,
       ratio: pixels / (w * h),
@@ -6287,6 +6357,10 @@ async function loadAutoSeaForArea(area){
     const mpp = Number(area.mpp) || Number(area.sea?.mpp) || 1.0;
     const spanW = Math.round((Number(area.width) || img.naturalWidth) * mpp);
     const spanL = Math.round((Number(area.height) || img.naturalHeight) * mpp);
+    SEA.areaKey = area.key;
+    SEA.areaW = Number(area.width) || img.naturalWidth;
+    SEA.areaH = Number(area.height) || img.naturalHeight;
+    SEA.areaMpp = mpp;
     SEA.maskWidthM = Math.max(10, spanW);
     SEA.maskLengthM = Math.max(10, spanL);
     SEA.maskOffsetX = 0;
