@@ -856,7 +856,7 @@ def _island_tiles(tileset, slots, match_tone):
     n = max(1, int(tileset["settings"].get("variants", 3)))
     for s, slot in enumerate(slots):
         mid = slot.get("material")
-        if not mid or mid in ("same", "tiles"):
+        if not mid or mid in ("same", "tiles") or str(mid).startswith("sea:"):
             continue
         e = LIB.entry(mid)
         if not e or e["kind"] not in LIB.KINDS_FOR_PART["island"]:
