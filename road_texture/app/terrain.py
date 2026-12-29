@@ -532,6 +532,132 @@ def _render_erosion_preview(height_m: np.ndarray, flow_mask: np.ndarray, sed_mas
     return out_p
 
 
+def _value_noise_2d(rows: int, cols: int, freq_y: float, freq_x: float, seed: int = 17) -> np.ndarray:
+    """Fast deterministic 2D smooth value noise in [0, 1] using pure NumPy."""
+    gy = max(2, int(round(freq_y)))
+    gx = max(2, int(round(freq_x)))
+    rng = np.random.default_rng(seed)
+    grid = rng.random((gy + 2, gx + 2), dtype=np.float32)
+    ys = np.linspace(0.0, gy - 1e-4, rows, dtype=np.float32)
+    xs = np.linspace(0.0, gx - 1e-4, cols, dtype=np.float32)
+    y0 = np.floor(ys).astype(np.int32)
+    x0 = np.floor(xs).astype(np.int32)
+    fy = ys - y0
+    fx = xs - x0
+    # Quintic smoothstep for C2-continuous rock creases
+    sy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0)
+    sx = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0)
+    n00 = grid[y0[:, None], x0[None, :]]
+    n10 = grid[y0[:, None], x0[None, :] + 1]
+    n01 = grid[y0[:, None] + 1, x0[None, :]]
+    n11 = grid[y0[:, None] + 1, x0[None, :] + 1]
+    nx0 = n00 + (n10 - n00) * sx[None, :]
+    nx1 = n01 + (n11 - n01) * sx[None, :]
+    return (nx0 + (nx1 - nx0) * sy[:, None]).astype(np.float32)
+
+
+def _gaussian_blur_2d(arr: np.ndarray, sigma: float = 3.0) -> np.ndarray:
+    """Fast separable 2D Gaussian blur using pure NumPy."""
+    sig = max(0.25, float(sigma))
+    rad = max(1, int(math.ceil(sig * 2.5)))
+    xs = np.arange(-rad, rad + 1, dtype=np.float32)
+    k = np.exp(-0.5 * (xs / sig) ** 2)
+    k /= float(k.sum())
+    # Horizontal pass
+    pad_x = np.pad(arr.astype(np.float32), ((0, 0), (rad, rad)), mode="edge")
+    tmp = np.zeros_like(arr, dtype=np.float32)
+    for i, w in enumerate(k):
+        tmp += pad_x[:, i:i + arr.shape[1]] * float(w)
+    # Vertical pass
+    pad_y = np.pad(tmp, ((rad, rad), (0, 0)), mode="edge")
+    out = np.zeros_like(arr, dtype=np.float32)
+    for i, w in enumerate(k):
+        out += pad_y[i:i + arr.shape[0], :] * float(w)
+    return out
+
+
+def sharpen_mountain_ridges(
+    height_m: np.ndarray,
+    dx_m: float,
+    dz_m: float,
+    ridge_sharpness: float = 0.0,
+    cragginess: float = 0.0,
+    terracing: float = 0.0,
+) -> np.ndarray:
+    """Turn smooth 30m DEM hills into crisp, angular rocky mountains (like Jabal Uhud / Tuwaiq).
+
+    Strictly masked by mountain slope and elevation so flat valleys and city roads stay untouched.
+    """
+    rs = max(0.0, min(1.0, float(ridge_sharpness or 0.0)))
+    cr = max(0.0, min(1.0, float(cragginess or 0.0)))
+    tr = max(0.0, min(1.0, float(terracing or 0.0)))
+    if rs <= 1e-4 and cr <= 1e-4 and tr <= 1e-4:
+        return height_m
+
+    h = height_m.astype(np.float32, copy=True)
+    rows, cols = h.shape
+    h_min = float(h.min())
+    h_max = float(h.max())
+    relief = max(1.0, h_max - h_min)
+    if relief < 4.0:
+        return h
+
+    gy, gx = np.gradient(h, dz_m, dx_m)
+    slope_deg = np.degrees(np.arctan(np.hypot(gx, gy))).astype(np.float32)
+    elev_norm = np.clip((h - h_min) / relief, 0.0, 1.0)
+
+    # Smooth mountain mask: 0 on flat valleys/city pads, 1 on hillsides & peaks
+    slope_w = np.clip((slope_deg - 4.0) / 14.0, 0.0, 1.0)
+    slope_w = slope_w * slope_w * (3.0 - 2.0 * slope_w)
+    elev_w = np.clip((elev_norm - 0.04) / 0.22, 0.0, 1.0)
+    elev_w = elev_w * elev_w * (3.0 - 2.0 * elev_w)
+    mtn_mask = np.clip(np.maximum(slope_w, elev_w * 0.65) * np.clip(elev_norm / 0.06, 0.0, 1.0), 0.0, 1.0)
+
+    # 1. Ridge Sharpness: unsharp ridge-spine accentuation + 3-octave ridged multifractal displacement
+    if rs > 1e-4:
+        base_blur = _gaussian_blur_2d(h, sigma=3.0)
+        detail = h - base_blur
+        # Accentuate positive crests into sharp angular mountain spines & deepen incised valleys
+        sharp_crest = np.where(detail > 0.0, np.power(np.maximum(detail, 0.0) + 1e-4, 0.88) * 1.45, detail * 1.15)
+        h += sharp_crest * (0.95 * rs) * mtn_mask
+
+        # Multi-octave ridged multifractal noise (1 - |2n - 1|)^2 creates razor-sharp arêtes
+        n1 = _value_noise_2d(rows, cols, rows / 14.0, cols / 14.0, seed=101)
+        n2 = _value_noise_2d(rows, cols, rows / 7.0, cols / 7.0, seed=203)
+        n3 = _value_noise_2d(rows, cols, rows / 3.5, cols / 3.5, seed=307)
+        r1 = np.square(1.0 - np.abs(2.0 * n1 - 1.0))
+        r2 = np.square(1.0 - np.abs(2.0 * n2 - 1.0))
+        r3 = np.square(1.0 - np.abs(2.0 * n3 - 1.0))
+        ridged = (r1 * 0.52 + r2 * 0.31 + r3 * 0.17) - 0.38
+        h += ridged * (relief * 0.11 * rs) * mtn_mask
+
+    # 2. Craggy Rock Detail: high-frequency angular rock facets, ribs, and steep cliff gullies
+    if cr > 1e-4:
+        steep_mask = np.clip((slope_deg - 7.0) / 16.0, 0.0, 1.0) * mtn_mask
+        c1 = _value_noise_2d(rows, cols, rows / 5.5, cols / 5.5, seed=409)
+        c2 = _value_noise_2d(rows, cols, rows / 2.8, cols / 2.8, seed=521)
+        # Sharp V-crevice fracture pattern
+        crag = (1.0 - np.abs(2.0 * c1 - 1.0)) * 0.62 + (1.0 - np.abs(2.0 * c2 - 1.0)) * 0.38
+        # Sharpen facets using cubic contrast around mid-level
+        crag_signed = (crag - 0.5) * 2.0
+        crag_angular = np.sign(crag_signed) * np.power(np.abs(crag_signed) + 1e-4, 0.65)
+        h += crag_angular * (relief * 0.055 * cr) * steep_mask
+
+    # 3. Rock Terracing / Stratified Ledges: noise-warped horizontal cliff benches
+    if tr > 1e-4:
+        steps = max(5.0, min(22.0, relief / 22.0))
+        warp = (_value_noise_2d(rows, cols, rows / 16.0, cols / 16.0, seed=613) - 0.5) * 0.65
+        phase = ((h - h_min) / relief) * steps + warp
+        floor_p = np.floor(phase)
+        frac = phase - floor_p
+        # Steep cliff riser + flatter rocky bench
+        bench = np.where(frac < 0.72, frac * 0.32, 0.2304 + (frac - 0.72) * (0.7696 / 0.28))
+        h_terraced = h_min + ((floor_p + bench - warp) / steps) * relief
+        h = h + (h_terraced - h) * (0.85 * tr) * mtn_mask
+
+    return h.astype(np.float32)
+
+
 def process_and_save_terrain(
     raw_height_m: np.ndarray,
     meta: dict,
@@ -546,9 +672,12 @@ def process_and_save_terrain(
     thermal_iters: int = 0,
     thermal_talus_deg: float = 40.0,
     thermal_strength: float = 0.5,
+    ridge_sharpness: float = 0.0,
+    cragginess: float = 0.0,
+    terracing: float = 0.0,
     save_raw: bool = True,
 ) -> dict:
-    """Bilateral-smooth, erode (hydraulic + thermal), carve roads, classify cliffs, and save active terrain."""
+    """Bilateral-smooth, sharpen/crag ridges, erode (hydraulic + thermal), carve roads, classify cliffs, and save active terrain."""
     out_dir.mkdir(parents=True, exist_ok=True)
     width_m = max(10.0, float(meta.get("widthM") or 500.0))
     depth_m = max(10.0, float(meta.get("depthM") or 500.0))
@@ -558,6 +687,7 @@ def process_and_save_terrain(
         (out_dir / "raw_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     # Resample to working grid (keep aspect ratio up to grid_res on longest side)
+    grid_res = max(96, min(360, int(grid_res or 160)))
     if width_m >= depth_m:
         cols = int(grid_res)
         rows = max(32, int(round(grid_res * (depth_m / width_m))))
@@ -571,6 +701,14 @@ def process_and_save_terrain(
 
     dx_m = width_m / max(1, cols - 1)
     dz_m = depth_m / max(1, rows - 1)
+
+    if (ridge_sharpness and float(ridge_sharpness) > 0) or (cragginess and float(cragginess) > 0) or (terracing and float(terracing) > 0):
+        h = sharpen_mountain_ridges(
+            h, dx_m, dz_m,
+            ridge_sharpness=float(ridge_sharpness or 0.0),
+            cragginess=float(cragginess or 0.0),
+            terracing=float(terracing or 0.0),
+        )
 
     flow_mask = np.zeros_like(h, dtype=np.float32)
     sed_mask = np.zeros_like(h, dtype=np.float32)

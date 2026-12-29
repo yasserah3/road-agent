@@ -2453,6 +2453,10 @@ async def terrain_sculpt(req: Request):
     thermal_iters = max(0, min(100, int(body.get("thermalIters") or 0)))
     thermal_talus_deg = float(body.get("thermalTalusDeg") if body.get("thermalTalusDeg") is not None else 40.0)
     thermal_strength = float(body.get("thermalStrength") if body.get("thermalStrength") is not None else 0.5)
+    ridge_sharpness = max(0.0, min(1.0, float(body.get("ridgeSharpness") or 0.0)))
+    cragginess = max(0.0, min(1.0, float(body.get("cragginess") or 0.0)))
+    terracing = max(0.0, min(1.0, float(body.get("terracing") or 0.0)))
+    grid_res = max(120, min(320, int(body.get("gridRes") or 160)))
     carve_roads = bool(body.get("carveRoads", True))
     road_mask = _latest_road_mask_path() if carve_roads else None
 
@@ -2461,7 +2465,7 @@ async def terrain_sculpt(req: Request):
         meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {"source": "active", "sourceLabel": "Active Terrain"}
         return TR.process_and_save_terrain(
             raw_h, meta, d,
-            grid_res=160,
+            grid_res=grid_res,
             smooth_sigma=smooth,
             exaggerate=1.0,
             road_mask_path=road_mask,
@@ -2471,6 +2475,9 @@ async def terrain_sculpt(req: Request):
             thermal_iters=thermal_iters,
             thermal_talus_deg=thermal_talus_deg,
             thermal_strength=thermal_strength,
+            ridge_sharpness=ridge_sharpness,
+            cragginess=cragginess,
+            terracing=terracing,
             save_raw=False,
         )
 
