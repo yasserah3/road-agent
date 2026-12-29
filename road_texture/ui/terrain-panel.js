@@ -342,12 +342,28 @@ function initTerrainPanel() {
     };
   });
 
-  // Live slider readouts for Sculpt & Erosion
+  // Live slider readouts + automatic debounced apply for Sculpt & Erosion
+  let sculptTimer = null, sculptBusy = false, sculptQueued = false;
+  const scheduleAutoSculpt = (delayMs = 260) => {
+    if (!window.view3dControl?.terrain?.getState?.()?.active) return;
+    if (sculptTimer) clearTimeout(sculptTimer);
+    sculptTimer = setTimeout(() => {
+      sculptTimer = null;
+      runSculpt(false);
+    }, delayMs);
+  };
   const bindVal = (id, outId, fmt) => {
     const inp = panel.querySelector('#' + id);
     const out = panel.querySelector('#' + outId);
     if (!inp || !out) return;
-    inp.oninput = () => { out.textContent = fmt(inp.value); };
+    inp.oninput = () => {
+      out.textContent = fmt(inp.value);
+      scheduleAutoSculpt(260);
+    };
+    inp.onchange = () => {
+      out.textContent = fmt(inp.value);
+      scheduleAutoSculpt(0);
+    };
   };
   bindVal('trScSmooth', 'trScSmoothVal', v => Number(v).toFixed(1));
   bindVal('trHydIters', 'trHydItersVal', v => String(v));
@@ -625,8 +641,13 @@ function initTerrainPanel() {
     };
   });
 
-  // Sculpt & Erosion actions
+  // Sculpt & Erosion actions (auto-applies when sliders change, coalescing overlapping requests)
   const runSculpt = async (resetRaw = false) => {
+    if (sculptTimer) { clearTimeout(sculptTimer); sculptTimer = null; }
+    if (sculptBusy) {
+      if (!resetRaw) { sculptQueued = true; return; }
+    }
+    sculptBusy = true;
     const btn = panel.querySelector('#trApplySculpt');
     if (btn) btn.disabled = true;
     setStatus(resetRaw ? 'Resetting terrain to raw DEM…' : 'Applying bilateral smooth & hydraulic/thermal erosion…');
@@ -660,11 +681,18 @@ function initTerrainPanel() {
     } catch (err) {
       setStatus(err.message || String(err), 'err');
     } finally {
+      sculptBusy = false;
       if (btn) btn.disabled = false;
+      if (sculptQueued) {
+        sculptQueued = false;
+        runSculpt(false);
+      }
     }
   };
   panel.querySelector('#trApplySculpt').onclick = () => runSculpt(false);
   panel.querySelector('#trResetSculpt').onclick = () => {
+    if (sculptTimer) { clearTimeout(sculptTimer); sculptTimer = null; }
+    sculptQueued = false;
     panel.querySelector('#trScSmooth').value = '0'; panel.querySelector('#trScSmoothVal').textContent = '0.0';
     panel.querySelector('#trHydIters').value = '0'; panel.querySelector('#trHydItersVal').textContent = '0';
     panel.querySelector('#trThIters').value = '0'; panel.querySelector('#trThItersVal').textContent = '0';
