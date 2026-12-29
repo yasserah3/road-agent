@@ -18,7 +18,7 @@ export const LUMEN_DEFAULTS = {
   ssgi: true,
   giStrength: 0.65,
   ssr: true,
-  ssrStrength: 0.55,
+  ssrStrength: 0.22,
 };
 
 export const LUMEN_PRESETS = {
@@ -63,7 +63,7 @@ export const LUMEN_PRESETS = {
     ssgi: true,
     giStrength: 0.85,
     ssr: true,
-    ssrStrength: 0.75,
+    ssrStrength: 0.36,
   },
 };
 
@@ -283,9 +283,10 @@ void main() {
     contactVis = mix(1.0, 0.24, hit * uContactStrength * smoothstep(0.12, 0.45, expLuma));
   }
 
-  // 4. Lumen-Style Screen-Space Diffuse GI Bounce
+  // 4. Lumen-Style Screen-Space Diffuse GI Bounce (fade off distant mountains)
   vec3 giBounce = vec3(0.0);
-  if (uGIStrength > 0.001) {
+  float giDistFade = 1.0 - smoothstep(140.0, 520.0, viewDist);
+  if (uGIStrength > 0.001 && giDistFade > 0.01) {
     float aspect = uResolution.y / max(uResolution.x, 1.0);
     float screenRad = clamp(0.055 + 0.65 / viewDist, 0.035, 0.16);
     float maxWorldDist = clamp(viewDist * 0.42, 4.5, 22.0);
@@ -326,7 +327,7 @@ void main() {
       vec3 rawGI = bounceAcc / max(weightSum, 1.25);
       // Warm-preserve architectural bounce and soften direct-sun over-brightening
       float giMask = mix(1.0, 0.28, directMask) * mix(0.45, 1.0, ao);
-      giBounce = rawGI * (uGIStrength * 0.95 * giMask);
+      giBounce = rawGI * (uGIStrength * 0.95 * giMask * giDistFade);
     }
   }
 
@@ -334,17 +335,16 @@ void main() {
   vec3 lit = hdr * (valleyGain * aoFactor * contactVis) + giBounce;
 
   // 5. Lumen-Style Screen-Space Reflections (SSR)
-  // Keep reflections local to architecture; fade them before distant matte terrain
-  // can mirror cloud layers and read as a transparent surface.
-  if (uSSRStrength > 0.001 && viewDist < 360.0) {
+  // Fade off distant terrain/mountains so grazing desert & rock never act like mirrors,
+  // and avoid boosting SSR on darkened shadow pixels (e.g. negative EV skies).
+  float ssrDistFade = 1.0 - smoothstep(45.0, 220.0, viewDist);
+  if (uSSRStrength > 0.001 && ssrDistFade > 0.01) {
     vec3 R = reflect(-V, N);
     if (R.z < 0.45) { // Prefer rays pointing away from camera or grazing forward
-      float ssrDistFade = 1.0 - smoothstep(110.0, 340.0, viewDist);
       float ssrTerrainGuard = 1.0 - smoothstep(0.55, 0.92, abs(N.y)) * smoothstep(45.0, 160.0, viewDist);
-      float fresnel = 0.03 + 0.97 * pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 4.2);
-      // Higher reflection affinity on dark glass/metal & grazing architectural angles
-      float darkGlassAffinity = mix(1.0, 0.22, smoothstep(0.10, 0.55, expLuma));
-      float ssrWeight = clamp(fresnel * mix(0.28, 1.10, darkGlassAffinity), 0.0, 0.78) * uSSRStrength * ssrDistFade * ssrTerrainGuard;
+      float fresnel = 0.03 + 0.97 * pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 4.8);
+      float shadowGuard = smoothstep(0.06, 0.30, expLuma);
+      float ssrWeight = clamp(fresnel * 0.65 * shadowGuard * ssrDistFade * ssrTerrainGuard, 0.0, 0.55) * uSSRStrength;
       if (ssrWeight > 0.025) {
         float marchDist = clamp(viewDist * 0.95, 10.0, 65.0);
         vec3 startP = P + N * (0.03 + viewDist * 0.002);
@@ -386,7 +386,7 @@ void main() {
           vec3 refl = texture2D(tDiffuse, hitUv.xy).rgb;
           vec2 edge = smoothstep(vec2(0.0), vec2(0.09), hitUv.xy) * (1.0 - smoothstep(vec2(0.91), vec2(1.0), hitUv.xy));
           float edgeFade = edge.x * edge.y;
-          lit = mix(lit, refl, clamp(ssrWeight * edgeFade, 0.0, 0.72));
+          lit = mix(lit, refl, clamp(ssrWeight * edgeFade, 0.0, 0.36));
         }
       }
     }

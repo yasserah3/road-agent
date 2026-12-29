@@ -235,20 +235,23 @@ const WEATHER_PRESETS = {
   fog:   { near: 900,  far: 9000,  maxTerrainFog: 0.44, colour: 0xbac5cc },
   dense: { near: 350,  far: 4200,  maxTerrainFog: 0.60, colour: 0xb8c2c9 },
 };
-function safeSceneFogColor(rawColor, presetHex, exposure, maxExposedLum = 0.66){
+function safeSceneFogColor(rawColor, presetHex, exposure, maxExposedLum = 0.66, skyGain = 1.0){
   const exp = Math.max(Number(exposure) || 1, 1e-4);
+  const gain = THREE.MathUtils.clamp(Number.isFinite(Number(skyGain)) ? Number(skyGain) : 1.0, 0.05, 4.0);
   const c = rawColor.clone ? rawColor.clone() : new THREE.Color(rawColor);
   let r = c.r * exp, g = c.g * exp, b = c.b * exp;
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  if(lum > maxExposedLum){
-    const scale = maxExposedLum / lum;
+  const cap = maxExposedLum * Math.min(1.0, gain);
+  if(lum > cap && lum > 1e-6){
+    const scale = cap / lum;
     r *= scale; g *= scale; b *= scale;
   }
   if(presetHex != null){
     const p = new THREE.Color(presetHex);
-    r = THREE.MathUtils.lerp(r, p.r, 0.35);
-    g = THREE.MathUtils.lerp(g, p.g, 0.35);
-    b = THREE.MathUtils.lerp(b, p.b, 0.35);
+    const pr = p.r * Math.min(1.0, gain), pg = p.g * Math.min(1.0, gain), pb = p.b * Math.min(1.0, gain);
+    r = THREE.MathUtils.lerp(r, pr, 0.20);
+    g = THREE.MathUtils.lerp(g, pg, 0.20);
+    b = THREE.MathUtils.lerp(b, pb, 0.20);
   }
   return new THREE.Color().setRGB(r / exp, g / exp, b / exp, THREE.LinearSRGBColorSpace);
 }
@@ -774,8 +777,8 @@ function rebuildTerrainMesh(){
   _syncTerrainUniforms();
   applyWeatherFog();
 
-  const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.94, metalness:0.0, envMapIntensity:0.42, specularIntensity:0.08, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
-  mat.customProgramCacheKey = () => 'rta-terrain-matte-v3';
+  const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.94, metalness:0.0, ior:1.32, envMapIntensity:0.42, specularIntensity:0.08, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
+  mat.customProgramCacheKey = () => 'rta-terrain-matte-v4';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -853,7 +856,7 @@ function rebuildTerrainMesh(){
             if(aw.y > 0.82){
               o.col = ty * baseCol * mix(0.65, 1.0, orhY.r);
               o.nor = ny;
-              o.rgh = clamp(orhY.g, 0.25, 0.98);
+              o.rgh = clamp(orhY.g, 0.82, 0.98);
               o.h = orhY.b;
               return o;
             }
@@ -874,7 +877,7 @@ function rebuildTerrainMesh(){
               vec3 orhSide = mix(orhSideNear, orhSideMacro, rtaDistBlend * 0.35);
               vec3 orh = mix(orhY, orhSide, sideW);
               o.nor = normalize(mix(ny, nSide, sideW));
-              o.rgh = clamp(orh.g, 0.25, 0.98);
+              o.rgh = clamp(orh.g, 0.82, 0.98);
               o.h = orh.b;
               o.col = col * baseCol * mix(0.62, 1.0, orh.r);
             } else {
@@ -942,8 +945,22 @@ function rebuildTerrainMesh(){
             float hw3 = clamp(w3 + (s3.h - hCur) * 0.35 * w3 * (1.0 - w3), 0.0, 1.0);
             col = mix(col, s3.col, hw3); nrm = mix(nrm, s3.nor, hw3); rgh = mix(rgh, s3.rgh, hw3);
           }
-          diffuseColor.rgb = col;
-          rtaBlendNor = normalize(vec3(nrm.xy * uNormalStrength, max(0.25, nrm.z)));
+          // Macro-scale geological breakup so distant mountains stay sculpted instead of blurring to flat mud
+          vec3 rtaGeoNrm = gl_FrontFacing ? normalize(vRtaWorldNrm) : -normalize(vRtaWorldNrm);
+          float macroFar = smoothstep(80.0, 900.0, rtaDist);
+          float macroN1 = rtaFbm(vRtaWorldPos.xz * 0.0022);
+          float macroN2 = rtaFbm(vRtaWorldPos.xz * 0.00068 + vec2(17.3, -9.1));
+          float macroVar = mix(0.84, 1.14, macroN1 * 0.62 + macroN2 * 0.38);
+          float slopeAmt = 1.0 - clamp(abs(rtaGeoNrm.y), 0.0, 1.0);
+          float strataBand = sin(vRtaWorldPos.y * 0.085 + macroN1 * 5.2 + macroN2 * 2.4);
+          float strataGain = mix(1.0, 0.86 + 0.14 * strataBand, smoothstep(0.16, 0.55, slopeAmt));
+          float elevTintT = clamp(vRtaMasks.x, 0.0, 1.0);
+          vec3 ridgeRockTint = mix(vec3(1.04, 0.99, 0.92), vec3(0.88, 0.83, 0.77), smoothstep(0.22, 0.85, elevTintT));
+          float creviceShade = mix(0.82, 1.06, clamp(0.52 + (rtaGeoNrm.y - 0.55) * 0.35 + (macroN1 - 0.5) * 0.28, 0.0, 1.0));
+          vec3 macroCol = col * mix(1.0, macroVar, 0.55 + 0.45 * macroFar) * strataGain * mix(vec3(1.0), ridgeRockTint, 0.42 + 0.35 * macroFar) * mix(1.0, creviceShade, 0.35 + 0.40 * macroFar);
+          float nrmGain = uNormalStrength * mix(1.0, 0.55, smoothstep(400.0, 3200.0, rtaDist));
+          diffuseColor.rgb = clamp(macroCol, vec3(0.0), vec3(2.0));
+          rtaBlendNor = normalize(vec3(nrm.xy * nrmGain, max(0.28, nrm.z)));
           rtaBlendRgh = clamp(rgh, 0.85, 0.99);
         }
       `)
@@ -1024,6 +1041,9 @@ function rebuildTerrainMesh(){
   // Only cast terrain shadows when real mountains/cliffs exist; flat coastal terrain must never shadow the roads!
   const flatPctVal = Number.isFinite(Number(g.flatPct)) ? Number(g.flatPct) : (Array.isArray(g.slopes) && g.slopes.length ? 100 * g.slopes.filter(v => Number.isFinite(Number(v)) && Number(v) < 8).length / g.slopes.length : 100);
   mesh.castShadow = (Number(g.reliefM) || 0) >= 35 && flatPctVal < 92;
+  if(mesh.castShadow && !world){
+    radius = Math.max(radius, Math.min(4500, Math.hypot(w, d) * 0.45));
+  }
   mesh.visible = TERRAIN_3D.visible;
   mesh.userData.part = 'terrain';
   mesh.userData.rtaTerrain = true;
@@ -1871,7 +1891,10 @@ function setTime(name, render = true){
     const rawExposure=kind.exposure||(Number.isFinite(rawLevel)&&rawLevel>1e-4?kind.bias*Math.PI/rawLevel:1.0);
     const exposure=THREE.MathUtils.clamp(Number.isFinite(rawExposure)?rawExposure:1.0,0.002,4.0);
     renderer.toneMappingExposure = exposure;
-    setWeatherBaseFog(new THREE.Fog(safeSceneFogColor(new THREE.Color().setRGB(h.horizon[0] * s, h.horizon[1] * s, h.horizon[2] * s, THREE.LinearSRGBColorSpace), t.fog[0] || 0xb8c8d8, exposure, 0.64), 2800, 24000), exposure, t.fog[0] || 0x8eaec4);
+    const skyGain = Math.pow(2, SKY.strength);
+    const hdriHz = new THREE.Color().setRGB(h.horizon[0] * s, h.horizon[1] * s, h.horizon[2] * s, THREE.LinearSRGBColorSpace);
+    const hdriHasHz = (h.horizon[0] + h.horizon[1] + h.horizon[2]) > 1e-4;
+    setWeatherBaseFog(new THREE.Fog(safeSceneFogColor(hdriHz, hdriHasHz ? null : (t.fog[0] || 0xb8c8d8), exposure, 0.64, skyGain), 2800, 24000), exposure, hdriHasHz ? hdriHz.clone().multiplyScalar(exposure) : (t.fog[0] || 0x8eaec4));
     setBloom(t, exposure);
     msg.textContent = '';
     return;
@@ -1902,20 +1925,21 @@ function setTime(name, render = true){
     ready = true;
     if(token !== skyToken) return;                                      // another time was chosen meanwhile
     skyNow = sk;
+    const physGain = physicalSkyPose(t,SKY).gain;
     scene.background = sk.disc;
-    scene.backgroundIntensity = physicalSkyPose(t,SKY).gain;
+    scene.backgroundIntensity = physGain;
     scene.backgroundRotation.y=scene.environmentRotation.y=physicalSkyPose(t,SKY).rotation;
     scene.environment = sk.env.texture;
-    scene.environmentIntensity = t.env * physicalSkyPose(t,SKY).gain;
+    scene.environmentIntensity = t.env * physGain;
     // the haze takes the sky's own colour at the horizon, so the land fades into it
     sun.color.copy(sk.sunColor);
-    sunBase = sk.sunIrradiance * physicalSkyPose(t,SKY).gain;
+    sunBase = sk.sunIrradiance * physGain;
     sun.intensity = sunBase * LIGHT.sun;
     // exposed like a camera for the light falling on a level surface: a grey card shows
     // mid grey; bias makes the time brighter or darker than that
     const exposure = t.bias * Math.PI / Math.max(sk.level, 1e-6);
     renderer.toneMappingExposure = exposure;
-    setWeatherBaseFog(new THREE.Fog(safeSceneFogColor(sk.horizon, t.fog[0], exposure, 0.64), 2800, 24000), exposure, t.fog[0]);
+    setWeatherBaseFog(new THREE.Fog(safeSceneFogColor(sk.horizon, t.fog[0], exposure, 0.64, physGain), 2800, 24000), exposure, t.fog[0]);
     setBloom(t, exposure);
     msg.textContent = '';
     if(photo && photo.on) stopPhoto();
