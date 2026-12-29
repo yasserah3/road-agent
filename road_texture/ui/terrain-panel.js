@@ -75,10 +75,10 @@ const BIOME_PRESETS = {
   tuwaiq: {
     tiling: 4.0, parallaxDepth: 0.0, normalStrength: 1.15,
     layers: [
-      { enabled: true, name: 'Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#f5ead6', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0 },
-      { enabled: true, name: 'Desert Gravel Hills', mask: 'slope', materialId: 'gravelly_sand', color: '#e9d9c0', min: 0.10, max: 0.42, strength: 0.88, tiling: 1.3 },
-      { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', materialId: 'cliff_rock', color: '#dcd0be', min: 0.34, max: 0.74, strength: 0.96, tiling: 1.8 },
-      { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#e8dcc8', min: 0.14, max: 0.78, strength: 0.90, tiling: 2.0 },
+      { enabled: true, name: 'Desert Sand', mask: 'base', materialId: 'desert_sand', color: '#cfa97a', min: 0.0, max: 1.0, strength: 1.0, tiling: 1.0 },
+      { enabled: true, name: 'Desert Gravel Hills', mask: 'slope', materialId: 'gravelly_sand', color: '#a8845d', min: 0.08, max: 0.38, strength: 0.88, tiling: 1.3 },
+      { enabled: true, name: 'Tuwaiq Cliff Rock', mask: 'cliff', materialId: 'cliff_rock', color: '#7c5e44', min: 0.22, max: 0.58, strength: 0.96, tiling: 1.8 },
+      { enabled: true, name: 'Erosion Wadi Silt', mask: 'erosion', materialId: 'wadi_riverbed', color: '#b89c78', min: 0.14, max: 0.78, strength: 0.90, tiling: 2.0 },
     ],
   },
   alula: {

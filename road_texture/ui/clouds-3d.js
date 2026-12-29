@@ -66,17 +66,22 @@ export function createCloudLayer(THREE, scene, initial = {}) {
     { dy: 24,  repeat: 3.2, vx: 0.0060, vz: 0.0020, op: 0.45, seed: 71 },
   ];
 
-  // Large camera-following cloud deck with a radial alpha falloff so no square
-  // plane edge is visible at the horizon.
+  // Large camera-following cloud deck with a smooth grayscale radial alphaMap.
+  // Three.js alphaMap samples the GREEN channel, so the canvas MUST be filled with
+  // solid black first and use grayscale stops (#fff -> #000) to avoid a hard disc edge.
   const planeGeo = new THREE.PlaneGeometry(18000, 18000, 1, 1);
   planeGeo.rotateX(-Math.PI / 2);
   const radialCanvas = document.createElement('canvas');
   radialCanvas.width = radialCanvas.height = 512;
   const radialCtx = radialCanvas.getContext('2d');
-  const radialGradient = radialCtx.createRadialGradient(256, 256, 70, 256, 256, 256);
-  radialGradient.addColorStop(0, 'rgba(255,255,255,1)');
-  radialGradient.addColorStop(0.68, 'rgba(255,255,255,0.92)');
-  radialGradient.addColorStop(1, 'rgba(255,255,255,0)');
+  radialCtx.fillStyle = '#000000';
+  radialCtx.fillRect(0, 0, 512, 512);
+  const radialGradient = radialCtx.createRadialGradient(256, 256, 24, 256, 256, 252);
+  radialGradient.addColorStop(0.0, '#ffffff');
+  radialGradient.addColorStop(0.32, '#dcdcdc');
+  radialGradient.addColorStop(0.62, '#5a5a5a');
+  radialGradient.addColorStop(0.86, '#141414');
+  radialGradient.addColorStop(1.0, '#000000');
   radialCtx.fillStyle = radialGradient;
   radialCtx.fillRect(0, 0, 512, 512);
   const radialAlphaTex = new THREE.CanvasTexture(radialCanvas);
@@ -137,7 +142,7 @@ export function createCloudLayer(THREE, scene, initial = {}) {
   function update(dt, camera, tintColor = null, exposure = 1.0) {
     if (!group.visible) return;
     const exp = Number.isFinite(+exposure) && +exposure > 1e-4 ? +exposure : 1.0;
-    const skyGain = Math.min(24.0, Math.max(0.65, 0.92 / exp));
+    const skyGain = Math.min(8.5, Math.max(0.65, 0.72 / exp));
     _litTint.copy(tintColor && tintColor.isColor ? tintColor : _litTint.setHex(0xf6f9ff));
     _litTint.multiplyScalar(skyGain);
     const step = Math.min(Math.max(dt || 0, 0), 0.1);
@@ -152,7 +157,13 @@ export function createCloudLayer(THREE, scene, initial = {}) {
     }
 
     const isOrtho = !!(camera?.isOrthographicCamera || camera?._ortho?.active);
-    const orthoOpacityScale = isOrtho ? 0.08 : 1.0;
+    const orthoOpacityScale = isOrtho ? 0.06 : 1.0;
+    // Fade clouds softly when zoomed high above the cloud deck looking down so the terrain/city stays clear
+    let aboveFade = 1.0;
+    if (camera && !isOrtho && camera.position.y > settings.height - 180) {
+      const t = Math.max(0, Math.min(1, (camera.position.y - (settings.height - 180)) / 420));
+      aboveFade = 1.0 - t * 0.90;
+    }
 
     for (const l of layers) {
       l.tex.offset.x = (l.tex.offset.x + l.spec.vx * speedScale * step) % 1;
@@ -163,9 +174,9 @@ export function createCloudLayer(THREE, scene, initial = {}) {
       if (camera && !isOrtho) {
         const layerY = settings.height + l.spec.dy;
         const distY = Math.abs(camera.position.y - layerY);
-        if (distY < 6) proximityFade = 0.35 + 0.65 * (distY / 6);
+        if (distY < 18) proximityFade = 0.25 + 0.75 * (distY / 18);
       }
-      l.mat.opacity = l.spec.op * dens * proximityFade * orthoOpacityScale;
+      l.mat.opacity = l.spec.op * 0.72 * dens * proximityFade * orthoOpacityScale * aboveFade;
     }
 
     // "Inside the clouds" misty immersion when camera zooms out into or near the cloud altitude band
@@ -174,7 +185,7 @@ export function createCloudLayer(THREE, scene, initial = {}) {
       const distFromBand = Math.abs(camera.position.y - settings.height);
       const bandHalf = 32;
       const immersion = Math.max(0, 1 - distFromBand / bandHalf);
-      const veilAlpha = immersion * immersion * 0.08 * dens;
+      const veilAlpha = immersion * immersion * 0.05 * dens;
       veilMesh.visible = veilAlpha > 0.005;
       if (veilMesh.visible) {
         camera.getWorldDirection(forward);
