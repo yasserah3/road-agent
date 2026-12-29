@@ -608,6 +608,7 @@ async function _ensureTerrainLayerPacks(){
     }
   }));
   _syncTerrainUniforms();
+  accDirty = true;
   try{ draw(); }catch(_){}
 }
 
@@ -645,6 +646,7 @@ function syncTerrainAfterWorldChange(autoSnap = false){
   if(TERRAIN_3D.mesh){ TERRAIN_3D.mesh.visible = TERRAIN_3D.visible; if(PATCHES?.flat){ PATCHES.flat.visible=false; for(const sq of PATCHES.flat.children) sq.visible=false; } }
   placeGround(); groundVis(); _syncSeaTerrainHeightField();
   if(autoSnap && TERRAIN_3D.mesh && TERRAIN_3D.grid) snapObjectsToTerrain(true);
+  accDirty = true;
   try{fitShadow();}catch(_){} try{draw();}catch(_){} return !!TERRAIN_3D.mesh;
 }
 
@@ -654,7 +656,7 @@ function _syncTerrainUniforms(){
   u.uGlobalTiling.value = Math.max(0.2, Math.min(30, Number(TERRAIN_3D.tiling) || 4.0));
   u.uUseMultiMat.value = TERRAIN_3D.cliffShading ? 1.0 : 0.0;
   // Terrain POM shifts texture coordinates across steep slopes and makes distant relief look unstable.
-  // Keep PBR normal/roughness maps, but do not apply parallax occlusion to the terrain surface.
+  // Keep PBR normal maps, and omit separate ORH samplers so total fragment texture units stay well under 16.
   u.uParallaxDepth.value = 0.0;
   u.uNormalStrength.value = Math.max(0, Math.min(3.0, Number(TERRAIN_3D.normalStrength) ?? 1.15));
   for(let i = 0; i < 4; i++){
@@ -670,11 +672,10 @@ function _syncTerrainUniforms(){
       Math.max(0, Math.min(1, Number(L.strength) ?? 1.0)),
       Math.max(0.2, Math.min(20, Number(L.tiling) || 1.0)),
       L.hasTex && L.tex ? 1.0 : 0.0,
-      L.hasPbr && L.norTex && L.orhTex ? 1.0 : 0.0
+      L.hasPbr && L.norTex ? 1.0 : 0.0
     );
     u[`uL${i}Tex`].value = (L.hasTex && L.tex) ? L.tex : _DUMMY_1X1_TEX;
     u[`uL${i}Nor`].value = (L.hasPbr && L.norTex) ? L.norTex : _DUMMY_NOR_TEX;
-    u[`uL${i}Orh`].value = (L.hasPbr && L.orhTex) ? L.orhTex : _DUMMY_ORH_TEX;
   }
 }
 
@@ -768,17 +769,17 @@ function rebuildTerrainMesh(){
     uParallaxDepth: { value: TERRAIN_3D.parallaxDepth },
     uNormalStrength: { value: TERRAIN_3D.normalStrength },
     uMaxFog: { value: 0.08 },
-    uL0Col: { value: new THREE.Color() }, uL0Params: { value: new THREE.Vector4() }, uL0Extra: { value: new THREE.Vector4() }, uL0Tex: { value: _DUMMY_1X1_TEX }, uL0Nor: { value: _DUMMY_NOR_TEX }, uL0Orh: { value: _DUMMY_ORH_TEX },
-    uL1Col: { value: new THREE.Color() }, uL1Params: { value: new THREE.Vector4() }, uL1Extra: { value: new THREE.Vector4() }, uL1Tex: { value: _DUMMY_1X1_TEX }, uL1Nor: { value: _DUMMY_NOR_TEX }, uL1Orh: { value: _DUMMY_ORH_TEX },
-    uL2Col: { value: new THREE.Color() }, uL2Params: { value: new THREE.Vector4() }, uL2Extra: { value: new THREE.Vector4() }, uL2Tex: { value: _DUMMY_1X1_TEX }, uL2Nor: { value: _DUMMY_NOR_TEX }, uL2Orh: { value: _DUMMY_ORH_TEX },
-    uL3Col: { value: new THREE.Color() }, uL3Params: { value: new THREE.Vector4() }, uL3Extra: { value: new THREE.Vector4() }, uL3Tex: { value: _DUMMY_1X1_TEX }, uL3Nor: { value: _DUMMY_NOR_TEX }, uL3Orh: { value: _DUMMY_ORH_TEX },
+    uL0Col: { value: new THREE.Color() }, uL0Params: { value: new THREE.Vector4() }, uL0Extra: { value: new THREE.Vector4() }, uL0Tex: { value: _DUMMY_1X1_TEX }, uL0Nor: { value: _DUMMY_NOR_TEX },
+    uL1Col: { value: new THREE.Color() }, uL1Params: { value: new THREE.Vector4() }, uL1Extra: { value: new THREE.Vector4() }, uL1Tex: { value: _DUMMY_1X1_TEX }, uL1Nor: { value: _DUMMY_NOR_TEX },
+    uL2Col: { value: new THREE.Color() }, uL2Params: { value: new THREE.Vector4() }, uL2Extra: { value: new THREE.Vector4() }, uL2Tex: { value: _DUMMY_1X1_TEX }, uL2Nor: { value: _DUMMY_NOR_TEX },
+    uL3Col: { value: new THREE.Color() }, uL3Params: { value: new THREE.Vector4() }, uL3Extra: { value: new THREE.Vector4() }, uL3Tex: { value: _DUMMY_1X1_TEX }, uL3Nor: { value: _DUMMY_NOR_TEX },
   };
   TERRAIN_3D.uniforms = uniforms;
   _syncTerrainUniforms();
   applyWeatherFog();
 
   const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.95, metalness:0.0, ior:1.32, envMapIntensity:0.18, specularIntensity:0.04, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
-  mat.customProgramCacheKey = () => 'rta-terrain-matte-v5';
+  mat.customProgramCacheKey = () => 'rta-terrain-matte-v6';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -791,10 +792,10 @@ function rebuildTerrainMesh(){
         uniform float uParallaxDepth;
         uniform float uNormalStrength;
         uniform float uMaxFog;
-        uniform vec3 uL0Col; uniform vec4 uL0Params; uniform vec4 uL0Extra; uniform sampler2D uL0Tex; uniform sampler2D uL0Nor; uniform sampler2D uL0Orh;
-        uniform vec3 uL1Col; uniform vec4 uL1Params; uniform vec4 uL1Extra; uniform sampler2D uL1Tex; uniform sampler2D uL1Nor; uniform sampler2D uL1Orh;
-        uniform vec3 uL2Col; uniform vec4 uL2Params; uniform vec4 uL2Extra; uniform sampler2D uL2Tex; uniform sampler2D uL2Nor; uniform sampler2D uL2Orh;
-        uniform vec3 uL3Col; uniform vec4 uL3Params; uniform vec4 uL3Extra; uniform sampler2D uL3Tex; uniform sampler2D uL3Nor; uniform sampler2D uL3Orh;
+        uniform vec3 uL0Col; uniform vec4 uL0Params; uniform vec4 uL0Extra; uniform sampler2D uL0Tex; uniform sampler2D uL0Nor;
+        uniform vec3 uL1Col; uniform vec4 uL1Params; uniform vec4 uL1Extra; uniform sampler2D uL1Tex; uniform sampler2D uL1Nor;
+        uniform vec3 uL2Col; uniform vec4 uL2Params; uniform vec4 uL2Extra; uniform sampler2D uL2Tex; uniform sampler2D uL2Nor;
+        uniform vec3 uL3Col; uniform vec4 uL3Params; uniform vec4 uL3Extra; uniform sampler2D uL3Tex; uniform sampler2D uL3Nor;
         varying vec3 vRtaWorldPos;
         varying vec3 vRtaWorldNrm;
         varying vec4 vRtaMasks;
@@ -809,30 +810,10 @@ function rebuildTerrainMesh(){
         float rtaFbm(vec2 p){
           return rtaNoise(p) * 0.68 + rtaNoise(p * 2.17 + 7.3) * 0.32;
         }
-        vec2 rtaParallaxUV(vec2 uv, vec2 pDir, sampler2D orhTex, float depth){
-          if(depth < 0.002) return uv;
-          const int STEPS = 4;
-          float layerStep = 1.0 / float(STEPS);
-          float curLayer = 0.0;
-          vec2 deltaUV = pDir * (depth / float(STEPS));
-          vec2 curUV = uv;
-          float curH = texture2D(orhTex, curUV).b;
-          for(int i = 0; i < STEPS; i++){
-            if(curLayer >= curH) break;
-            curUV -= deltaUV;
-            curH = texture2D(orhTex, curUV).b;
-            curLayer += layerStep;
-          }
-          vec2 prevUV = curUV + deltaUV;
-          float afterD = curH - curLayer;
-          float beforeD = texture2D(orhTex, prevUV).b - (curLayer - layerStep);
-          float w = clamp(afterD / (afterD - beforeD + 1e-4), 0.0, 1.0);
-          return mix(curUV, prevUV, w);
-        }
-        RtaSample rtaSampleLayer(vec3 baseCol, float tile, float hasTex, float hasPbr, sampler2D tex, sampler2D norTex, sampler2D orhTex, float isCliff, vec3 viewDir, float pomFade){
+        RtaSample rtaSampleLayer(vec3 baseCol, float tile, float hasTex, float hasPbr, sampler2D tex, sampler2D norTex, float isCliff){
           RtaSample o;
           o.nor = vec3(0.0, 0.0, 1.0);
-          o.rgh = 0.90;
+          o.rgh = 0.92;
           o.h = 0.5;
           float sc = max(0.005, uGlobalTiling * tile * 0.028);
           float camDist = length(cameraPosition - vRtaWorldPos);
@@ -844,9 +825,7 @@ function rebuildTerrainMesh(){
           float rtaMacro = rtaFbm(rtaMacroXZ * 2.4);
           vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
           if(hasTex > 0.5){
-            float depth = 0.0;
-            vec2 pDirXZ = viewDir.xz / max(abs(viewDir.y), 0.38);
-            vec2 uvXZ = rtaParallaxUV(vRtaWorldPos.xz * sc, pDirXZ, orhTex, depth);
+            vec2 uvXZ = vRtaWorldPos.xz * sc;
             vec3 tyNear = texture2D(tex, uvXZ).rgb;
             vec3 tyMacro = texture2D(tex, rtaMacroXZ).rgb;
             vec3 tyFar = texture2D(tex, rtaFarXZ).rgb;
@@ -854,14 +833,12 @@ function rebuildTerrainMesh(){
             vec3 nyNear = (hasPbr > 0.5) ? (texture2D(norTex, uvXZ).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
             vec3 nyMacro = (hasPbr > 0.5) ? (texture2D(norTex, rtaMacroXZ).xyz * 2.0 - 1.0) : nyNear;
             vec3 ny = normalize(mix(nyNear, nyMacro, rtaDistBlend * 0.40));
-            vec3 orhNear = (hasPbr > 0.5) ? texture2D(orhTex, uvXZ).rgb : vec3(1.0, 0.88, 0.5);
-            vec3 orhMacro = (hasPbr > 0.5) ? texture2D(orhTex, rtaMacroXZ).rgb : orhNear;
-            vec3 orhY = mix(orhNear, orhMacro, rtaDistBlend * 0.35);
+            float tyLum = clamp(dot(ty, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
             if(aw.y > 0.82){
-              o.col = ty * baseCol * mix(0.65, 1.0, orhY.r);
+              o.col = ty * baseCol * mix(0.78, 1.04, tyLum);
               o.nor = ny;
-              o.rgh = clamp(orhY.g, 0.82, 0.98);
-              o.h = orhY.b;
+              o.rgh = clamp(0.95 - tyLum * 0.08, 0.85, 0.98);
+              o.h = tyLum;
               return o;
             }
             // Dominant-axis triplanar side projection for steep cliffs (no vertical stretching, 2x faster)
@@ -874,20 +851,18 @@ function rebuildTerrainMesh(){
             vec3 tSideFar = texture2D(tex, uvSideFar).rgb;
             vec3 tSide = mix(mix(tSideNear, tSideMacro, rtaDistBlend * 0.58), tSideFar, rtaFarBlend * 0.55) * (0.90 + 0.20 * rtaMacro);
             vec3 col = mix(ty, tSide, sideW);
+            float colLum = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
             if(hasPbr > 0.5){
               vec3 nSideNear = texture2D(norTex, uvSide).xyz * 2.0 - 1.0;
               vec3 nSideMacro = texture2D(norTex, uvSideMacro).xyz * 2.0 - 1.0;
               vec3 nSide = normalize(mix(nSideNear, nSideMacro, rtaDistBlend * 0.40));
-              vec3 orhSideNear = texture2D(orhTex, uvSide).rgb;
-              vec3 orhSideMacro = texture2D(orhTex, uvSideMacro).rgb;
-              vec3 orhSide = mix(orhSideNear, orhSideMacro, rtaDistBlend * 0.35);
-              vec3 orh = mix(orhY, orhSide, sideW);
               o.nor = normalize(mix(ny, nSide, sideW));
-              o.rgh = clamp(orh.g, 0.82, 0.98);
-              o.h = orh.b;
-              o.col = col * baseCol * mix(0.62, 1.0, orh.r);
+              o.rgh = clamp(0.95 - colLum * 0.08, 0.85, 0.98);
+              o.h = colLum;
+              o.col = col * baseCol * mix(0.75, 1.04, colLum);
             } else {
               o.col = col * baseCol;
+              o.h = colLum;
             }
             return o;
           }
@@ -922,32 +897,30 @@ function rebuildTerrainMesh(){
       `)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 rtaBlendNor = vec3(0.0, 0.0, 1.0);
-        float rtaBlendRgh = 0.90;
+        float rtaBlendRgh = 0.92;
         if(uUseMultiMat > 0.5){
           vec3 rtaToCam = cameraPosition - vRtaWorldPos;
           float rtaDist = length(rtaToCam);
-          vec3 rtaViewDir = rtaToCam / max(rtaDist, 1e-4);
-          float rtaPomFade = 1.0 - smoothstep(140.0, 520.0, rtaDist);
-          RtaSample s0 = rtaSampleLayer(uL0Col, uL0Extra.y, uL0Extra.z, uL0Extra.w, uL0Tex, uL0Nor, uL0Orh, 0.0, rtaViewDir, rtaPomFade);
+          RtaSample s0 = rtaSampleLayer(uL0Col, uL0Extra.y, uL0Extra.z, uL0Extra.w, uL0Tex, uL0Nor, 0.0);
           vec3 col = s0.col;
           vec3 nrm = s0.nor;
           float rgh = s0.rgh;
           float hCur = s0.h;
           float w1 = rtaEvalMask(uL1Params, uL1Extra.x);
           if(w1 > 0.005){
-            RtaSample s1 = rtaSampleLayer(uL1Col, uL1Extra.y, uL1Extra.z, uL1Extra.w, uL1Tex, uL1Nor, uL1Orh, uL1Params.y > 2.5 && uL1Params.y < 3.5 ? 1.0 : 0.0, rtaViewDir, rtaPomFade);
+            RtaSample s1 = rtaSampleLayer(uL1Col, uL1Extra.y, uL1Extra.z, uL1Extra.w, uL1Tex, uL1Nor, uL1Params.y > 2.5 && uL1Params.y < 3.5 ? 1.0 : 0.0);
             float hw1 = clamp(w1 + (s1.h - hCur) * 0.35 * w1 * (1.0 - w1), 0.0, 1.0);
             col = mix(col, s1.col, hw1); nrm = mix(nrm, s1.nor, hw1); rgh = mix(rgh, s1.rgh, hw1); hCur = mix(hCur, s1.h, hw1);
           }
           float w2 = rtaEvalMask(uL2Params, uL2Extra.x);
           if(w2 > 0.005){
-            RtaSample s2 = rtaSampleLayer(uL2Col, uL2Extra.y, uL2Extra.z, uL2Extra.w, uL2Tex, uL2Nor, uL2Orh, uL2Params.y > 2.5 && uL2Params.y < 3.5 ? 1.0 : 0.0, rtaViewDir, rtaPomFade);
+            RtaSample s2 = rtaSampleLayer(uL2Col, uL2Extra.y, uL2Extra.z, uL2Extra.w, uL2Tex, uL2Nor, uL2Params.y > 2.5 && uL2Params.y < 3.5 ? 1.0 : 0.0);
             float hw2 = clamp(w2 + (s2.h - hCur) * 0.35 * w2 * (1.0 - w2), 0.0, 1.0);
             col = mix(col, s2.col, hw2); nrm = mix(nrm, s2.nor, hw2); rgh = mix(rgh, s2.rgh, hw2); hCur = mix(hCur, s2.h, hw2);
           }
           float w3 = rtaEvalMask(uL3Params, uL3Extra.x);
           if(w3 > 0.005){
-            RtaSample s3 = rtaSampleLayer(uL3Col, uL3Extra.y, uL3Extra.z, uL3Extra.w, uL3Tex, uL3Nor, uL3Orh, uL3Params.y > 2.5 && uL3Params.y < 3.5 ? 1.0 : 0.0, rtaViewDir, rtaPomFade);
+            RtaSample s3 = rtaSampleLayer(uL3Col, uL3Extra.y, uL3Extra.z, uL3Extra.w, uL3Tex, uL3Nor, uL3Params.y > 2.5 && uL3Params.y < 3.5 ? 1.0 : 0.0);
             float hw3 = clamp(w3 + (s3.h - hCur) * 0.35 * w3 * (1.0 - w3), 0.0, 1.0);
             col = mix(col, s3.col, hw3); nrm = mix(nrm, s3.nor, hw3); rgh = mix(rgh, s3.rgh, hw3);
           }
@@ -6921,11 +6894,12 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       if(opts.scale != null) TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(opts.scale) || 1));
       if(opts.cliffShading != null) TERRAIN_3D.cliffShading = !!opts.cliffShading;
       rebuildTerrainMesh();
+      accDirty = true;
       return { ok: true, active: !!TERRAIN_3D.mesh };
     },
-    setVisible: (v) => { TERRAIN_3D.visible=!!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible=TERRAIN_3D.visible; placeGround(); groundVis(); _syncSeaTerrainHeightField(); try{fitShadow();}catch(_){} draw(); },
-    setScale: (s) => { TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(s) || 1)); if(TERRAIN_3D.grid) rebuildTerrainMesh(); },
-    setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; _syncTerrainUniforms(); try{ draw(); }catch(_){} },
+    setVisible: (v) => { TERRAIN_3D.visible=!!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible=TERRAIN_3D.visible; placeGround(); groundVis(); _syncSeaTerrainHeightField(); accDirty = true; try{fitShadow();}catch(_){} draw(); },
+    setScale: (s) => { TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(s) || 1)); if(TERRAIN_3D.grid){ rebuildTerrainMesh(); accDirty = true; } },
+    setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; _syncTerrainUniforms(); accDirty = true; try{ draw(); }catch(_){} },
     setMaterials: (cfg = {}) => {
       if(cfg.tiling != null) TERRAIN_3D.tiling = Math.max(0.2, Math.min(30, Number(cfg.tiling) || 4.0));
       if(cfg.parallaxDepth != null) TERRAIN_3D.parallaxDepth = Math.max(0, Math.min(0.2, Number(cfg.parallaxDepth) || 0));
@@ -6949,6 +6923,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
         }
       }
       _syncTerrainUniforms();
+      accDirty = true;
       if(needPacks) _ensureTerrainLayerPacks();
       try{ draw(); }catch(_){}
       return { ok: true };
