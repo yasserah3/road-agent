@@ -779,7 +779,7 @@ function rebuildTerrainMesh(){
   applyWeatherFog();
 
   const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.95, metalness:0.0, ior:1.32, envMapIntensity:0.18, specularIntensity:0.04, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
-  mat.customProgramCacheKey = () => 'rta-terrain-matte-v6';
+  mat.customProgramCacheKey = () => 'rta-terrain-matte-v7';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -834,34 +834,37 @@ function rebuildTerrainMesh(){
             vec3 nyMacro = (hasPbr > 0.5) ? (texture2D(norTex, rtaMacroXZ).xyz * 2.0 - 1.0) : nyNear;
             vec3 ny = normalize(mix(nyNear, nyMacro, rtaDistBlend * 0.40));
             float tyLum = clamp(dot(ty, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
-            if(aw.y > 0.82){
-              o.col = ty * baseCol * mix(0.78, 1.04, tyLum);
+            float sideW = smoothstep(0.82, 0.35, aw.y);
+            if(sideW < 0.001){
+              o.col = ty * baseCol * mix(0.76, 1.04, tyLum);
               o.nor = ny;
               o.rgh = clamp(0.95 - tyLum * 0.08, 0.85, 0.98);
               o.h = tyLum;
               return o;
             }
-            // Dominant-axis triplanar side projection for steep cliffs (no vertical stretching, 2x faster)
-            vec2 uvSide = (aw.x > aw.z) ? (vRtaWorldPos.zy * sc) : (vRtaWorldPos.xy * sc);
-            vec2 uvSideMacro = rtaMacroRot * uvSide * 0.16;
-            vec2 uvSideFar = mat2(0.61, 0.79, -0.79, 0.61) * uvSide * 0.032;
-            float sideW = clamp(1.0 - aw.y, 0.0, 1.0);
-            vec3 tSideNear = texture2D(tex, uvSide).rgb;
-            vec3 tSideMacro = texture2D(tex, uvSideMacro).rgb;
-            vec3 tSideFar = texture2D(tex, uvSideFar).rgb;
-            vec3 tSide = mix(mix(tSideNear, tSideMacro, rtaDistBlend * 0.58), tSideFar, rtaFarBlend * 0.55) * (0.90 + 0.20 * rtaMacro);
+            // Smooth triplanar side projection for steep cliffs (no aw.y step blotch or aw.x/aw.z diagonal seam)
+            float xzW = smoothstep(0.25, 0.75, aw.x / max(aw.x + aw.z, 1e-4));
+            vec2 uvSideX = vRtaWorldPos.zy * sc;
+            vec2 uvSideZ = vRtaWorldPos.xy * sc;
+            vec2 uvSideXMacro = rtaMacroRot * uvSideX * 0.16;
+            vec2 uvSideZMacro = rtaMacroRot * uvSideZ * 0.16;
+            vec2 uvSideXFar = mat2(0.61, 0.79, -0.79, 0.61) * uvSideX * 0.032;
+            vec2 uvSideZFar = mat2(0.61, 0.79, -0.79, 0.61) * uvSideZ * 0.032;
+            vec3 tSideX = mix(mix(texture2D(tex, uvSideX).rgb, texture2D(tex, uvSideXMacro).rgb, rtaDistBlend * 0.58), texture2D(tex, uvSideXFar).rgb, rtaFarBlend * 0.55);
+            vec3 tSideZ = mix(mix(texture2D(tex, uvSideZ).rgb, texture2D(tex, uvSideZMacro).rgb, rtaDistBlend * 0.58), texture2D(tex, uvSideZFar).rgb, rtaFarBlend * 0.55);
+            vec3 tSide = mix(tSideZ, tSideX, xzW) * (0.90 + 0.20 * rtaMacro);
             vec3 col = mix(ty, tSide, sideW);
             float colLum = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
             if(hasPbr > 0.5){
-              vec3 nSideNear = texture2D(norTex, uvSide).xyz * 2.0 - 1.0;
-              vec3 nSideMacro = texture2D(norTex, uvSideMacro).xyz * 2.0 - 1.0;
-              vec3 nSide = normalize(mix(nSideNear, nSideMacro, rtaDistBlend * 0.40));
+              vec3 nSideX = normalize(mix(texture2D(norTex, uvSideX).xyz * 2.0 - 1.0, texture2D(norTex, uvSideXMacro).xyz * 2.0 - 1.0, rtaDistBlend * 0.40));
+              vec3 nSideZ = normalize(mix(texture2D(norTex, uvSideZ).xyz * 2.0 - 1.0, texture2D(norTex, uvSideZMacro).xyz * 2.0 - 1.0, rtaDistBlend * 0.40));
+              vec3 nSide = normalize(mix(nSideZ, nSideX, xzW));
               o.nor = normalize(mix(ny, nSide, sideW));
               o.rgh = clamp(0.95 - colLum * 0.08, 0.85, 0.98);
               o.h = colLum;
-              o.col = col * baseCol * mix(0.75, 1.04, colLum);
+              o.col = col * baseCol * mix(0.76, 1.04, colLum);
             } else {
-              o.col = col * baseCol;
+              o.col = col * baseCol * mix(0.76, 1.04, colLum);
               o.h = colLum;
             }
             return o;
