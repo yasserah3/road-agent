@@ -1142,6 +1142,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       $('#coNote').className = 'note';
       $('#coNote').textContent = `Terrain only (no alpha): ${st.minElevM ?? 0}–${st.maxElevM ?? 0} m (Δ ${st.reliefM ?? 0} m · min height ${minHeightM} m · cliffs ${st.cliffPct ?? 0}%). Open the 3D tab to view or sculpt.`;
       window.dispatchEvent(new CustomEvent('rta:terrain-updated', { detail: tr }));
+      await refreshGenTerrainPreview(true);
       log(`Coordinates: terrain generated (Δ ${st.reliefM ?? 0} m, min height cutoff ${minHeightM} m, no road alpha). Open the 3D tab to view.`, 'ok');
       end(true, `Δ ${st.reliefM ?? 0} m`);
     }catch(e){
@@ -2128,8 +2129,95 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     finally{ $('#btn3d').disabled = false; }
   }
 
+  function compositeTerrainUnder(roadImg, terrainImg, islandsImg){
+    const w = roadImg.width, h = roadImg.height;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    // Check if roadImg has alpha transparency on non-road areas or an opaque dark background
+    const probe = document.createElement('canvas');
+    probe.width = 4; probe.height = 4;
+    const pg = probe.getContext('2d');
+    pg.drawImage(roadImg, 0, 0, 4, 4);
+    const pd = pg.getImageData(0, 0, 4, 4).data;
+    let hasAlpha = false;
+    for(let i = 3; i < pd.length; i += 4){ if(pd[i] < 245){ hasAlpha = true; break; } }
+
+    g.fillStyle = '#14171d';
+    g.fillRect(0, 0, w, h);
+    g.save();
+    g.globalAlpha = hasAlpha ? 0.88 : 0.78;
+    g.drawImage(terrainImg, 0, 0, w, h);
+    g.restore();
+
+    if(islandsImg){
+      g.save();
+      g.globalAlpha = 0.35;
+      g.drawImage(islandsImg, 0, 0, w, h);
+      g.restore();
+    }
+
+    g.save();
+    g.globalCompositeOperation = hasAlpha ? 'source-over' : 'lighten';
+    g.drawImage(roadImg, 0, 0, w, h);
+    g.restore();
+    return c;
+  }
+
+  async function refreshGenTerrainPreview(showInViewport = false){
+    try{
+      const r = await api('/api/terrain/active');
+      if(!r || !r.active || !r.terrain){
+        S.gen.terrainImg = null;
+        S.gen.terrainInfo = null;
+        const lt = $('#lp-terrain'); if(lt) lt.innerHTML = '<div class="ph">—</div>';
+        const ltf = $('#lp-terrain-full'); if(ltf) ltf.innerHTML = '<div class="ph">—</div>';
+        if(S.gen.result && (S.gen.layer === 'result' || S.gen.layer === 'terrain' || S.gen.layer === 'terrain_full')){
+          await showLayer('result', true);
+        }
+        return null;
+      }
+      const v = Date.now().toString(36);
+      const tImg = await loadImage(`${API}/api/terrain/active/preview/heightmap?v=${v}`);
+      S.gen.terrainImg = tImg;
+      S.gen.terrainInfo = r.terrain;
+      const lt = $('#lp-terrain'); if(lt) drawInto(lt, tImg);
+      if(S.gen.result){
+        try{
+          const roadImg = await loadImage(API + S.gen.result.urls.result);
+          const comp = compositeTerrainUnder(roadImg, tImg, null);
+          const ltf = $('#lp-terrain-full'); if(ltf) drawInto(ltf, comp);
+        }catch(_){}
+      } else {
+        const ltf = $('#lp-terrain-full'); if(ltf) drawInto(ltf, tImg);
+      }
+      if(showInViewport){
+        await showLayer(S.gen.result ? 'terrain_full' : 'terrain', false);
+      } else if(S.gen.result && (S.gen.layer === 'result' || S.gen.layer === 'terrain_full')){
+        await showLayer(S.gen.layer, true);
+      }
+      return tImg;
+    }catch(_){
+      return null;
+    }
+  }
+  window.addEventListener('rta:terrain-updated', () => { refreshGenTerrainPreview(false); });
+  setTimeout(() => { refreshGenTerrainPreview(false); }, 600);
+
   // keep: the same layer drawn again (its lanes laid again, say): the zoom and place stay
   async function showLayer(name, keep){
+    if(name === 'terrain'){
+      const tImg = S.gen.terrainImg || await refreshGenTerrainPreview(false);
+      if(!tImg) return;
+      S.gen.layer = 'terrain';
+      const st = S.gen.terrainInfo?.stats || {};
+      const lbl = st.reliefM != null
+        ? `Terrain elevation, Δ ${st.reliefM} m (${st.minElevM ?? 0}–${st.maxElevM ?? 0} m · cliffs ${st.cliffPct ?? 0}%)`
+        : `Terrain, ${tImg.width} × ${tImg.height}`;
+      genVp.show(tImg, lbl, !!keep);
+      $$('.layer').forEach(b => b.setAttribute('aria-pressed', b.dataset.layer === 'terrain'));
+      return;
+    }
     const res = S.gen.result;
     if(!res) return;
     if(name === 'top' && (!(S.gen.top && S.gen.top.gid === res.id) || S.gen.topStale === res.id)){
@@ -2145,14 +2233,36 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const it = S.gen.islandTex;
     if((name === 'islands' || name === 'full') && !it) return;
     if(name === 'decals' && !S.gen.decals) return;
+    if(name === 'terrain_full'){
+      const tImg = S.gen.terrainImg || await refreshGenTerrainPreview(false);
+      if(!tImg) return;
+      S.gen.layer = 'terrain_full';
+      const roadImg = await loadImage(API + res.urls.result);
+      let islImg = null;
+      if(it && it.urls && it.urls.islands){ try{ islImg = await loadImage(API + it.urls.islands); }catch(_){} }
+      const comp = compositeTerrainUnder(roadImg, tImg, islImg);
+      const ltf = $('#lp-terrain-full'); if(ltf) drawInto(ltf, comp);
+      genVp.show(comp, `Roads + terrain, ${comp.width} × ${comp.height}`, keep || true);
+      drawBridges();
+      $$('.layer').forEach(b => b.setAttribute('aria-pressed', b.dataset.layer === 'terrain_full'));
+      return;
+    }
     S.gen.layer = name;
-    const img = name === 'top' ? S.gen.top.canvas
+    let img = name === 'top' ? S.gen.top.canvas
       : await loadImage(API + (name === 'decals' ? S.gen.decals.urls.decals : it && (name === 'islands' || name === 'full') ? it.urls[name] : res.urls[name]));
-    genVp.show(img, name === 'top' ? `Top view of the 3D model, ${img.width} × ${img.height}`
+    let label = name === 'top' ? `Top view of the 3D model, ${img.width} × ${img.height}`
       : name === 'islands' ? `Islands texture, ${img.width} × ${img.height} (the roads transparent)`
       : name === 'full' ? `Roads + islands, ${img.width} × ${img.height}`
-      : name === 'decals' ? `Decals, ${img.width} × ${img.height}` : `${name}, ${img.width} × ${img.height}`,
-      keep || ['islands', 'full', 'decals'].includes(name));
+      : name === 'decals' ? `Decals, ${img.width} × ${img.height}` : `${name}, ${img.width} × ${img.height}`;
+    // When showing the main result and active terrain is loaded, show terrain underneath the roads automatically
+    if(name === 'result' && S.gen.terrainImg){
+      let islImg = null;
+      if(it && it.urls && it.urls.islands){ try{ islImg = await loadImage(API + it.urls.islands); }catch(_){} }
+      img = compositeTerrainUnder(img, S.gen.terrainImg, islImg);
+      label = `result + terrain, ${img.width} × ${img.height}`;
+      const ltf = $('#lp-terrain-full'); if(ltf) drawInto(ltf, img);
+    }
+    genVp.show(img, label, keep || ['islands', 'full', 'decals'].includes(name));
     drawBridges();
     $$('.layer').forEach(b => b.setAttribute('aria-pressed', b.dataset.layer === name));
   }
@@ -2163,12 +2273,17 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     for(const [key, el] of [['material','#lp-material'], ['wear','#lp-noise'], ['markings','#lp-markings']]){
       try{ drawInto($(el), await loadImage(API + res.urls[key])); }catch(e){}
     }
+    refreshGenTerrainPreview(false);
   }
 
   $$('.layer').forEach(b => b.addEventListener('click', () => {
-    const map = { material:'material', noise:'wear', markings:'markings', top:'top', islands:'islands', full:'full', decals:'decals' };
-    if(!S.gen.result) return;
+    const map = { material:'material', noise:'wear', markings:'markings', top:'top', islands:'islands', full:'full', decals:'decals', terrain:'terrain', terrain_full:'terrain_full' };
     const name = map[b.dataset.layer];
+    if(name === 'terrain'){
+      showLayer(S.gen.layer === 'terrain' && S.gen.result ? 'result' : 'terrain');
+      return;
+    }
+    if(!S.gen.result) return;
     showLayer(S.gen.layer === name ? 'result' : name);
   }));
 
