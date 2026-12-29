@@ -588,8 +588,8 @@ def sharpen_mountain_ridges(
 
     Strictly masked by mountain slope and elevation so flat valleys and city roads stay untouched.
     """
-    rs = max(0.0, min(1.0, float(ridge_sharpness or 0.0)))
-    cr = max(0.0, min(1.0, float(cragginess or 0.0)))
+    rs = max(0.0, min(2.0, float(ridge_sharpness or 0.0)))
+    cr = max(0.0, min(2.0, float(cragginess or 0.0)))
     tr = max(0.0, min(1.0, float(terracing or 0.0)))
     if rs <= 1e-4 and cr <= 1e-4 and tr <= 1e-4:
         return height_m
@@ -607,41 +607,56 @@ def sharpen_mountain_ridges(
     elev_norm = np.clip((h - h_min) / relief, 0.0, 1.0)
 
     # Smooth mountain mask: 0 on flat valleys/city pads, 1 on hillsides & peaks
-    slope_w = np.clip((slope_deg - 4.0) / 14.0, 0.0, 1.0)
+    slope_w = np.clip((slope_deg - 4.0) / 12.0, 0.0, 1.0)
     slope_w = slope_w * slope_w * (3.0 - 2.0 * slope_w)
-    elev_w = np.clip((elev_norm - 0.04) / 0.22, 0.0, 1.0)
+    elev_w = np.clip((elev_norm - 0.04) / 0.20, 0.0, 1.0)
     elev_w = elev_w * elev_w * (3.0 - 2.0 * elev_w)
-    mtn_mask = np.clip(np.maximum(slope_w, elev_w * 0.65) * np.clip(elev_norm / 0.06, 0.0, 1.0), 0.0, 1.0)
+    mtn_mask = np.clip(np.maximum(slope_w, elev_w * 0.70) * np.clip(elev_norm / 0.06, 0.0, 1.0), 0.0, 1.0)
 
-    # 1. Ridge Sharpness: unsharp ridge-spine accentuation + 3-octave ridged multifractal displacement
+    # 1. Ridge Sharpness: knife-edge ridge spines + 4-octave ridged multifractal + radial flank spurs/gullies
     if rs > 1e-4:
-        base_blur = _gaussian_blur_2d(h, sigma=3.0)
+        base_blur = _gaussian_blur_2d(h, sigma=3.5)
         detail = h - base_blur
         # Accentuate positive crests into sharp angular mountain spines & deepen incised valleys
-        sharp_crest = np.where(detail > 0.0, np.power(np.maximum(detail, 0.0) + 1e-4, 0.88) * 1.45, detail * 1.15)
-        h += sharp_crest * (0.95 * rs) * mtn_mask
+        sharp_crest = np.where(detail > 0.0, np.power(np.maximum(detail, 0.0) + 1e-4, 0.82) * 1.85, detail * 1.35)
+        h += sharp_crest * (1.15 * rs) * mtn_mask
 
-        # Multi-octave ridged multifractal noise (1 - |2n - 1|)^2 creates razor-sharp arêtes
-        n1 = _value_noise_2d(rows, cols, rows / 14.0, cols / 14.0, seed=101)
-        n2 = _value_noise_2d(rows, cols, rows / 7.0, cols / 7.0, seed=203)
-        n3 = _value_noise_2d(rows, cols, rows / 3.5, cols / 3.5, seed=307)
-        r1 = np.square(1.0 - np.abs(2.0 * n1 - 1.0))
-        r2 = np.square(1.0 - np.abs(2.0 * n2 - 1.0))
-        r3 = np.square(1.0 - np.abs(2.0 * n3 - 1.0))
-        ridged = (r1 * 0.52 + r2 * 0.31 + r3 * 0.17) - 0.38
-        h += ridged * (relief * 0.11 * rs) * mtn_mask
+        # 4-octave ridged multifractal noise (1 - |2n - 1|)^2.4 creates razor-sharp arêtes
+        n1 = _value_noise_2d(rows, cols, rows / 16.0, cols / 16.0, seed=101)
+        n2 = _value_noise_2d(rows, cols, rows / 8.0, cols / 8.0, seed=203)
+        n3 = _value_noise_2d(rows, cols, rows / 4.0, cols / 4.0, seed=307)
+        n4 = _value_noise_2d(rows, cols, rows / 2.2, cols / 2.2, seed=353)
+        r1 = np.power(np.maximum(1.0 - np.abs(2.0 * n1 - 1.0), 0.0), 2.4)
+        r2 = np.power(np.maximum(1.0 - np.abs(2.0 * n2 - 1.0), 0.0), 2.4)
+        r3 = np.power(np.maximum(1.0 - np.abs(2.0 * n3 - 1.0), 0.0), 2.2)
+        r4 = np.power(np.maximum(1.0 - np.abs(2.0 * n4 - 1.0), 0.0), 2.0)
+        ridged = (r1 * 0.44 + r2 * 0.28 + r3 * 0.18 + r4 * 0.10) - 0.26
+        h += ridged * (relief * 0.20 * rs) * mtn_mask
 
-    # 2. Craggy Rock Detail: high-frequency angular rock facets, ribs, and steep cliff gullies
+        # Radial flank spurs & V-gullies (signature triangular buttresses of Jabal Uhud)
+        flank_w = slope_w * np.clip(elev_norm * 3.0, 0.0, 1.0) * (1.0 - 0.35 * np.clip((elev_norm - 0.78) / 0.22, 0.0, 1.0))
+        aspect = np.arctan2(gy, gx)
+        warp_ang = (_value_noise_2d(rows, cols, rows / 12.0, cols / 12.0, seed=419) - 0.5) * 2.4
+        spurs = 1.0 - np.abs(np.sin(aspect * 7.0 + warp_ang))
+        spurs = np.power(np.maximum(spurs, 0.0), 1.8) - 0.42
+        h += spurs * (relief * 0.095 * rs) * flank_w
+
+    # 2. Craggy Rock Detail: high-frequency angular rock facets, fractured ribs & steep cliff gullies
     if cr > 1e-4:
-        steep_mask = np.clip((slope_deg - 7.0) / 16.0, 0.0, 1.0) * mtn_mask
-        c1 = _value_noise_2d(rows, cols, rows / 5.5, cols / 5.5, seed=409)
-        c2 = _value_noise_2d(rows, cols, rows / 2.8, cols / 2.8, seed=521)
+        steep_mask = np.clip((slope_deg - 6.0) / 14.0, 0.0, 1.0) * mtn_mask
+        c1 = _value_noise_2d(rows, cols, rows / 6.0, cols / 6.0, seed=409)
+        c2 = _value_noise_2d(rows, cols, rows / 3.0, cols / 3.0, seed=521)
+        c3 = _value_noise_2d(rows, cols, rows / 1.8, cols / 1.8, seed=601)
         # Sharp V-crevice fracture pattern
-        crag = (1.0 - np.abs(2.0 * c1 - 1.0)) * 0.62 + (1.0 - np.abs(2.0 * c2 - 1.0)) * 0.38
-        # Sharpen facets using cubic contrast around mid-level
+        crag = (
+            (1.0 - np.abs(2.0 * c1 - 1.0)) * 0.48
+            + (1.0 - np.abs(2.0 * c2 - 1.0)) * 0.34
+            + (1.0 - np.abs(2.0 * c3 - 1.0)) * 0.18
+        )
+        # Sharpen facets using sub-linear contrast around mid-level for jagged angular rock faces
         crag_signed = (crag - 0.5) * 2.0
-        crag_angular = np.sign(crag_signed) * np.power(np.abs(crag_signed) + 1e-4, 0.65)
-        h += crag_angular * (relief * 0.055 * cr) * steep_mask
+        crag_angular = np.sign(crag_signed) * np.power(np.abs(crag_signed) + 1e-4, 0.55)
+        h += crag_angular * (relief * 0.105 * cr) * steep_mask
 
     # 3. Rock Terracing / Stratified Ledges: noise-warped horizontal cliff benches
     if tr > 1e-4:
