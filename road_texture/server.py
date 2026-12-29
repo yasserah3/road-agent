@@ -6634,6 +6634,15 @@ AGENT.register(app, ROOT, WORK)
 from app import model_export as MEX
 MEX.register(app, WORK)
 
+@app.middleware("http")
+async def _no_cache_ui_code(request: Request, call_next):
+    resp = await call_next(request)
+    p = request.url.path.lower()
+    if p == "/" or p.endswith((".js", ".css", ".html")):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 
 
