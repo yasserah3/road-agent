@@ -228,12 +228,12 @@ if(!['sky','clear','haze','dust','fog','dense'].includes(WEATHER.mode)) WEATHER.
 WEATHER.density=THREE.MathUtils.clamp(Number.isFinite(+WEATHER.density)?+WEATHER.density:100,0,200);
 let weatherBaseFog = null;
 const WEATHER_PRESETS = {
-  sky:   { near: 4200, far: 32000, maxTerrainFog: 0.18 },
+  sky:   { near: 4800, far: 36000, maxTerrainFog: 0.10 },
   clear: { near: 0,    far: 0,     maxTerrainFog: 0.0  },
-  haze:  { near: 2800, far: 22000, maxTerrainFog: 0.26 },
-  dust:  { near: 1600, far: 14000, maxTerrainFog: 0.34, colour: 0xc8ad87 },
-  fog:   { near: 900,  far: 9000,  maxTerrainFog: 0.44, colour: 0xbac5cc },
-  dense: { near: 350,  far: 4200,  maxTerrainFog: 0.60, colour: 0xb8c2c9 },
+  haze:  { near: 3200, far: 24000, maxTerrainFog: 0.18 },
+  dust:  { near: 1600, far: 14000, maxTerrainFog: 0.30, colour: 0xc8ad87 },
+  fog:   { near: 900,  far: 9000,  maxTerrainFog: 0.42, colour: 0xbac5cc },
+  dense: { near: 350,  far: 4200,  maxTerrainFog: 0.58, colour: 0xb8c2c9 },
 };
 function safeSceneFogColor(rawColor, presetHex, exposure, maxExposedLum = 0.66, skyGain = 1.0){
   const exp = Math.max(Number(exposure) || 1, 1e-4);
@@ -951,13 +951,13 @@ function rebuildTerrainMesh(){
           float macroN1 = rtaFbm(vRtaWorldPos.xz * 0.0022);
           float macroN2 = rtaFbm(vRtaWorldPos.xz * 0.00068 + vec2(17.3, -9.1));
           float macroVar = mix(0.84, 1.14, macroN1 * 0.62 + macroN2 * 0.38);
-          float slopeAmt = 1.0 - clamp(abs(rtaGeoNrm.y), 0.0, 1.0);
+          float slopeSin = sqrt(max(0.0, 1.0 - rtaGeoNrm.y * rtaGeoNrm.y));
           float strataBand = sin(vRtaWorldPos.y * 0.085 + macroN1 * 5.2 + macroN2 * 2.4);
-          float strataGain = mix(1.0, 0.86 + 0.14 * strataBand, smoothstep(0.16, 0.55, slopeAmt));
+          float strataGain = mix(1.0, 0.84 + 0.16 * strataBand, smoothstep(0.12, 0.42, slopeSin));
           float elevTintT = clamp(vRtaMasks.x, 0.0, 1.0);
-          vec3 ridgeRockTint = mix(vec3(1.04, 0.99, 0.92), vec3(0.88, 0.83, 0.77), smoothstep(0.22, 0.85, elevTintT));
-          float creviceShade = mix(0.82, 1.06, clamp(0.52 + (rtaGeoNrm.y - 0.55) * 0.35 + (macroN1 - 0.5) * 0.28, 0.0, 1.0));
-          vec3 macroCol = col * mix(1.0, macroVar, 0.55 + 0.45 * macroFar) * strataGain * mix(vec3(1.0), ridgeRockTint, 0.42 + 0.35 * macroFar) * mix(1.0, creviceShade, 0.35 + 0.40 * macroFar);
+          vec3 ridgeRockTint = mix(vec3(1.04, 0.99, 0.92), vec3(0.82, 0.76, 0.69), smoothstep(0.18, 0.78, elevTintT));
+          float creviceShade = mix(0.80, 1.06, clamp(0.52 + (rtaGeoNrm.y - 0.55) * 0.35 + (macroN1 - 0.5) * 0.28, 0.0, 1.0));
+          vec3 macroCol = col * mix(1.0, macroVar, 0.55 + 0.45 * macroFar) * strataGain * mix(vec3(1.0), ridgeRockTint, 0.48 + 0.35 * macroFar) * mix(1.0, creviceShade, 0.35 + 0.40 * macroFar);
           float nrmGain = uNormalStrength * mix(1.0, 0.55, smoothstep(400.0, 3200.0, rtaDist));
           diffuseColor.rgb = clamp(macroCol, vec3(0.0), vec3(2.0));
           rtaBlendNor = normalize(vec3(nrm.xy * nrmGain, max(0.28, nrm.z)));
@@ -997,7 +997,10 @@ function rebuildTerrainMesh(){
     const a = pos.getX(boundary[i]), az = pos.getZ(boundary[i]), ay = pos.getY(boundary[i]);
     const next = boundary[(i + 1) % boundary.length];
     const b = pos.getX(next), bz = pos.getZ(next), by = pos.getY(next);
-    skirtPositions.push(a, ay, az, b, by, bz, b, skirtBottomY, bz, a, skirtBottomY, az);
+    skirtPositions.push(
+      a, ay, az,  b, by, bz,  b, skirtBottomY, bz,
+      a, ay, az,  b, skirtBottomY, bz,  a, skirtBottomY, az
+    );
   }
   const skirtGeo = new THREE.BufferGeometry();
   skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPositions, 3));
