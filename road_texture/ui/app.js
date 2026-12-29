@@ -1141,7 +1141,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       $('#coThumbs').hidden = false;
       $('#coNote').className = 'note';
       $('#coNote').textContent = `Terrain only (no alpha): ${st.minElevM ?? 0}–${st.maxElevM ?? 0} m (Δ ${st.reliefM ?? 0} m · min height ${minHeightM} m · cliffs ${st.cliffPct ?? 0}%). Open the 3D tab to view or sculpt.`;
-      window.dispatchEvent(new CustomEvent('rta:terrain-updated', { detail: tr }));
+      window.dispatchEvent(new CustomEvent('rta:terrain-updated', { detail: { ...tr, applyTo3d: true } }));
       await refreshGenTerrainPreview(true);
       log(`Coordinates: terrain generated (Δ ${st.reliefM ?? 0} m, min height cutoff ${minHeightM} m, no road alpha). Open the 3D tab to view.`, 'ok');
       end(true, `Δ ${st.reliefM ?? 0} m`);
