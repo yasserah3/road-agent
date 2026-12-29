@@ -644,7 +644,8 @@ function _computeTerrainOffset(){
 function syncTerrainAfterWorldChange(autoSnap = false){
   const root = _ensureTerrainRoot();
   if(TERRAIN_3D.mesh && root && TERRAIN_3D.mesh.parent !== root) root.add(TERRAIN_3D.mesh);
-  if(TERRAIN_3D.mesh){ TERRAIN_3D.mesh.visible = TERRAIN_3D.visible; if(PATCHES?.flat){ PATCHES.flat.visible=false; for(const sq of PATCHES.flat.children) sq.visible=false; } }
+  if(TERRAIN_3D.mesh){ TERRAIN_3D.mesh.visible = TERRAIN_3D.visible; }
+  _drapePatchFlatToTerrain();
   placeGround(); groundVis(); _syncSeaTerrainHeightField();
   if(autoSnap && TERRAIN_3D.mesh && TERRAIN_3D.grid) snapObjectsToTerrain(true);
   accDirty = true;
@@ -730,6 +731,8 @@ function rebuildTerrainMesh(){
   }
   const g = TERRAIN_3D.grid;
   if(!g || !g.heights?.length) {
+    _drapePatchFlatToTerrain();
+    placeGround(); groundVis();
     try{ window.dispatchEvent(new CustomEvent('rta:terrain-3d-changed', { detail: { active: false } })); }catch(_){}
     try{ draw(); }catch(_){}
     return null;
@@ -1089,10 +1092,16 @@ function rebuildTerrainMesh(){
     if(cloudHeightLabel) cloudHeightLabel.textContent = `${Math.round(safeCloudHeight)} m`;
   }
   placeGround();
+  _drapePatchFlatToTerrain();
+  groundVis();
   _syncSeaTerrainHeightField();
   if(TERRAIN_3D.snapped) snapObjectsToTerrain(true);
+  else if(PATCHES && TERRAIN_3D.visible){
+    for(const it of PATCHES.items.values()) if(it.obj) _drapeSubtreeToTerrain(it.obj);
+  }
   try{fitShadow();}catch(_){}
   _ensureTerrainLayerPacks();
+  try{ window.dispatchEvent(new CustomEvent('rta:terrain-3d-changed', { detail: { active: true, visible: TERRAIN_3D.visible } })); }catch(_){}
   try{ draw(); }catch(_){}
   return mesh;
 }
@@ -1282,6 +1291,33 @@ function _removeSkirts(root){
   const rm=[]; root.traverse(n=>{if(!n.userData?.rtaTerrain&&!n.userData?.rtaTerrainPerimeter&&n.userData?.rtaTerrainSkirt)rm.push(n);});
   for(const s of rm){s.removeFromParent();s.geometry?.dispose?.();if(s.material&&s.material!==TERRAIN_3D.mesh?.material)s.material.dispose?.();}
 }
+function _drapePatchFlatToTerrain(){
+  if(!PATCHES?.flat) return 0;
+  const useTerrain = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
+  let count = 0;
+  for(const sq of PATCHES.flat.children){
+    const pos = sq?.geometry?.attributes?.position;
+    if(!pos) continue;
+    for(let i = 0; i < pos.count; i++){
+      const x = pos.getX(i), z = pos.getZ(i);
+      if(useTerrain){
+        const h = sampleTerrainHeight(x, z);
+        const hX = sampleTerrainHeight(x + 2, z) - sampleTerrainHeight(x - 2, z);
+        const hZ = sampleTerrainHeight(x, z + 2) - sampleTerrainHeight(x, z - 2);
+        pos.setY(i, h + 0.16 + Math.min(0.45, Math.hypot(hX, hZ) * 0.04));
+      } else {
+        pos.setY(i, -0.02);
+      }
+    }
+    pos.needsUpdate = true;
+    sq.geometry.computeVertexNormals();
+    sq.geometry.computeBoundingBox();
+    sq.geometry.computeBoundingSphere();
+    count++;
+  }
+  return count;
+}
+
 function _drapeSubtreeToTerrain(root){
   if(!root||!TERRAIN_3D.grid||!TERRAIN_3D.visible)return 0;
   let count=0;root.updateWorldMatrix?.(true,true);root.traverse(n=>{if(_isDrapeMesh(n)&&_drapeMeshVertices(n,true))count++;});return count;
@@ -1289,6 +1325,7 @@ function _drapeSubtreeToTerrain(root){
 
 function snapObjectsToTerrain(enable){
   TERRAIN_3D.snapped = !!enable;
+  _drapePatchFlatToTerrain();
   let count = 0;
   // 1. Drape 3D decals group vertices onto terrain
   if(decals3D?.group){
@@ -2914,8 +2951,9 @@ async function startPatches(res, gid, early){
   PATCHES.flat.name = 'Map texture (far)';
   world.add(PATCHES.flat);
   // the flat map: every 1 km square of it, the texture's part on each (plain grey until
-  // the picture is in: the view does not wait for it)
-  PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95 });
+  // the picture is in: the view does not wait for it). Subdivided so it curves smoothly
+  // over mountains and cliffs whenever active terrain is present.
+  PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   syncPatchFlatSeaCutout();
   if(SEA.show){
     if(!seaDetection && SEA.areaKey){
@@ -2935,18 +2973,37 @@ async function startPatches(res, gid, early){
   const nx = Math.ceil(Wm / P - 1e-9), nz = Math.ceil(Hm / P - 1e-9);
   for(let j = 0; j < nz; j++) for(let i = 0; i < nx; i++){
     const x0 = i * P - Wm / 2, z0 = j * P - Hm / 2, x1 = Math.min(Wm / 2, x0 + P), z1 = Math.min(Hm / 2, z0 + P);
-    const pos = [x0, -0.02, z0, x0, -0.02, z1, x1, -0.02, z1, x1, -0.02, z0];
-    const uv = [[x0, z0], [x0, z1], [x1, z1], [x1, z0]].flatMap(([x, z]) => [(x + Wm / 2) / Wm, 1 - (z + Hm / 2) / Hm]);
+    const segX = Math.max(4, Math.min(28, Math.round((x1 - x0) / 40)));
+    const segZ = Math.max(4, Math.min(28, Math.round((z1 - z0) / 40)));
+    const pos = [], nrm = [], uv = [], idx = [];
+    for(let gz = 0; gz <= segZ; gz++){
+      const z = z0 + (z1 - z0) * (gz / segZ);
+      const vCoord = 1 - (z + Hm / 2) / Hm;
+      for(let gx = 0; gx <= segX; gx++){
+        const x = x0 + (x1 - x0) * (gx / segX);
+        pos.push(x, -0.02, z);
+        nrm.push(0, 1, 0);
+        uv.push((x + Wm / 2) / Wm, vCoord);
+      }
+    }
+    const stride = segX + 1;
+    for(let gz = 0; gz < segZ; gz++){
+      for(let gx = 0; gx < segX; gx++){
+        const a = gz * stride + gx, b = a + stride, c = b + 1, d = a + 1;
+        idx.push(a, b, c, a, c, d);
+      }
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.setIndex(idx);
     const sq = new THREE.Mesh(geo, PATCHES.flatMat);
     sq.receiveShadow = true;
     sq.name = `flat_${i}_${j}`;
     PATCHES.flat.add(sq);
   }
+  _drapePatchFlatToTerrain();
   updatePatches(res);
   if(hugeMap){endDots();if(early)early.then(d=>{if(d)disposeDots(d);}).catch(()=>{});}
   else showDots(gid,false,early);
@@ -3247,7 +3304,6 @@ function endDots(){
 // which squares show dots, which the flat texture: the dots wherever no patch is in
 // (all of them while one whole model is built), else the flat squares as before
 function groundVis(){
-  const terrainCoversMap = !!(TERRAIN_3D.mesh && TERRAIN_3D.mesh.visible && TERRAIN_3D.grid);
   const dots = DOTS && DOTS.group && !DOTS.suspended;
   if(dots){
     for(const [id, pts] of DOTS.cells){
@@ -3259,9 +3315,9 @@ function groundVis(){
   }
   if(PATCHES) for(const sq of PATCHES.flat.children){
     const it = PATCHES.items.get(sq.name.slice(5));
-    sq.visible = !terrainCoversMap && !(it && it.obj) && !dots;
+    sq.visible = !(it && it.obj) && !dots;
   }
-  if(PATCHES?.flat) PATCHES.flat.visible = !terrainCoversMap;
+  if(PATCHES?.flat) PATCHES.flat.visible = !dots;
 }
 
 // ----------------------------------------------------------------- build from a point
@@ -7036,7 +7092,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       accDirty = true;
       return { ok: true, active: !!TERRAIN_3D.mesh };
     },
-    setVisible: (v) => { TERRAIN_3D.visible=!!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible=TERRAIN_3D.visible; placeGround(); groundVis(); _syncSeaTerrainHeightField(); accDirty = true; try{ window.dispatchEvent(new CustomEvent('rta:terrain-3d-changed', { detail: { active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible } })); }catch(_){} try{fitShadow();}catch(_){} draw(); },
+    setVisible: (v) => { TERRAIN_3D.visible=!!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible=TERRAIN_3D.visible; _drapePatchFlatToTerrain(); placeGround(); groundVis(); _syncSeaTerrainHeightField(); accDirty = true; try{ window.dispatchEvent(new CustomEvent('rta:terrain-3d-changed', { detail: { active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible } })); }catch(_){} try{fitShadow();}catch(_){} draw(); },
     setScale: (s) => { TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(s) || 1)); if(TERRAIN_3D.grid){ rebuildTerrainMesh(); accDirty = true; } },
     setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; _syncTerrainUniforms(); accDirty = true; try{ draw(); }catch(_){} },
     setRockFacet: (v) => { TERRAIN_3D.rockFacet = Math.max(0, Math.min(1, Number(v) || 0)); _syncTerrainUniforms(); accDirty = true; try{ draw(); }catch(_){} },
