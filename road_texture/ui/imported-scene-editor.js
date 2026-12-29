@@ -584,8 +584,17 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   const folCount=(current?.foliage||[]).length;
   $('importedSceneLayerCount').textContent=baseLayers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+(terrainLayer?' · 1 terrain':'')+' · use Scene layers to select, hide or edit.';
  }
+ const removeActiveTerrain=async()=>{
+  try{await fetch('/api/terrain/active',{method:'DELETE'});}catch(_){}
+  window.view3dControl?.terrain?.clear?.();
+  await window.rtaTerrain?.refresh?.();
+  window.dispatchEvent(new CustomEvent('rta:terrain-updated',{detail:null}));
+  renderLayers();
+  status('Removed active terrain from 3D scene.');
+ };
  window.addEventListener('rta:terrain-3d-changed',()=>renderLayers());
  window.addEventListener('rta:terrain-updated',()=>setTimeout(()=>renderLayers(),150));
+ window.addEventListener('view3d',()=>setTimeout(()=>renderLayers(),250));
  function renderMultiInspector(layers,list){
   const card=document.createElement('details');card.open=true;
   const summary=document.createElement('summary');summary.textContent=`${layers.length} objects selected (Shift+click to toggle)`;card.append(summary);
@@ -741,14 +750,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
     if(sb){sb.setAttribute('aria-pressed',String(next));sb.textContent=next?'Restore Flat Y':'Drape Roads & Snap';}
     renderLayers();
    });
-   mk('Remove terrain',async()=>{
-    try{await fetch('/api/terrain/active',{method:'DELETE'});}catch(_){}
-    window.view3dControl?.terrain?.clear?.();
-    await window.rtaTerrain?.refresh?.();
-    window.dispatchEvent(new CustomEvent('rta:terrain-updated',{detail:null}));
-    renderLayers();
-    status('Removed active terrain from 3D scene.');
-   });
+   mk('Remove terrain',()=>removeActiveTerrain());
    card.append(btns);list.append(card);return;
   }
   if(layer.is_character_indicator){
@@ -1802,7 +1804,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   return true;
  }
 
- const connect=async()=>{lock(true);$('retryImportedSceneServer').hidden=true;status('Checking imported scene tools…');try{await refreshList();loadSystemClientTypes().catch(()=>{});lock(false);onError('');status('Ready to create a scene or import objects.');}catch(e){status(e.message);onError(e.message);$('retryImportedSceneServer').hidden=false;$('retryImportedSceneServer').disabled=false;}};
+ const connect=async()=>{lock(true);$('retryImportedSceneServer').hidden=true;status('Checking imported scene tools…');try{await refreshList();loadSystemClientTypes().catch(()=>{});lock(false);onError('');renderLayers();status('Ready to create a scene or import objects.');}catch(e){status(e.message);onError(e.message);$('retryImportedSceneServer').hidden=false;$('retryImportedSceneServer').disabled=false;}};
  $('retryImportedSceneServer').onclick=connect;connect();
  const api={
   open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}const sn=document.getElementById('rtaProjectSceneName');if(sn&&current?.name)sn.textContent=current.name;return current;}finally{lock(false);}},
@@ -1820,7 +1822,16 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   get selectedIds(){return layerWindow.getSelectedIds();},
   get layers(){return current?.layers||[];},
   get foliage(){return current?.foliage||[];},
-  removeSelected:()=>{const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));if(!ids.length&&selectedLayer){if(String(selectedLayer).startsWith('foliage:')){const fid=String(selectedLayer).slice(8),grp=(current?.foliage||[]).find(g=>g.id===fid);if(grp)removeFoliageById(fid,grp.name);return;}ids.push(selectedLayer);}if(ids.length&&current)deleteLayersByIds(ids);},
+  removeSelected:()=>{
+   const rawIds=layerWindow.getSelectedIds();
+   if(rawIds.includes('__terrain_active__')||selectedLayer==='__terrain_active__'){removeActiveTerrain();}
+   const ids=rawIds.filter(id=>!String(id).startsWith('foliage:')&&id!=='__terrain_active__'&&id!=='__character_indicator__');
+   if(!ids.length&&selectedLayer&&selectedLayer!=='__terrain_active__'&&selectedLayer!=='__character_indicator__'){
+    if(String(selectedLayer).startsWith('foliage:')){const fid=String(selectedLayer).slice(8),grp=(current?.foliage||[]).find(g=>g.id===fid);if(grp)removeFoliageById(fid,grp.name);return;}
+    ids.push(selectedLayer);
+   }
+   if(ids.length&&current)deleteLayersByIds(ids);
+  },
   restoreLastDeleted:()=>restoreDeletedObjects(),
   restoreDeleted:entryIds=>restoreDeletedObjects(entryIds),
   get deletedCount(){return Number(current?.deleted_count||0);},
