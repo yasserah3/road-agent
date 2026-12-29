@@ -892,9 +892,10 @@ function initTerrainPanel() {
     setStatus('Cleared active terrain (back to flat ground).');
   };
 
-  // Sync active terrain from server whenever updatedAt changes
+  // Sync active terrain from server; only spawn the 3D mesh when explicitly requested
+  // (Generate 3D scene, Generate Terrain, Fetch AWS, Upload DEM, or when a 3D scene already exists).
   let lastSyncedAt = '';
-  const syncActiveTerrain = async (force = false) => {
+  const syncActiveTerrain = async (force = false, applyTo3d = true) => {
     pullCoordsBounds(true);
     try {
       const r = await fetch('/api/terrain/active', { cache: 'no-store' });
@@ -903,9 +904,10 @@ function initTerrainPanel() {
       if (d.active && d.terrain) {
         const stamp = d.terrain.updatedAt || '1';
         const meshActive = !!window.view3dControl?.terrain?.getState?.()?.active;
-        if (force || stamp !== lastSyncedAt || !meshActive) {
+        const shouldBuild3d = !!applyTo3d;
+        if (force || stamp !== lastSyncedAt || (shouldBuild3d && !meshActive)) {
           lastSyncedAt = stamp;
-          await renderActiveTerrain(d.terrain, true);
+          await renderActiveTerrain(d.terrain, shouldBuild3d);
         }
         return d.terrain;
       } else if (force) {
@@ -920,17 +922,27 @@ function initTerrainPanel() {
 
   window.addEventListener('view3d', async (e) => {
     if (!e.detail) return;
-    await syncActiveTerrain(false);
+    // Wait for "Generate 3D scene" unless a 3D world or terrain mesh is already active
+    const hasWorld = !!window.view3dControl?.world?.();
+    const hasMesh = !!window.view3dControl?.terrain?.getState?.()?.active;
+    await syncActiveTerrain(false, hasWorld || hasMesh);
   });
 
-  window.addEventListener('rta:terrain-updated', async () => {
-    await syncActiveTerrain(true);
+  window.addEventListener('rta:terrain-updated', async (e) => {
+    const det = e?.detail;
+    if (det === null) {
+      await syncActiveTerrain(true, false);
+      return;
+    }
+    const explicit3d = !!(det && det.applyTo3d);
+    const hasWorld = !!window.view3dControl?.world?.();
+    await syncActiveTerrain(true, explicit3d || hasWorld);
   });
 
   window.addEventListener('scene3d', async () => {
     const autoChk = panel.querySelector('#trAutoApply');
     if (autoChk && !autoChk.checked) return;
-    const tr = await syncActiveTerrain(true);
+    const tr = await syncActiveTerrain(true, true);
     if (!tr || !window.view3dControl?.terrain) return;
     objectsSnapped = true;
     const snapBtn = panel.querySelector('#trSnapObjs');
@@ -944,7 +956,7 @@ function initTerrainPanel() {
 
   window.rtaTerrain = {
     getActive: () => activeTerrain,
-    refresh: () => syncActiveTerrain(true),
+    refresh: () => syncActiveTerrain(true, !!window.view3dControl?.world?.() || !!window.view3dControl?.terrain?.getState?.()?.active),
   };
 }
 

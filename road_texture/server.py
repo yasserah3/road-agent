@@ -5557,7 +5557,8 @@ def patches_start(payload: dict):
             pool.reorder(_patch_order(pl))
     return dict(_patch_state(pl), materials_used=used, streets_warning=stale, base_sig=base_sig,
                 size_m=[round(W * mpp, 1), round(H * mpp, 1)], patch_m=PT.PATCH_M,
-                ground=f"/api/patches/ground/{plan_id}")
+                ground=f"/api/patches/ground/{plan_id}",
+                road_mask=f"/api/patches/road-mask/{plan_id}")
 
 
 def _patch_state(pl):
@@ -5630,6 +5631,24 @@ def patches_file(store_key: str, name: str, request: Request):
         raise HTTPException(404, "not built yet")
     from app.http_cache import cached_file
     return cached_file(request, path, "model/gltf-binary" if name.endswith(".glb") else "application/json")
+
+
+@app.get("/api/patches/road-mask/{plan_id}")
+def patches_road_mask(plan_id: str):
+    """Grayscale road alpha mask (white = road, black = terrain/islands) matching /api/patches/ground/{plan_id}."""
+    pl = _patch_plans.get(plan_id)
+    if pl is None:
+        raise HTTPException(404, "no such plan")
+    out = pl["folder"] / f"road_mask_{pl['base_sig']}.png"
+    if not out.exists():
+        with Image.open(pl["kw"]["mask_path"]) as mask_image:
+            m = mask_image.convert("L")
+            k = min(1.0, 4096 / max(m.size))
+            if k < 1.0:
+                size = (max(1, round(m.width * k)), max(1, round(m.height * k)))
+                m = m.resize(size, Image.BILINEAR)
+            m.save(out, "PNG")
+    return FileResponse(out, media_type="image/png")
 
 
 @app.get("/api/patches/ground/{plan_id}")

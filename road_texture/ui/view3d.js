@@ -1291,7 +1291,24 @@ function _removeSkirts(root){
   const rm=[]; root.traverse(n=>{if(!n.userData?.rtaTerrain&&!n.userData?.rtaTerrainPerimeter&&n.userData?.rtaTerrainSkirt)rm.push(n);});
   for(const s of rm){s.removeFromParent();s.geometry?.dispose?.();if(s.material&&s.material!==TERRAIN_3D.mesh?.material)s.material.dispose?.();}
 }
+function _syncBlocksVisibilityForTerrain(root){
+  if(!root) return;
+  const useTerrain = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
+  root.traverse(n => {
+    if(!n || !n.isMesh || n.userData?.rtaTerrain || n.userData?.rtaTerrainSkirt || n.userData?.rtaTerrainPerimeter) return;
+    const isBlockFill = /^blocks?$/i.test(String(n.name || '')) || /^blocks?$/i.test(String(n.parent?.name || ''));
+    if(!isBlockFill) return;
+    if(useTerrain){
+      if(n.visible){ n.userData._hiddenByTerrain = true; n.visible = false; }
+    } else if(n.userData._hiddenByTerrain){
+      n.visible = true;
+      delete n.userData._hiddenByTerrain;
+    }
+  });
+}
+
 function _drapePatchFlatToTerrain(){
+  if(world) _syncBlocksVisibilityForTerrain(world);
   if(!PATCHES?.flat) return 0;
   const useTerrain = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
   let count = 0;
@@ -1315,12 +1332,15 @@ function _drapePatchFlatToTerrain(){
     sq.geometry.computeBoundingSphere();
     count++;
   }
+  syncPatchFlatSeaCutout();
   return count;
 }
 
 function _drapeSubtreeToTerrain(root){
-  if(!root||!TERRAIN_3D.grid||!TERRAIN_3D.visible)return 0;
-  let count=0;root.updateWorldMatrix?.(true,true);root.traverse(n=>{if(_isDrapeMesh(n)&&_drapeMeshVertices(n,true))count++;});return count;
+  if(!root) return 0;
+  _syncBlocksVisibilityForTerrain(root);
+  if(!TERRAIN_3D.grid||!TERRAIN_3D.visible)return 0;
+  let count=0;root.updateWorldMatrix?.(true,true);root.traverse(n=>{if(n.visible&&_isDrapeMesh(n)&&_drapeMeshVertices(n,true))count++;});return count;
 }
 
 function snapObjectsToTerrain(enable){
@@ -1564,6 +1584,15 @@ function syncPatchFlatSeaCutout(){
   if(PATCHES.flatAlphaTex){
     PATCHES.flatAlphaTex.dispose();
     PATCHES.flatAlphaTex = null;
+  }
+  const terrainActive = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
+  if(terrainActive && PATCHES.roadMaskTex){
+    // Cut out all non-road pale-beige background so only roads sit cleanly on the single PBR terrain
+    PATCHES.flatMat.alphaMap = PATCHES.roadMaskTex;
+    PATCHES.flatMat.alphaTest = 0.35;
+    PATCHES.flatMat.transparent = false;
+    PATCHES.flatMat.needsUpdate = true;
+    return;
   }
   if(SEA.show && seaDetection && seaDetection.mask && seaDetection.width && seaDetection.height && seaDetection.pixels > 0){
     const { width, height, mask } = seaDetection;
@@ -2947,7 +2976,7 @@ async function startPatches(res, gid, early){
   const [Wm, Hm] = res.size_m, P = res.patch_m;
   const hugeMap=Wm*Hm>LARGE_MAP_DOTS_MAX_M2;
   PATCHES = { gid, plan: res.plan, base: res.base_sig, size: [Wm, Hm], items: new Map(), mats: new Map(), oldMats:new Set(), loading: 0,
-              flat: new THREE.Group(), flatMat: null, flatAlphaTex: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
+              flat: new THREE.Group(), flatMat: null, flatAlphaTex: null, roadMaskTex: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
   PATCHES.flat.name = 'Map texture (far)';
   world.add(PATCHES.flat);
   // the flat map: every 1 km square of it, the texture's part on each (plain grey until
@@ -2970,6 +2999,18 @@ async function startPatches(res, gid, early){
     tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=Math.min(hugeMap?4:8,renderer.capabilities.getMaxAnisotropy());
     mine.flatMat.map = tex; mine.flatMat.color.set(0xffffff); mine.flatMat.needsUpdate = true;
   }).catch(() => {});
+  if(res.road_mask){
+    loadTexture(res.road_mask).then(tex => {
+      if(PATCHES !== mine||mine.cancelled){tex.dispose();tex.source?.data?.close?.();return;}
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.anisotropy = Math.min(hugeMap?4:8,renderer.capabilities.getMaxAnisotropy());
+      mine.roadMaskTex = tex;
+      syncPatchFlatSeaCutout();
+      groundVis();
+      accDirty = true;
+      try{ draw(); }catch(_){}
+    }).catch(() => {});
+  }
   const nx = Math.ceil(Wm / P - 1e-9), nz = Math.ceil(Hm / P - 1e-9);
   for(let j = 0; j < nz; j++) for(let i = 0; i < nx; i++){
     const x0 = i * P - Wm / 2, z0 = j * P - Hm / 2, x1 = Math.min(Wm / 2, x0 + P), z1 = Math.min(Hm / 2, z0 + P);
@@ -3305,6 +3346,8 @@ function endDots(){
 // (all of them while one whole model is built), else the flat squares as before
 function groundVis(){
   const dots = DOTS && DOTS.group && !DOTS.suspended;
+  const terrainActive = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
+  const waitRoadMask = terrainActive && PATCHES && !PATCHES.roadMaskTex;
   if(dots){
     for(const [id, pts] of DOTS.cells){
       const it = PATCHES && PATCHES.items.get(id);
@@ -3315,9 +3358,9 @@ function groundVis(){
   }
   if(PATCHES) for(const sq of PATCHES.flat.children){
     const it = PATCHES.items.get(sq.name.slice(5));
-    sq.visible = !(it && it.obj) && !dots;
+    sq.visible = !waitRoadMask && !(it && it.obj) && !dots;
   }
-  if(PATCHES?.flat) PATCHES.flat.visible = !dots;
+  if(PATCHES?.flat) PATCHES.flat.visible = !waitRoadMask && !dots;
 }
 
 // ----------------------------------------------------------------- build from a point
