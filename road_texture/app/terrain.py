@@ -673,6 +673,21 @@ def sharpen_mountain_ridges(
     return h.astype(np.float32)
 
 
+def apply_min_mountain_height(height_m: np.ndarray, min_height_m: float = 0.0) -> np.ndarray:
+    """Flatten ground undulations below min_height_m so only real mountains/cliffs above the threshold rise in 3D."""
+    min_h = max(0.0, float(min_height_m or 0.0))
+    if min_h <= 1e-4:
+        return height_m
+    h = height_m.astype(np.float32, copy=False)
+    h_min = float(h.min())
+    rel = np.maximum(0.0, h - h_min)
+    excess = np.maximum(0.0, rel - min_h)
+    band = max(3.0, min_h * 0.25)
+    t = np.clip(excess / band, 0.0, 1.0)
+    ramp = t * t * (3.0 - 2.0 * t)
+    return (h_min + excess * ramp).astype(np.float32)
+
+
 def process_and_save_terrain(
     raw_height_m: np.ndarray,
     meta: dict,
@@ -690,16 +705,19 @@ def process_and_save_terrain(
     ridge_sharpness: float = 0.0,
     cragginess: float = 0.0,
     terracing: float = 0.0,
+    min_height_m: float = 0.0,
     save_raw: bool = True,
 ) -> dict:
-    """Bilateral-smooth, sharpen/crag ridges, erode (hydraulic + thermal), carve roads, classify cliffs, and save active terrain."""
+    """Bilateral-smooth, apply minimum mountain height cutoff, sharpen/crag ridges, erode, carve roads, classify cliffs, and save active terrain."""
     out_dir.mkdir(parents=True, exist_ok=True)
     width_m = max(10.0, float(meta.get("widthM") or 500.0))
     depth_m = max(10.0, float(meta.get("depthM") or 500.0))
+    min_h_val = max(0.0, float(min_height_m or 0.0))
 
     if save_raw:
+        meta_to_save = {**meta, "minHeightM": round(min_h_val, 2)}
         np.save(out_dir / "raw_height.npy", raw_height_m.astype(np.float32))
-        (out_dir / "raw_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        (out_dir / "raw_meta.json").write_text(json.dumps(meta_to_save, indent=2), encoding="utf-8")
 
     # Resample to working grid (keep aspect ratio up to grid_res on longest side)
     grid_res = max(96, min(360, int(grid_res or 160)))
@@ -713,6 +731,9 @@ def process_and_save_terrain(
     h = _resample_2d(raw_height_m, cols, rows)
     if smooth_sigma and float(smooth_sigma) > 0:
         h = bilateral_smooth(h, sigma_spatial=float(smooth_sigma))
+
+    if min_h_val > 1e-4:
+        h = apply_min_mountain_height(h, min_h_val)
 
     dx_m = width_m / max(1, cols - 1)
     dz_m = depth_m / max(1, rows - 1)
@@ -799,6 +820,7 @@ def process_and_save_terrain(
         "meanSlopeDeg": round(float(slope_deg.mean()), 1),
         "maxSlopeDeg": round(float(slope_deg.max()), 1),
         "exaggerate": exag,
+        "minHeightM": round(min_h_val, 2),
         "heights": [round(float(v), 2) for v in h_rel.ravel()],
         "slopes": [round(float(v), 1) for v in slope_deg.ravel()],
         "flow": [round(float(v), 3) for v in flow_mask.ravel()],
@@ -814,6 +836,7 @@ def process_and_save_terrain(
         "gridSize": [cols, rows],
         "smoothSigma": float(smooth_sigma),
         "exaggerate": exag,
+        "minHeightM": round(min_h_val, 2),
         "roadsCarved": carved,
         "erosion": {
             "hydraulicIters": int(hydraulic_iters or 0),

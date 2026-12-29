@@ -176,6 +176,9 @@ function initTerrainPanel() {
             <input type="number" id="trSmooth" min="0" max="5" step="0.2" value="1.4">
           </label>
         </div>
+        <label class="tr-lbl" style="margin-bottom:6px" title="Only mountains and cliffs rising above this height (m) are included; lower ground stays flat (0 = all)">Min Mountain Height (m)
+          <input type="number" id="trMinHeight" min="0" max="1000" step="1" value="15">
+        </label>
         <label class="tr-chk"><input type="checkbox" id="trCarveRoads" checked> Carve &amp; flatten road corridors</label>
         <button type="button" class="btn" id="trFetchAws">Fetch Real Terrain (AWS)</button>
       </div>
@@ -706,7 +709,7 @@ function initTerrainPanel() {
     try {
       const payload = resetRaw ? {
         smooth: 0.0, hydraulicIters: 0, hydraulicStrength: 0, thermalIters: 0, thermalTalusDeg: 40, thermalStrength: 0,
-        ridgeSharpness: 0.0, cragginess: 0.0, terracing: 0.0, gridRes: 160,
+        ridgeSharpness: 0.0, cragginess: 0.0, terracing: 0.0, gridRes: 160, minHeightM: 0.0,
         carveRoads: panel.querySelector('#trCarveRoads').checked,
       } : {
         smooth: Number(panel.querySelector('#trScSmooth').value) || 0,
@@ -718,6 +721,7 @@ function initTerrainPanel() {
         ridgeSharpness: (Number(panel.querySelector('#trRidgeSharp')?.value) || 0) / 100.0,
         cragginess: (Number(panel.querySelector('#trCrag')?.value) || 0) / 100.0,
         terracing: (Number(panel.querySelector('#trTerrace')?.value) || 0) / 100.0,
+        minHeightM: Math.max(0, Number(panel.querySelector('#trMinHeight')?.value) || 0),
         gridRes: Number(panel.querySelector('#trGridRes')?.value) || 160,
         carveRoads: panel.querySelector('#trCarveRoads').checked,
       };
@@ -779,6 +783,22 @@ function initTerrainPanel() {
     runSculpt(true);
   };
 
+  // Sync Min Mountain Height between Generate tab and 3D Terrain panel
+  const trMinHInp = panel.querySelector('#trMinHeight');
+  if (trMinHInp) {
+    try {
+      const savedMinH = localStorage.getItem('rta.coMinTerrainH');
+      if (savedMinH != null) trMinHInp.value = savedMinH;
+    } catch {}
+    trMinHInp.onchange = () => {
+      const v = Math.max(0, Number(trMinHInp.value) || 0);
+      try { localStorage.setItem('rta.coMinTerrainH', String(v)); } catch {}
+      const coMin = document.getElementById('coMinTerrainH');
+      if (coMin) coMin.value = String(v);
+      scheduleAutoSculpt(0);
+    };
+  }
+
   // Fetch AWS Terrarium
   panel.querySelector('#trFetchAws').onclick = async () => {
     const w = parseFloat(panel.querySelector('#trWest').value);
@@ -801,6 +821,7 @@ function initTerrainPanel() {
           zoom: Number(panel.querySelector('#trZoom').value) || 14,
           smooth: Number(panel.querySelector('#trSmooth').value) || 1.4,
           exaggerate: 1.0,
+          minHeightM: Math.max(0, Number(panel.querySelector('#trMinHeight')?.value) || 0),
           carveRoads: panel.querySelector('#trCarveRoads').checked,
         }),
       });

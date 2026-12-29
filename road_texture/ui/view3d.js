@@ -1131,17 +1131,103 @@ function _isDrapeMesh(mesh){
   return false;
 }
 
+function _subdivideGeometryForTerrain(geom, mw, maxEdgeM = 8.0, maxPasses = 2, maxVerts = 60000){
+  if(!geom || !geom.attributes?.position) return null;
+  let src = geom.index ? geom.toNonIndexed() : geom.clone();
+  let pos = src.attributes.position;
+  if(!pos || pos.count < 3 || pos.count > maxVerts) { src.dispose?.(); return null; }
+  const hasUv = !!src.attributes.uv;
+  let changed = false;
+  const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+  const wa = new THREE.Vector3(), wb = new THREE.Vector3(), wc = new THREE.Vector3();
+  for(let pass = 0; pass < maxPasses; pass++){
+    pos = src.attributes.position;
+    const uv = hasUv ? src.attributes.uv : null;
+    const triCount = (pos.count / 3) | 0;
+    const outPos = [];
+    const outUv = hasUv ? [] : null;
+    let passSplit = false;
+    for(let t = 0; t < triCount; t++){
+      const i0 = t * 3, i1 = i0 + 1, i2 = i0 + 2;
+      va.fromBufferAttribute(pos, i0);
+      vb.fromBufferAttribute(pos, i1);
+      vc.fromBufferAttribute(pos, i2);
+      wa.copy(va).applyMatrix4(mw);
+      wb.copy(vb).applyMatrix4(mw);
+      wc.copy(vc).applyMatrix4(mw);
+      const e0 = Math.hypot(wb.x - wa.x, wb.z - wa.z);
+      const e1 = Math.hypot(wc.x - wb.x, wc.z - wb.z);
+      const e2 = Math.hypot(wa.x - wc.x, wa.z - wc.z);
+      const maxE = Math.max(e0, e1, e2);
+      let needSplit = false;
+      if(maxE > maxEdgeM && (outPos.length / 3 + 12) <= maxVerts){
+        const ha = sampleTerrainHeight(wa.x, wa.z);
+        const hb = sampleTerrainHeight(wb.x, wb.z);
+        const hc = sampleTerrainHeight(wc.x, wc.z);
+        const hm = sampleTerrainHeight((wa.x + wb.x + wc.x) / 3, (wa.z + wb.z + wc.z) / 3);
+        const span = Math.max(ha, hb, hc, hm) - Math.min(ha, hb, hc, hm);
+        if(span > 0.35) needSplit = true;
+      }
+      if(!needSplit){
+        outPos.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z);
+        if(uv) outUv.push(uv.getX(i0), uv.getY(i0), uv.getX(i1), uv.getY(i1), uv.getX(i2), uv.getY(i2));
+      } else {
+        passSplit = true;
+        changed = true;
+        const m01x = (va.x + vb.x) * 0.5, m01y = (va.y + vb.y) * 0.5, m01z = (va.z + vb.z) * 0.5;
+        const m12x = (vb.x + vc.x) * 0.5, m12y = (vb.y + vc.y) * 0.5, m12z = (vb.z + vc.z) * 0.5;
+        const m20x = (vc.x + va.x) * 0.5, m20y = (vc.y + va.y) * 0.5, m20z = (vc.z + va.z) * 0.5;
+        outPos.push(
+          va.x, va.y, va.z, m01x, m01y, m01z, m20x, m20y, m20z,
+          m01x, m01y, m01z, vb.x, vb.y, vb.z, m12x, m12y, m12z,
+          m20x, m20y, m20z, m12x, m12y, m12z, vc.x, vc.y, vc.z,
+          m01x, m01y, m01z, m12x, m12y, m12z, m20x, m20y, m20z
+        );
+        if(uv){
+          const u0 = uv.getX(i0), v0 = uv.getY(i0), u1 = uv.getX(i1), v1 = uv.getY(i1), u2 = uv.getX(i2), v2 = uv.getY(i2);
+          const u01 = (u0 + u1) * 0.5, v01 = (v0 + v1) * 0.5;
+          const u12 = (u1 + u2) * 0.5, v12 = (v1 + v2) * 0.5;
+          const u20 = (u2 + u0) * 0.5, v20 = (v2 + v0) * 0.5;
+          outUv.push(
+            u0, v0, u01, v01, u20, v20,
+            u01, v01, u1, v1, u12, v12,
+            u20, v20, u12, v12, u2, v2,
+            u01, v01, u12, v12, u20, v20
+          );
+        }
+      }
+    }
+    if(!passSplit) break;
+    const next = new THREE.BufferGeometry();
+    next.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+    if(outUv) next.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
+    src.dispose?.();
+    src = next;
+  }
+  if(!changed){ src.dispose?.(); return null; }
+  src.computeVertexNormals();
+  return src;
+}
+
 function _drapeMeshVertices(mesh, enable){
-  const geom = mesh.geometry;
-  const pos = geom?.attributes?.position;
-  if(!pos) return false;
   if(enable){
+    mesh.updateWorldMatrix(true, false);
+    const mw = mesh.matrixWorld;
+    // If this is a coarse road/island slab spanning mountain relief, subdivide so it hugs terrain curves smoothly
+    if(!mesh.userData._preTerrainGeom && !mesh.userData._preTerrainPos && mesh.geometry?.attributes?.position){
+      const sub = _subdivideGeometryForTerrain(mesh.geometry, mw);
+      if(sub){
+        mesh.userData._preTerrainGeom = mesh.geometry;
+        mesh.geometry = sub;
+      }
+    }
+    const geom = mesh.geometry;
+    const pos = geom?.attributes?.position;
+    if(!pos) return false;
     if(!mesh.userData._preTerrainPos){
       mesh.userData._preTerrainPos = new Float32Array(pos.array);
     }
     const base = mesh.userData._preTerrainPos;
-    mesh.updateWorldMatrix(true, false);
-    const mw = mesh.matrixWorld;
     const inv = mw.clone().invert();
     const v = new THREE.Vector3();
     for(let i = 0; i < pos.count; i++){
@@ -1158,7 +1244,17 @@ function _drapeMeshVertices(mesh, enable){
     geom.computeBoundingBox();
     geom.computeBoundingSphere();
     return true;
+  } else if(mesh.userData._preTerrainGeom){
+    const sub = mesh.geometry;
+    mesh.geometry = mesh.userData._preTerrainGeom;
+    delete mesh.userData._preTerrainGeom;
+    delete mesh.userData._preTerrainPos;
+    sub?.dispose?.();
+    return true;
   } else if(mesh.userData._preTerrainPos){
+    const geom = mesh.geometry;
+    const pos = geom?.attributes?.position;
+    if(!pos) return false;
     pos.array.set(mesh.userData._preTerrainPos);
     delete mesh.userData._preTerrainPos;
     pos.needsUpdate = true;

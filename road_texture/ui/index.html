@@ -711,6 +711,8 @@
                 <option value="16">the street map at zoom 16 (no buildings over them)</option>
                 <option value="0">the street map at the zoom above (Google's own widths)</option>
               </select></div>
+            <div class="field"><label for="coMinTerrainH" title="Only hills, mountains and cliffs rising above this height (in meters) are included in the terrain; lower ground stays flat (0 = include all elevation)">Min mountain height (m)</label>
+              <input type="number" id="coMinTerrainH" min="0" max="1000" step="1" value="15"></div>
             <div class="note" id="coEstimate">Decimal degrees, as in the OSM tool. Zoom 20: 0.136 m a pixel in Riyadh.</div>
             <details class="co-files" id="coFiles">
               <summary>Downloader and PBF <span id="coFilesState"></span></summary>
@@ -722,7 +724,11 @@
                 <input type="number" id="coBldMap" min="0" step="1" value="0"></label>
               <div class="note" id="coFilesNote">Paste each file's full path (in Explorer: Shift + right-click the file, Copy as path).</div>
             </details>
-            <button type="button" class="btn" id="btnCoords">Download and make the alpha</button>
+            <div style="display:flex;flex-direction:column;gap:5px;margin-top:6px">
+              <button type="button" class="btn secondary" id="btnCoordsTerrain" style="margin-top:0" title="Generate only the 3D terrain elevation map for these coordinates (no road alpha)">Generate Terrain</button>
+              <button type="button" class="btn secondary" id="btnCoordsRoads" style="margin-top:0" title="Download maps, make the road alpha, and generate only roads &amp; islands (flat, no terrain)">Generate Roads &amp; Islands</button>
+              <button type="button" class="btn" id="btnCoords" style="margin-top:0" title="Download maps, make the road alpha, generate terrain above min height, and wrap roads &amp; islands over mountain curves">Generate Whole Map</button>
+            </div>
             <button type="button" class="btn secondary" id="btnCoordsStop" hidden>Stop</button>
             <div class="co-bar" id="coBar" hidden><i></i><span></span></div>
             <div class="co-thumbs" id="coThumbs" hidden>

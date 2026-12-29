@@ -1725,7 +1725,9 @@ def build_area(est, settings, root, register, job=None):
     say(f"previews done in {time.perf_counter() - t_prev:.2f} s")
 
     # Automatic global AWS Terrarium elevation fetch & road-carved terrain cache (non-fatal if offline)
-    if not settings.get("skip_active_terrain"):
+    if settings.get("skip_active_terrain"):
+        area.pop("terrain", None)
+    else:
         try:
             from app import terrain as TR
             elev_npy = folder / "elevation.npy"
@@ -1748,10 +1750,12 @@ def build_area(est, settings, root, register, job=None):
                 np.save(elev_npy, h_m.astype(np.float32))
                 say(f"AWS Terrarium elevation fetched ({t_meta.get('tilesFetched', 0)} tiles) in {time.perf_counter() - t_elev:.2f} s")
             active_tr_dir = root.parent / "terrain" / "active"
+            min_h_m = max(0.0, float(settings.get("min_height_m") or 0.0))
             t_summary = TR.process_and_save_terrain(
                 h_m, t_meta, active_tr_dir,
                 grid_res=160, smooth_sigma=1.4, exaggerate=1.0,
                 road_mask_path=alpha_path, carve_roads=True,
+                min_height_m=min_h_m,
             )
             if (active_tr_dir / "heightmap.png").is_file():
                 shutil.copy2(active_tr_dir / "heightmap.png", folder / "terrain_preview.png")
