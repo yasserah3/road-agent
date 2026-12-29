@@ -987,6 +987,12 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   const CO_FIELDS = ['coLeft', 'coRight', 'coTop', 'coBottom'];
   const coBounds = () => ({ left: +$('#coLeft').value, right: +$('#coRight').value, top: +$('#coTop').value, bottom: +$('#coBottom').value });
   const coFilled = () => CO_FIELDS.every(k => $('#' + k).value.trim() !== '');
+  const coMinTerrainH = () => Math.max(0, Number($('#coMinTerrainH')?.value) || 0);
+  const setCoBtnsDisabled = (disabled, terrainDisabled = disabled) => {
+    if($('#btnCoords')) $('#btnCoords').disabled = disabled;
+    if($('#btnCoordsRoads')) $('#btnCoordsRoads').disabled = disabled;
+    if($('#btnCoordsTerrain')) $('#btnCoordsTerrain').disabled = terrainDisabled;
+  };
   const fmtLen = m => m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`;
   let coEstTimer = null;
   function coEstimate(){
@@ -994,18 +1000,25 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     coEstTimer = setTimeout(async () => {
       try{ localStorage.setItem('rta.coords', JSON.stringify(Object.fromEntries(CO_FIELDS.map(k => [k, $('#' + k).value])))); }catch(_){}
       const el = $('#coEstimate');
-      if(!coFilled()){ el.className = 'note'; el.textContent = 'Decimal degrees, as in the OSM tool. Zoom 20: 0.136 m a pixel in Riyadh.'; $('#btnCoords').disabled = true; return; }
+      if(!coFilled()){ el.className = 'note'; el.textContent = 'Decimal degrees, as in the OSM tool. Zoom 20: 0.136 m a pixel in Riyadh.'; setCoBtnsDisabled(true, true); return; }
       try{
         const e = await api('/api/coords/estimate', { method:'POST', headers:{'Content-Type':'application/json'},
           body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value }) });
         el.className = e.ok ? 'note' : 'note bad';
         el.textContent = `${fmtLen(e.width_m)} × ${fmtLen(e.height_m)} · ${fmt(e.width_px)} × ${fmt(e.height_px)} px · ${e.mpp.toFixed(3)} m a pixel · ${fmt(e.tiles)} tiles a map`
           + (e.ok ? '' : `. This area will be split into download-safe patches: ${e.problems.join('; ')}.`);
-        $('#btnCoords').disabled = e.width_px<64 || e.height_px<64 || CO.running;
-      }catch(err){ el.className = 'note bad'; el.textContent = err.message; $('#btnCoords').disabled = true; }
+        const badRoads = e.width_px < 64 || e.height_px < 64 || CO.running;
+        setCoBtnsDisabled(badRoads, CO.running);
+      }catch(err){ el.className = 'note bad'; el.textContent = err.message; setCoBtnsDisabled(true, true); }
     }, 250);
   }
   CO_FIELDS.concat(['coZoom']).forEach(k => $('#' + k).addEventListener('input', coEstimate));
+  $('#coMinTerrainH')?.addEventListener('change', () => {
+    const v = coMinTerrainH();
+    try{ localStorage.setItem('rta.coMinTerrainH', String(v)); }catch(_){}
+    const trMin = document.getElementById('trMinHeight');
+    if(trMin) trMin.value = String(v);
+  });
   async function coSettings(save){
     try{
       const s = save ? await api('/api/coords/settings', { method:'POST', headers:{'Content-Type':'application/json'},
@@ -1040,6 +1053,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const hasTerrain = !!(area.terrain && typeof area.terrain === 'object');
     const hasSea = !!(area.sea && area.sea.water_px > 0) || !!(a.water_px > 0);
     $$('#coThumbs figure').forEach(f => {
+      f.hidden = false;
       if(f.dataset.k === 'street_low'){ f.hidden = !low; if(!low) return; $('figcaption', f).textContent = `Zoom ${a.streets_from}`; }
       if(f.dataset.k === 'sea'){ f.hidden = !hasSea; if(!hasSea) return; }
       if(f.dataset.k === 'terrain' || f.dataset.k === 'cliffs'){ f.hidden = !hasTerrain; if(!hasTerrain) return; }
@@ -1065,8 +1079,15 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   }
   window.rtaShowCoordsArea = coShowArea;
   $$('#coThumbs figure').forEach(f => f.addEventListener('click', async () => {
-    if(!CO.area) return;
-    const img = await loadImage(`${API}/api/coords/area/${CO.area.key}/${f.dataset.k}?v=${Date.now().toString(36)}`);
+    const k = f.dataset.k;
+    let src = '';
+    if(CO.area && CO.area.key){
+      src = `${API}/api/coords/area/${CO.area.key}/${k}?v=${Date.now().toString(36)}`;
+    } else if(k === 'terrain' || k === 'cliffs'){
+      src = `${API}/api/terrain/active/preview/${k === 'terrain' ? 'heightmap' : 'slope_cliffs'}?v=${Date.now().toString(36)}`;
+    }
+    if(!src) return;
+    const img = await loadImage(src);
     genVp.show(img, {
       satellite: 'Satellite',
       street: 'Street map',
@@ -1074,24 +1095,87 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       alpha: 'Alpha',
       check: 'Check: the alpha\'s edge and the OSM roads over the satellite',
       sea: 'Sea: detected ocean & coastal water mask (auto-generated in 3D)',
-      terrain: 'Terrain: AWS Terrarium elevation & contours',
+      terrain: 'Terrain: elevation & contours',
       cliffs: 'Cliffs & Slopes: Flat (green), Hills (amber), Mountain (orange), Cliffs >45° (red)',
-    }[f.dataset.k]);
+    }[k]);
   }));
-  async function coStart(){
+
+  async function coStartTerrain(){
     if(CO.running) return;
+    if(!coFilled()){ log('Coordinates: enter all four coordinates first.', 'bad'); return; }
+    const b = coBounds();
+    const minHeightM = coMinTerrainH();
+    const job = trackJob('Coordinates: generating terrain only (no road alpha)');
+    CO.running = true; setCoBtnsDisabled(true, true);
+    coBar(0.2, 'fetching terrain elevation map…');
+    const end = (ok, extra) => { job.done(ok, extra); CO.running = false; coEstimate(); };
+    try{
+      const r = await api('/api/terrain/fetch-aws', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bounds: [b.left, b.right, b.top, b.bottom],
+          zoom: 14,
+          smooth: 1.4,
+          exaggerate: 1.0,
+          carveRoads: false,
+          minHeightM,
+        }),
+      });
+      if(!r || !r.ok || !r.terrain) throw new Error(r?.detail || 'Terrain fetch failed');
+      const tr = r.terrain;
+      const st = tr.stats || {};
+      CO.area = null;
+      coBar(1, 'terrain ready');
+      const v = Date.now().toString(36);
+      $$('#coThumbs figure').forEach(f => {
+        const isTr = f.dataset.k === 'terrain' || f.dataset.k === 'cliffs';
+        f.hidden = !isTr;
+        if(!isTr) return;
+        const img = new Image();
+        img.src = `${API}/api/terrain/active/preview/${f.dataset.k === 'terrain' ? 'heightmap' : 'slope_cliffs'}?v=${v}`;
+        img.alt = f.dataset.k;
+        $('.thumb', f).innerHTML = '';
+        $('.thumb', f).appendChild(img);
+      });
+      $('#coThumbs').hidden = false;
+      $('#coNote').className = 'note';
+      $('#coNote').textContent = `Terrain only (no alpha): ${st.minElevM ?? 0}–${st.maxElevM ?? 0} m (Δ ${st.reliefM ?? 0} m · min height ${minHeightM} m · cliffs ${st.cliffPct ?? 0}%). Open the 3D tab to view or sculpt.`;
+      window.dispatchEvent(new CustomEvent('rta:terrain-updated', { detail: tr }));
+      log(`Coordinates: terrain generated (Δ ${st.reliefM ?? 0} m, min height cutoff ${minHeightM} m, no road alpha). Open the 3D tab to view.`, 'ok');
+      end(true, `Δ ${st.reliefM ?? 0} m`);
+    }catch(e){
+      coBar(0, e.message);
+      log('Generate Terrain: ' + e.message, 'bad');
+      end(false, e.message);
+    }
+  }
+
+  async function coStart(mode = 'whole_map'){
+    if(CO.running) return;
+    const isRoadsOnly = mode === 'roads_islands';
+    const minHeightM = isRoadsOnly ? 0 : coMinTerrainH();
     const s = await coSettings(true);
     const method = $('#coMethod') ? $('#coMethod').value : (s?.method || 'original');
     const estimate=await api('/api/coords/estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bounds:coBounds(),zoom:+$('#coZoom').value})});
     if(window.LargeRoadAreas && (!estimate.ok||window.LargeRoadAreas.activeRequested()))return window.LargeRoadAreas.coordinates(coBounds(),+$('#coZoom').value,method);
     if(!s || !s.downloader){ log('Coordinates: set the path of Universal Maps Downloader\'s downloader.exe first (Downloader and PBF).', 'bad'); $('#coFiles').open = true; return; }
-    const job = trackJob('Coordinates: downloading the maps and making the alpha');
-    CO.running = true; $('#btnCoords').disabled = true; $('#btnCoordsStop').hidden = false;
+    const jobLabel = isRoadsOnly
+      ? 'Coordinates: generating roads & islands (alpha, no terrain)'
+      : `Coordinates: generating whole map (roads, islands & terrain ≥ ${minHeightM} m)`;
+    const job = trackJob(jobLabel);
+    CO.running = true; setCoBtnsDisabled(true, true); $('#btnCoordsStop').hidden = false;
     coBar(0, 'starting…');
+    if(isRoadsOnly){
+      window.view3dControl?.terrain?.clear?.();
+    } else {
+      const autoChk = document.getElementById('trAutoApply');
+      if(autoChk) autoChk.checked = true;
+    }
     const end = (ok, extra) => { job.done(ok, extra); CO.running = false; CO.job = null; $('#btnCoordsStop').hidden = true; coEstimate(); };
     try{
       const r = await api('/api/coords/start', { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value, method, progress: job.id,
+        body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value, method, mode, min_height_m: minHeightM, progress: job.id,
           specialized_workers: specializedWorkersToggle.checked }) });
       CO.job = r.job;
       let seenLog = 0, lastStage = '';
@@ -1123,11 +1207,17 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         coBar(1, 'done');
         mask.img = await loadImage(API + mask.url);
         await coShowArea(area);
+        if(isRoadsOnly){
+          window.view3dControl?.terrain?.clear?.();
+          window.dispatchEvent(new CustomEvent('rta:terrain-updated', { detail: null }));
+        }
         $('#scale').value = +area.mpp.toFixed(4);
         $('#scale').dispatchEvent(new Event('change', { bubbles: true }));
         await useGenMask(mask);
         S.gen.coords = area;
-        log(`Coordinates: the alpha is the street mask (${fmt(area.width)} × ${fmt(area.height)} px, scale ${area.mpp.toFixed(4)} m a pixel): press Generate texture.`, 'ok');
+        log(isRoadsOnly
+          ? `Roads & Islands ready (${fmt(area.width)} × ${fmt(area.height)} px, flat / no terrain): press Generate texture.`
+          : `Whole Map ready (${fmt(area.width)} × ${fmt(area.height)} px, terrain min height ${minHeightM} m, auto-drape ON): press Generate texture.`, 'ok');
         end(true, `${fmt(area.width)} × ${fmt(area.height)} px`);
         if(st.result.analysis) satFollow(area.key);
         return;
@@ -1542,12 +1632,16 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
                     'Decals: green as the satellite saw them, amber by the rules (red tiles: under the threshold)'); }
     catch(e){ log('Placed decals: ' + e.message, 'bad'); }
   });
-  $('#btnCoords').addEventListener('click', coStart);
+  $('#btnCoordsTerrain')?.addEventListener('click', coStartTerrain);
+  $('#btnCoordsRoads')?.addEventListener('click', () => coStart('roads_islands'));
+  $('#btnCoords').addEventListener('click', () => coStart('whole_map'));
   $('#btnCoordsStop').addEventListener('click', () => { if(CO.job) api('/api/coords/cancel/' + CO.job, { method:'POST' }).catch(() => {}); });
   addEventListener('pagehide', () => { if(CO.job) try{ navigator.sendBeacon?.(API + '/api/coords/cancel/' + CO.job, '{}'); }catch(_){} });
   try{
     const saved = JSON.parse(localStorage.getItem('rta.coords') || '{}');
     CO_FIELDS.forEach(k => { if(saved[k] != null) $('#' + k).value = saved[k]; });
+    const savedMinH = localStorage.getItem('rta.coMinTerrainH');
+    if(savedMinH != null && $('#coMinTerrainH')) $('#coMinTerrainH').value = savedMinH;
   }catch(_){}
   coSettings(false).then(() => { let m = 'alpha'; try{ m = localStorage.getItem('rta.inputMode') || 'alpha'; }catch(_){} setInputMode(m); });
   genRow.addEventListener('click', () => S.gen.mask ? genVp.show(S.gen.mask.img, `Mask, ${S.gen.mask.width} × ${S.gen.mask.height}`) : loadGen());

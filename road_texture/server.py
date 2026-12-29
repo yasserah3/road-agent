@@ -2456,6 +2456,7 @@ async def terrain_sculpt(req: Request):
     ridge_sharpness = max(0.0, min(2.0, float(body.get("ridgeSharpness") or 0.0)))
     cragginess = max(0.0, min(2.0, float(body.get("cragginess") or 0.0)))
     terracing = max(0.0, min(1.0, float(body.get("terracing") or 0.0)))
+    min_height_override = body.get("minHeightM")
     grid_res = max(120, min(320, int(body.get("gridRes") or 160)))
     carve_roads = bool(body.get("carveRoads", True))
     road_mask = _latest_road_mask_path() if carve_roads else None
@@ -2463,6 +2464,7 @@ async def terrain_sculpt(req: Request):
     def _run():
         raw_h = np.load(raw_p)
         meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {"source": "active", "sourceLabel": "Active Terrain"}
+        min_h_val = max(0.0, float(min_height_override if min_height_override is not None else meta.get("minHeightM", 0.0)))
         return TR.process_and_save_terrain(
             raw_h, meta, d,
             grid_res=grid_res,
@@ -2478,6 +2480,7 @@ async def terrain_sculpt(req: Request):
             ridge_sharpness=ridge_sharpness,
             cragginess=cragginess,
             terracing=terracing,
+            min_height_m=min_h_val,
             save_raw=False,
         )
 
@@ -2503,6 +2506,7 @@ async def terrain_fetch_aws(req: Request):
     zoom = int(body.get("zoom") or 14)
     smooth = float(body.get("smooth") if body.get("smooth") is not None else 1.4)
     exaggerate = float(body.get("exaggerate") if body.get("exaggerate") is not None else 1.0)
+    min_height_m = max(0.0, float(body.get("minHeightM") or 0.0))
     carve_roads = bool(body.get("carveRoads", True))
     grid_res = max(48, min(256, int(body.get("gridRes") or 160)))
     width_override = body.get("widthM")
@@ -2519,6 +2523,7 @@ async def terrain_fetch_aws(req: Request):
             h_m, meta, _terrain_active_dir(),
             grid_res=grid_res, smooth_sigma=smooth, exaggerate=exaggerate,
             road_mask_path=road_mask, carve_roads=carve_roads,
+            min_height_m=min_height_m,
         )
 
     try:
@@ -6074,13 +6079,20 @@ def coords_start(payload: dict):
     s = CO.load_settings(COORDS)
     if payload.get("method") in ("original", "fast"):
         s["method"] = payload["method"]
+    mode = str(payload.get("mode") or "whole_map").strip().lower()
+    if mode == "roads_islands":
+        s["skip_active_terrain"] = True
+        terrain_clear_active()
+    else:
+        s["skip_active_terrain"] = False
+        s["min_height_m"] = max(0.0, float(payload.get("min_height_m") or 0.0))
     try:
         jid = CO.start(payload.get("bounds") or {}, payload.get("zoom", s.get("zoom", 20)), s, COORDS,
                        _coords_register, jid=str(payload["progress"])[:64] if payload.get("progress") else None,
                        specialized_workers=bool(payload.get("specialized_workers", False)))
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {"job": jid}
+    return {"job": jid, "mode": mode}
 
 
 @app.get("/api/coords/job/{jid}")
