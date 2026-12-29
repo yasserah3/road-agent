@@ -714,6 +714,13 @@ function sampleTerrainHeight(x, z){
 
 function rebuildTerrainMesh(){
   if(!scene) return null;
+  if(TERRAIN_3D.root){
+    for(const old of [...TERRAIN_3D.root.children]){
+      TERRAIN_3D.root.remove(old);
+      old.traverse?.(child => { child.geometry?.dispose?.(); });
+      old.material?.dispose?.();
+    }
+  }
   if(TERRAIN_3D.mesh){
     TERRAIN_3D.mesh.parent?.remove(TERRAIN_3D.mesh);
     TERRAIN_3D.mesh.traverse?.(child => { child.geometry?.dispose?.(); });
@@ -722,7 +729,11 @@ function rebuildTerrainMesh(){
     TERRAIN_3D.uniforms = null;
   }
   const g = TERRAIN_3D.grid;
-  if(!g || !g.heights?.length) { try{ draw(); }catch(_){} return null; }
+  if(!g || !g.heights?.length) {
+    try{ window.dispatchEvent(new CustomEvent('rta:terrain-3d-changed', { detail: { active: false } })); }catch(_){}
+    try{ draw(); }catch(_){}
+    return null;
+  }
   const cols = g.cols | 0, rows = g.rows | 0;
   const w = Math.max(10, Number(g.widthM) || 500);
   const d = Math.max(10, Number(g.depthM) || 500);
@@ -7025,7 +7036,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       accDirty = true;
       return { ok: true, active: !!TERRAIN_3D.mesh };
     },
-    setVisible: (v) => { TERRAIN_3D.visible=!!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible=TERRAIN_3D.visible; placeGround(); groundVis(); _syncSeaTerrainHeightField(); accDirty = true; try{fitShadow();}catch(_){} draw(); },
+    setVisible: (v) => { TERRAIN_3D.visible=!!v; if(TERRAIN_3D.mesh) TERRAIN_3D.mesh.visible=TERRAIN_3D.visible; placeGround(); groundVis(); _syncSeaTerrainHeightField(); accDirty = true; try{ window.dispatchEvent(new CustomEvent('rta:terrain-3d-changed', { detail: { active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible } })); }catch(_){} try{fitShadow();}catch(_){} draw(); },
     setScale: (s) => { TERRAIN_3D.scale = Math.max(0.1, Math.min(5, Number(s) || 1)); if(TERRAIN_3D.grid){ rebuildTerrainMesh(); accDirty = true; } },
     setCliffShading: (v) => { TERRAIN_3D.cliffShading = !!v; _syncTerrainUniforms(); accDirty = true; try{ draw(); }catch(_){} },
     setRockFacet: (v) => { TERRAIN_3D.rockFacet = Math.max(0, Math.min(1, Number(v) || 0)); _syncTerrainUniforms(); accDirty = true; try{ draw(); }catch(_){} },
@@ -7115,7 +7126,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       normalStrength: TERRAIN_3D.normalStrength,
       layers: TERRAIN_3D.layers.map(({ tex, norTex, orhTex, ...rest }) => ({ ...rest })),
     }),
-    snapObjects: (enable) => snapObjectsToTerrain(enable),
+    snapObjects: (enable) => { const n = snapObjectsToTerrain(enable); try{ window.dispatchEvent(new CustomEvent('rta:terrain-3d-changed', { detail: { active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible, snapped: TERRAIN_3D.snapped } })); }catch(_){} return n; },
     sampleHeight: (x, z) => sampleTerrainHeight(x, z),
     frame: () => {
       if(!TERRAIN_3D.mesh) return;
@@ -7127,7 +7138,26 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       TERRAIN_3D.grid = null;
       rebuildTerrainMesh();
     },
-    getState: () => ({ active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible, scale: TERRAIN_3D.scale, cliffShading: TERRAIN_3D.cliffShading, snapped: TERRAIN_3D.snapped, tiling: TERRAIN_3D.tiling }),
+    getState: () => {
+      const g = TERRAIN_3D.grid;
+      return {
+        active: !!TERRAIN_3D.mesh,
+        visible: TERRAIN_3D.visible,
+        scale: TERRAIN_3D.scale,
+        cliffShading: TERRAIN_3D.cliffShading,
+        snapped: TERRAIN_3D.snapped,
+        tiling: TERRAIN_3D.tiling,
+        offsetX: TERRAIN_3D.offsetX,
+        offsetZ: TERRAIN_3D.offsetZ,
+        reliefM: g ? (Number(g.reliefM) || 0) : 0,
+        widthM: g ? (Number(g.widthM) || 0) : 0,
+        depthM: g ? (Number(g.depthM) || 0) : 0,
+        cols: g ? (g.cols | 0) : 0,
+        rows: g ? (g.rows | 0) : 0,
+        cliffPct: g ? (Number(g.cliffPct) || 0) : 0,
+        minHeightM: g ? (Number(g.minHeightM) || 0) : 0,
+      };
+    },
   },
   getGpuRenderer: (() => {
     let cached = null;

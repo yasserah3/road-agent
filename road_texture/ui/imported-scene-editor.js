@@ -436,8 +436,22 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const layerWindow=createSceneLayerWindow({
   onSelect:(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();},
   onDeselect:(id)=>{layerWindow.deselect(id);selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();},
-  onFrame:frameLayer,
-  onVisibility:async(id,visible)=>{await setVisibilityFast([id],visible,[]);},
+  onFrame:id=>{
+   if(id==='__terrain_active__'||(Array.isArray(id)&&id.length===1&&id[0]==='__terrain_active__')){
+    window.view3dControl?.terrain?.frame?.();
+    return;
+   }
+   frameLayer(id);
+  },
+  onVisibility:async(id,visible)=>{
+   if(id==='__terrain_active__'){
+    window.view3dControl?.terrain?.setVisible?.(!!visible);
+    const chk=document.getElementById('trShow3d');if(chk)chk.checked=!!visible;
+    renderLayers();
+    return;
+   }
+   await setVisibilityFast([id],visible,[]);
+  },
   onFoliageVisibility:async(gid,visible)=>{await setVisibilityFast([],visible,[gid]);},
   onFoliageOptimize:async g=>{const entries=await plantEntries();const plant=entries.get(g.id);optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);},
   onConvertDynamic:layer=>{
@@ -534,17 +548,44 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    onSave:async cfg=>{await saveCharacterConfig(cfg);status('Saved character & animations ('+cfg.animations.length+' clip(s), '+cfg.animationTypes.length+' type(s)).');}
   });
  };
+ const makeTerrainLayer=()=>{
+  const st=window.view3dControl?.terrain?.getState?.();
+  if(!st||!st.active)return null;
+  const info=window.rtaTerrain?.getActive?.()||null;
+  const relief=Math.round(Number(st.reliefM)||0);
+  const label=info?.sourceLabel?`${info.sourceLabel} (Δ ${relief} m)`:`Generated Terrain (Δ ${relief} m)`;
+  return {
+   id:'__terrain_active__',
+   name:label,
+   role:'terrain',
+   object_group:'generated_terrain',
+   visible:st.visible!==false,
+   position:[Number(st.offsetX)||0,0,Number(st.offsetZ)||0],
+   rotation_x_deg:0,
+   rotation_deg:0,
+   rotation_z_deg:0,
+   scale:Number(st.scale)||1,
+   is_terrain_layer:true,
+   terrainState:st,
+   terrainInfo:info,
+  };
+ };
  function renderLayers(){
   renderPlants();levelsPanel?.render();
   const baseLayers=current?.layers||[];
   const hasChar=!!(characterLayerActivated||(current?.character&&Object.keys(current.character).length));
-  const layers=hasChar?[...baseLayers,makeCharacterLayer(current)]:baseLayers;
+  const terrainLayer=makeTerrainLayer();
+  const layers=[...baseLayers];
+  if(terrainLayer)layers.push(terrainLayer);
+  if(hasChar)layers.push(makeCharacterLayer(current));
   if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;
   layerWindow.setFoliage(current?.foliage||[]);
   layerWindow.setLayers(layers);
   const folCount=(current?.foliage||[]).length;
-  $('importedSceneLayerCount').textContent=baseLayers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+' · use Scene layers to select, hide or edit.';
+  $('importedSceneLayerCount').textContent=baseLayers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+(terrainLayer?' · 1 terrain':'')+' · use Scene layers to select, hide or edit.';
  }
+ window.addEventListener('rta:terrain-3d-changed',()=>renderLayers());
+ window.addEventListener('rta:terrain-updated',()=>setTimeout(()=>renderLayers(),150));
  function renderMultiInspector(layers,list){
   const card=document.createElement('details');card.open=true;
   const summary=document.createElement('summary');summary.textContent=`${layers.length} objects selected (Shift+click to toggle)`;card.append(summary);
@@ -665,6 +706,51 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   card.append(buttons);list.append(card);
  }
  function renderLayerInspector(layer,list){
+  if(layer.is_terrain_layer){
+   const st=window.view3dControl?.terrain?.getState?.()||layer.terrainState||{};
+   const card=document.createElement('details');card.open=true;card.dataset.layer=layer.id;
+   const summary=document.createElement('summary');summary.textContent=`${layer.name} · Terrain`;card.append(summary);
+   const info=document.createElement('p');info.className='note';info.style.margin='6px 0';
+   info.textContent=`Footprint: ${Math.round(st.widthM||0)} × ${Math.round(st.depthM||0)} m · Grid ${st.cols||0}×${st.rows||0} · Relief Δ ${Math.round(st.reliefM||0)} m · Cliffs ${st.cliffPct||0}%`+(st.minHeightM?` · Min height ${st.minHeightM} m`:'');
+   card.append(info);
+   const visWrap=document.createElement('label'),vis=document.createElement('input');vis.type='checkbox';vis.checked=st.visible!==false;
+   vis.onchange=()=>{
+    window.view3dControl?.terrain?.setVisible?.(vis.checked);
+    const chk=document.getElementById('trShow3d');if(chk)chk.checked=vis.checked;
+    renderLayers();
+   };
+   visWrap.append(vis,document.createTextNode(' Show 3D terrain mesh'));card.append(visWrap);
+   const scWrap=document.createElement('label');scWrap.style.cssText='display:flex;align-items:center;gap:8px;margin:6px 0;font-size:12px';
+   const scVal=document.createElement('b');scVal.textContent=`${Number(st.scale||1).toFixed(1)}×`;
+   const scInp=document.createElement('input');scInp.type='range';scInp.min='0.2';scInp.max='3.0';scInp.step='0.1';scInp.value=String(st.scale||1);scInp.style.flex='1';
+   scInp.oninput=()=>{
+    const v=Number(scInp.value)||1;
+    scVal.textContent=`${v.toFixed(1)}×`;
+    window.view3dControl?.terrain?.setScale?.(v);
+    const sInp=document.getElementById('trScale'),sLbl=document.getElementById('trScaleVal');
+    if(sInp)sInp.value=String(v);if(sLbl)sLbl.textContent=`${v.toFixed(1)}×`;
+   };
+   scWrap.append(document.createTextNode('Height scale'),scInp,scVal);card.append(scWrap);
+   const btns=document.createElement('div');btns.className='btn-row';
+   const mk=(lbl,fn,prim=false)=>{const b=document.createElement('button');b.className=prim?'btn primary':'btn secondary';b.textContent=lbl;b.onclick=fn;btns.append(b);return b;};
+   mk('Frame terrain',()=>window.view3dControl?.terrain?.frame?.(),true);
+   mk(st.snapped?'Restore Flat Y':'Drape Roads & Snap',()=>{
+    const next=!st.snapped;
+    window.view3dControl?.terrain?.snapObjects?.(next);
+    const sb=document.getElementById('trSnapObjs');
+    if(sb){sb.setAttribute('aria-pressed',String(next));sb.textContent=next?'Restore Flat Y':'Drape Roads & Snap';}
+    renderLayers();
+   });
+   mk('Remove terrain',async()=>{
+    try{await fetch('/api/terrain/active',{method:'DELETE'});}catch(_){}
+    window.view3dControl?.terrain?.clear?.();
+    await window.rtaTerrain?.refresh?.();
+    window.dispatchEvent(new CustomEvent('rta:terrain-updated',{detail:null}));
+    renderLayers();
+    status('Removed active terrain from 3D scene.');
+   });
+   card.append(btns);list.append(card);return;
+  }
   if(layer.is_character_indicator){
    const cfg=normalizeCharacterConfig(current?.character||layer.character);
    const card=document.createElement('details');card.open=true;card.dataset.layer=layer.id;

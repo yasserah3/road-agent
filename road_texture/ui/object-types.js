@@ -84,6 +84,18 @@ export const SYSTEM_TYPES = [
       ['character', 'Character'],
     ],
   },
+  {
+    id: 'terrain',
+    label: 'Terrains',
+    shortLabel: 'Terrain',
+    category: 'system',
+    scope: 'system',
+    builtin: true,
+    groups: [
+      ['generated_terrain', 'Generated Terrain'],
+      ['mountains', 'Mountains & Cliffs'],
+    ],
+  },
 ];
 
 export const DEFAULT_CLIENT_TYPES = [
