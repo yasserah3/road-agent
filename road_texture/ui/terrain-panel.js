@@ -37,10 +37,14 @@ const TERRAIN_CSS = `
 .tr-sl-row .tr-sl-h b{color:var(--ink);font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px}
 .tr-sl-row input[type=range]{width:100%;accent-color:var(--blue)}
 .tr-mat-list{display:flex;flex-direction:column;gap:7px;margin-top:6px}
-.tr-mat-card{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:7px 8px;display:flex;flex-direction:column;gap:5px}
+.tr-mat-card{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:7px 8px;display:flex;flex-direction:column;gap:5px;transition:opacity .15s}
+.tr-mat-card.off{opacity:.52}
 .tr-mat-h{display:flex;align-items:center;gap:6px;justify-content:space-between}
-.tr-mat-h label{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--ink);cursor:pointer}
-.tr-mat-h input[type=color]{width:24px;height:20px;border:1px solid var(--line);border-radius:4px;background:none;padding:0;cursor:pointer}
+.tr-mat-h label{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--ink);cursor:pointer;min-width:0}
+.tr-mat-role{font-size:9.5px;font-weight:600;padding:1px 5px;border-radius:3px;background:var(--panel);border:1px solid var(--line);color:var(--muted);text-transform:uppercase;letter-spacing:.03em;white-space:nowrap}
+.tr-stack-hint{font-size:10.5px;line-height:1.35;color:var(--muted);background:var(--field);border:1px solid var(--line);border-radius:5px;padding:5px 7px;margin:4px 0 6px}
+.tr-stack-hint b{color:var(--ink)}
+.tr-mat-h input[type=color]{width:24px;height:20px;border:1px solid var(--line);border-radius:4px;background:none;padding:0;cursor:pointer;flex:0 0 24px}
 .tr-mat-row{display:grid;grid-template-columns:1fr 1fr;gap:5px;align-items:center}
 .tr-mat-row select{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:3px 5px;font-size:11px;color:var(--ink);width:100%}
 .tr-tex-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:3px 6px;border-radius:4px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:10.5px;cursor:pointer}
@@ -240,16 +244,20 @@ function initTerrainPanel() {
           </div>
           <div style="font-size:11px;font-weight:600;color:var(--blue-ink);margin:8px 0 2px">Sharp Rock &amp; Mountain Ridges</div>
           <div class="tr-sl-row">
-            <div class="tr-sl-h"><span>Ridge Sharpness (Arêtes)</span><b id="trRidgeSharpVal">0%</b></div>
-            <input type="range" id="trRidgeSharp" min="0" max="100" step="5" value="0">
+            <div class="tr-sl-h"><span>Ridge Sharpness (Arêtes &amp; Spurs)</span><b id="trRidgeSharpVal">0%</b></div>
+            <input type="range" id="trRidgeSharp" min="0" max="200" step="5" value="0">
           </div>
           <div class="tr-sl-row">
             <div class="tr-sl-h"><span>Craggy Rock Detail</span><b id="trCragVal">0%</b></div>
-            <input type="range" id="trCrag" min="0" max="100" step="5" value="0">
+            <input type="range" id="trCrag" min="0" max="200" step="5" value="0">
           </div>
           <div class="tr-sl-row">
             <div class="tr-sl-h"><span>Rock Terracing / Ledges</span><b id="trTerraceVal">0%</b></div>
             <input type="range" id="trTerrace" min="0" max="100" step="5" value="0">
+          </div>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Rock Facet Shading (Sharp Edges)</span><b id="trRockFacetVal">0%</b></div>
+            <input type="range" id="trRockFacet" min="0" max="100" step="5" value="0">
           </div>
           <label class="tr-lbl" style="margin:6px 0 4px">Mesh Detail Resolution
             <select id="trGridRes">
@@ -281,7 +289,7 @@ function initTerrainPanel() {
             <input type="range" id="trThStr" min="0" max="150" step="5" value="55">
           </div>
           <div class="btn-row" style="margin-top:8px">
-            <button type="button" class="btn" id="trSharpPreset" title="Applies crisp rocky ridges, crags & high mesh detail like Jabal Uhud">Uhud Sharp Rock</button>
+            <button type="button" class="btn" id="trSharpPreset" title="Applies crisp rocky ridges, radial spurs, crags & angular rock facets like Jabal Uhud">Uhud Sharp Rock</button>
             <button type="button" class="btn secondary" id="trApplySculpt">Apply Now</button>
             <button type="button" class="btn secondary" id="trResetSculpt">Reset Raw</button>
           </div>
@@ -314,6 +322,9 @@ function initTerrainPanel() {
               <div class="tr-sl-h"><span>Normal Bump</span><b id="trNorStrVal">1.15×</b></div>
               <input type="range" id="trNorStr" min="0" max="2.5" step="0.05" value="1.15">
             </div>
+          </div>
+          <div class="tr-stack-hint">
+            <b>Layer Stack (Bottom → Top):</b> L1 Base → L2 Overlays L1 → L3 Overlays L1–L2 → L4 Top Overlay. Turn all 4 off for bare untextured clay.
           </div>
           <div class="tr-mat-list" id="trMatLayersHost"></div>
           <div class="tr-cc0-note">Built-in terrain PBR + Parallax maps (Diffuse, Normal, AO, Roughness, Height/ORH) — CC0 1.0 Public Domain (Poly Haven).</div>
@@ -397,6 +408,15 @@ function initTerrainPanel() {
   bindVal('trThStr', 'trThStrVal', v => `${v}%`);
   const gridResSel = panel.querySelector('#trGridRes');
   if (gridResSel) gridResSel.onchange = () => scheduleAutoSculpt(0);
+  const rockFacetInp = panel.querySelector('#trRockFacet');
+  const rockFacetVal = panel.querySelector('#trRockFacetVal');
+  if (rockFacetInp && rockFacetVal) {
+    rockFacetInp.oninput = () => {
+      const v = Number(rockFacetInp.value) || 0;
+      rockFacetVal.textContent = `${v}%`;
+      window.view3dControl?.terrain?.setRockFacet?.(v / 100.0);
+    };
+  }
 
   // --- Materials & Masks 4-layer PBR + Parallax UI ---
   const pushMaterialsTo3D = () => {
@@ -408,6 +428,7 @@ function initTerrainPanel() {
     });
   };
 
+  const LAYER_ROLES = ['Base', 'Overlay 2', 'Overlay 3', 'Top'];
   const renderMaterialLayers = () => {
     const host = panel.querySelector('#trMatLayersHost');
     if (!host) return;
@@ -430,9 +451,10 @@ function initTerrainPanel() {
       const packOpts = `<option value="" ${!packId ? 'selected' : ''}>Procedural / Color Only</option>` +
         CC0_TERRAIN_PACKS.map(p => `<option value="${esc(p.id)}" ${packId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
       return `
-      <div class="tr-mat-card" data-lidx="${idx}">
+      <div class="tr-mat-card ${L.enabled ? '' : 'off'}" data-lidx="${idx}">
         <div class="tr-mat-h">
           <label><input type="checkbox" class="tr-l-en" ${L.enabled ? 'checked' : ''}> L${idx + 1}: ${esc(L.name)}</label>
+          <span class="tr-mat-role">${LAYER_ROLES[idx] || `L${idx + 1}`}</span>
           <input type="color" class="tr-l-col" value="${esc(L.color || '#ffffff')}" title="Layer tint / albedo color">
         </div>
         <div class="tr-pack-row">
@@ -477,7 +499,11 @@ function initTerrainPanel() {
     host.querySelectorAll('.tr-mat-card').forEach(card => {
       const idx = Number(card.dataset.lidx);
       const L = matState.layers[idx];
-      card.querySelector('.tr-l-en').onchange = (e) => { L.enabled = e.target.checked; pushMaterialsTo3D(); };
+      card.querySelector('.tr-l-en').onchange = (e) => {
+        L.enabled = e.target.checked;
+        card.classList.toggle('off', !L.enabled);
+        pushMaterialsTo3D();
+      };
       card.querySelector('.tr-l-col').oninput = (e) => { L.color = e.target.value; pushMaterialsTo3D(); };
       card.querySelector('.tr-l-pack').onchange = async (e) => {
         L.materialId = e.target.value || '';
@@ -724,13 +750,16 @@ function initTerrainPanel() {
   const sharpPresetBtn = panel.querySelector('#trSharpPreset');
   if (sharpPresetBtn) {
     sharpPresetBtn.onclick = () => {
-      panel.querySelector('#trScSmooth').value = '0.4'; panel.querySelector('#trScSmoothVal').textContent = '0.4';
-      panel.querySelector('#trRidgeSharp').value = '65'; panel.querySelector('#trRidgeSharpVal').textContent = '65%';
-      panel.querySelector('#trCrag').value = '55'; panel.querySelector('#trCragVal').textContent = '55%';
+      panel.querySelector('#trScSmooth').value = '0.2'; panel.querySelector('#trScSmoothVal').textContent = '0.2';
+      panel.querySelector('#trRidgeSharp').value = '115'; panel.querySelector('#trRidgeSharpVal').textContent = '115%';
+      panel.querySelector('#trCrag').value = '110'; panel.querySelector('#trCragVal').textContent = '110%';
       panel.querySelector('#trTerrace').value = '25'; panel.querySelector('#trTerraceVal').textContent = '25%';
+      const rf = panel.querySelector('#trRockFacet'); if (rf) rf.value = '75';
+      const rfv = panel.querySelector('#trRockFacetVal'); if (rfv) rfv.textContent = '75%';
+      window.view3dControl?.terrain?.setRockFacet?.(0.75);
       const gr = panel.querySelector('#trGridRes'); if (gr) gr.value = '240';
-      panel.querySelector('#trHydIters').value = '20'; panel.querySelector('#trHydItersVal').textContent = '20';
-      panel.querySelector('#trThIters').value = '18'; panel.querySelector('#trThItersVal').textContent = '18';
+      panel.querySelector('#trHydIters').value = '22'; panel.querySelector('#trHydItersVal').textContent = '22';
+      panel.querySelector('#trThIters').value = '16'; panel.querySelector('#trThItersVal').textContent = '16';
       runSculpt(false);
     };
   }
@@ -741,6 +770,9 @@ function initTerrainPanel() {
     panel.querySelector('#trRidgeSharp').value = '0'; panel.querySelector('#trRidgeSharpVal').textContent = '0%';
     panel.querySelector('#trCrag').value = '0'; panel.querySelector('#trCragVal').textContent = '0%';
     panel.querySelector('#trTerrace').value = '0'; panel.querySelector('#trTerraceVal').textContent = '0%';
+    const rf = panel.querySelector('#trRockFacet'); if (rf) rf.value = '0';
+    const rfv = panel.querySelector('#trRockFacetVal'); if (rfv) rfv.textContent = '0%';
+    window.view3dControl?.terrain?.setRockFacet?.(0.0);
     const gr = panel.querySelector('#trGridRes'); if (gr) gr.value = '160';
     panel.querySelector('#trHydIters').value = '0'; panel.querySelector('#trHydItersVal').textContent = '0';
     panel.querySelector('#trThIters').value = '0'; panel.querySelector('#trThItersVal').textContent = '0';
