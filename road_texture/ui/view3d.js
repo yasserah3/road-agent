@@ -1291,18 +1291,74 @@ function _removeSkirts(root){
   const rm=[]; root.traverse(n=>{if(!n.userData?.rtaTerrain&&!n.userData?.rtaTerrainPerimeter&&n.userData?.rtaTerrainSkirt)rm.push(n);});
   for(const s of rm){s.removeFromParent();s.geometry?.dispose?.();if(s.material&&s.material!==TERRAIN_3D.mesh?.material)s.material.dispose?.();}
 }
+const _TERRAIN_BLEND_UNIFORM = { value: 0.0 };
+
+function _patchBlockMaterialForTerrain(mat){
+  if(!mat || mat.userData?._rtaBlockTerrainPatched) return;
+  mat.userData = mat.userData || {};
+  mat.userData._rtaBlockTerrainPatched = true;
+  mat.userData._rtaOrigTransparent = !!mat.transparent;
+  mat.userData._rtaOrigDepthWrite = mat.depthWrite !== false;
+  const prevCompile = mat.onBeforeCompile;
+  const prevKey = mat.customProgramCacheKey;
+  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|rta-block-terrain-blend-v1';
+  mat.onBeforeCompile = (shader, rdr) => {
+    if(prevCompile) prevCompile(shader, rdr);
+    shader.uniforms.uRtaTerrainBlend = _TERRAIN_BLEND_UNIFORM;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRtaBlkPos;\nvarying vec3 vRtaBlkNrm;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRtaBlkPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRtaBlkNrm = normalize(mat3(modelMatrix) * objectNormal);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uRtaTerrainBlend;
+        varying vec3 vRtaBlkPos;
+        varying vec3 vRtaBlkNrm;
+        float rtaBlkHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float rtaBlkNoise(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(rtaBlkHash(i), rtaBlkHash(i + vec2(1.0, 0.0)), f.x),
+                     mix(rtaBlkHash(i + vec2(0.0, 1.0)), rtaBlkHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        if(uRtaTerrainBlend > 0.5){
+          float blkSlope = sqrt(max(0.0, 1.0 - clamp(abs(vRtaBlkNrm.y), 0.0, 1.0) * clamp(abs(vRtaBlkNrm.y), 0.0, 1.0)));
+          float blkH = smoothstep(0.6, 5.5, vRtaBlkPos.y);
+          float blkS = smoothstep(0.09, 0.24, blkSlope);
+          float blkN = rtaBlkNoise(vRtaBlkPos.xz * 0.022) * 0.65 + rtaBlkNoise(vRtaBlkPos.xz * 0.075 + 4.1) * 0.35;
+          float baseMtn = max(blkH, blkS);
+          float mtnFade = clamp(baseMtn + (blkN - 0.5) * 0.42 * smoothstep(0.02, 0.35, baseMtn), 0.0, 1.0);
+          float keepA = 1.0 - mtnFade;
+          if(keepA < 0.02) discard;
+          gl_FragColor.a *= keepA;
+        }`);
+  };
+  mat.needsUpdate = true;
+}
+
 function _syncBlocksVisibilityForTerrain(root){
   if(!root) return;
   const useTerrain = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
+  _TERRAIN_BLEND_UNIFORM.value = useTerrain ? 1.0 : 0.0;
   root.traverse(n => {
     if(!n || !n.isMesh || n.userData?.rtaTerrain || n.userData?.rtaTerrainSkirt || n.userData?.rtaTerrainPerimeter) return;
     const isBlockFill = /^blocks?$/i.test(String(n.name || '')) || /^blocks?$/i.test(String(n.parent?.name || ''));
     if(!isBlockFill) return;
-    if(useTerrain){
-      if(n.visible){ n.userData._hiddenByTerrain = true; n.visible = false; }
-    } else if(n.userData._hiddenByTerrain){
-      n.visible = true;
-      delete n.userData._hiddenByTerrain;
+    if(n.userData._hiddenByTerrain){ n.visible = true; delete n.userData._hiddenByTerrain; }
+    const mats = Array.isArray(n.material) ? n.material : [n.material];
+    for(const m of mats){
+      if(!m) continue;
+      _patchBlockMaterialForTerrain(m);
+      const wantTrans = useTerrain ? true : !!m.userData._rtaOrigTransparent;
+      const wantDW = useTerrain ? false : m.userData._rtaOrigDepthWrite !== false;
+      if(m.transparent !== wantTrans || m.depthWrite !== wantDW){
+        m.transparent = wantTrans;
+        m.depthWrite = wantDW;
+        m.polygonOffset = useTerrain;
+        m.polygonOffsetFactor = useTerrain ? -1 : 0;
+        m.polygonOffsetUnits = useTerrain ? -1 : 0;
+        m.needsUpdate = true;
+      }
     }
   });
 }
@@ -1586,14 +1642,22 @@ function syncPatchFlatSeaCutout(){
     PATCHES.flatAlphaTex = null;
   }
   const terrainActive = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
+  const fu = PATCHES.flatUniforms;
+  if(fu){
+    fu.uFlatTerrainBlend.value = terrainActive ? 1.0 : 0.0;
+    fu.uFlatHasRoadMask.value = (terrainActive && PATCHES.roadMaskTex) ? 1.0 : 0.0;
+    fu.uFlatRoadMask.value = (terrainActive && PATCHES.roadMaskTex) ? PATCHES.roadMaskTex : _DUMMY_1X1_TEX;
+  }
   if(terrainActive && PATCHES.roadMaskTex){
-    // Cut out all non-road pale-beige background so only roads sit cleanly on the single PBR terrain
-    PATCHES.flatMat.alphaMap = PATCHES.roadMaskTex;
-    PATCHES.flatMat.alphaTest = 0.35;
-    PATCHES.flatMat.transparent = false;
+    // Smooth organic foothill blend: flat city islands + all roads stay opaque; mountain foothills feather into Terrain PBR rock
+    PATCHES.flatMat.alphaMap = null;
+    PATCHES.flatMat.alphaTest = 0.0;
+    PATCHES.flatMat.transparent = true;
+    PATCHES.flatMat.depthWrite = false;
     PATCHES.flatMat.needsUpdate = true;
     return;
   }
+  PATCHES.flatMat.depthWrite = true;
   if(SEA.show && seaDetection && seaDetection.mask && seaDetection.width && seaDetection.height && seaDetection.pixels > 0){
     const { width, height, mask } = seaDetection;
     const smooth = smoothBinarySeaMask(mask, width, height, 2);
@@ -2976,13 +3040,54 @@ async function startPatches(res, gid, early){
   const [Wm, Hm] = res.size_m, P = res.patch_m;
   const hugeMap=Wm*Hm>LARGE_MAP_DOTS_MAX_M2;
   PATCHES = { gid, plan: res.plan, base: res.base_sig, size: [Wm, Hm], items: new Map(), mats: new Map(), oldMats:new Set(), loading: 0,
-              flat: new THREE.Group(), flatMat: null, flatAlphaTex: null, roadMaskTex: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
+              flat: new THREE.Group(), flatMat: null, flatUniforms: null, flatAlphaTex: null, roadMaskTex: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
   PATCHES.flat.name = 'Map texture (far)';
   world.add(PATCHES.flat);
   // the flat map: every 1 km square of it, the texture's part on each (plain grey until
   // the picture is in: the view does not wait for it). Subdivided so it curves smoothly
-  // over mountains and cliffs whenever active terrain is present.
+  // over mountains and cliffs whenever active terrain is present, and organically blends
+  // flat city islands into the Terrain PBR rock at mountain foothills while keeping roads 100% crisp.
+  PATCHES.flatUniforms = {
+    uFlatTerrainBlend: { value: 0.0 },
+    uFlatHasRoadMask: { value: 0.0 },
+    uFlatRoadMask: { value: _DUMMY_1X1_TEX },
+  };
   PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  PATCHES.flatMat.customProgramCacheKey = () => 'rta-patch-flat-terrain-blend-v1';
+  PATCHES.flatMat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, PATCHES.flatUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRtaFlatPos;\nvarying vec3 vRtaFlatNrm;\nvarying vec2 vRtaFlatUv;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRtaFlatPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRtaFlatNrm = normalize(mat3(modelMatrix) * objectNormal);\nvRtaFlatUv = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uFlatTerrainBlend;
+        uniform float uFlatHasRoadMask;
+        uniform sampler2D uFlatRoadMask;
+        varying vec3 vRtaFlatPos;
+        varying vec3 vRtaFlatNrm;
+        varying vec2 vRtaFlatUv;
+        float rtaFlatHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float rtaFlatNoise(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(rtaFlatHash(i), rtaFlatHash(i + vec2(1.0, 0.0)), f.x),
+                     mix(rtaFlatHash(i + vec2(0.0, 1.0)), rtaFlatHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        if(uFlatTerrainBlend > 0.5){
+          float isRoad = uFlatHasRoadMask > 0.5 ? smoothstep(0.18, 0.55, texture2D(uFlatRoadMask, vRtaFlatUv).r) : 0.0;
+          float fSlope = sqrt(max(0.0, 1.0 - clamp(abs(vRtaFlatNrm.y), 0.0, 1.0) * clamp(abs(vRtaFlatNrm.y), 0.0, 1.0)));
+          float fH = smoothstep(0.6, 5.5, vRtaFlatPos.y);
+          float fS = smoothstep(0.09, 0.24, fSlope);
+          float fN = rtaFlatNoise(vRtaFlatPos.xz * 0.022) * 0.65 + rtaFlatNoise(vRtaFlatPos.xz * 0.075 + 4.1) * 0.35;
+          float baseMtn = max(fH, fS);
+          float mtnFade = clamp(baseMtn + (fN - 0.5) * 0.42 * smoothstep(0.02, 0.35, baseMtn), 0.0, 1.0);
+          float keepA = max(isRoad, 1.0 - mtnFade);
+          if(keepA < 0.02) discard;
+          gl_FragColor.a *= keepA;
+        }`);
+  };
   syncPatchFlatSeaCutout();
   if(SEA.show){
     if(!seaDetection && SEA.areaKey){
