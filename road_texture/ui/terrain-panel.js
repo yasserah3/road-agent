@@ -238,6 +238,26 @@ function initTerrainPanel() {
             <div class="tr-sl-h"><span>Bilateral Smooth</span><b id="trScSmoothVal">1.4</b></div>
             <input type="range" id="trScSmooth" min="0" max="5" step="0.2" value="1.4">
           </div>
+          <div style="font-size:11px;font-weight:600;color:var(--blue-ink);margin:8px 0 2px">Sharp Rock &amp; Mountain Ridges</div>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Ridge Sharpness (Arêtes)</span><b id="trRidgeSharpVal">0%</b></div>
+            <input type="range" id="trRidgeSharp" min="0" max="100" step="5" value="0">
+          </div>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Craggy Rock Detail</span><b id="trCragVal">0%</b></div>
+            <input type="range" id="trCrag" min="0" max="100" step="5" value="0">
+          </div>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Rock Terracing / Ledges</span><b id="trTerraceVal">0%</b></div>
+            <input type="range" id="trTerrace" min="0" max="100" step="5" value="0">
+          </div>
+          <label class="tr-lbl" style="margin:6px 0 4px">Mesh Detail Resolution
+            <select id="trGridRes">
+              <option value="160" selected>Standard (160×160 · Fast)</option>
+              <option value="240">High (240×240 · Sharp Ridges)</option>
+              <option value="320">Ultra (320×320 · Razor Crags)</option>
+            </select>
+          </label>
           <div style="font-size:11px;font-weight:600;color:var(--blue-ink);margin:8px 0 2px">Hydraulic Erosion (Water Channels &amp; Flow)</div>
           <div class="tr-sl-row">
             <div class="tr-sl-h"><span>Hydraulic Iterations</span><b id="trHydItersVal">28</b></div>
@@ -261,11 +281,12 @@ function initTerrainPanel() {
             <input type="range" id="trThStr" min="0" max="150" step="5" value="55">
           </div>
           <div class="btn-row" style="margin-top:8px">
-            <button type="button" class="btn" id="trApplySculpt">Apply Smooth &amp; Erosion</button>
+            <button type="button" class="btn" id="trSharpPreset" title="Applies crisp rocky ridges, crags & high mesh detail like Jabal Uhud">Uhud Sharp Rock</button>
+            <button type="button" class="btn secondary" id="trApplySculpt">Apply Now</button>
             <button type="button" class="btn secondary" id="trResetSculpt">Reset Raw</button>
           </div>
           <div style="font-size:10.5px;color:var(--muted);margin-top:6px">
-            Non-destructive: always sculpts from the original raw DEM and updates Flow &amp; Sediment masks for the Materials tab.
+            Auto-applies live on change. Non-destructive: always sculpts from the raw DEM while keeping flat valleys &amp; roads level.
           </div>
         </div>
 
@@ -342,19 +363,40 @@ function initTerrainPanel() {
     };
   });
 
-  // Live slider readouts for Sculpt & Erosion
+  // Live slider readouts + automatic debounced apply for Sculpt & Erosion
+  let sculptTimer = null, sculptBusy = false, sculptQueued = false;
+  const scheduleAutoSculpt = (delayMs = 260) => {
+    if (!window.view3dControl?.terrain?.getState?.()?.active) return;
+    if (sculptTimer) clearTimeout(sculptTimer);
+    sculptTimer = setTimeout(() => {
+      sculptTimer = null;
+      runSculpt(false);
+    }, delayMs);
+  };
   const bindVal = (id, outId, fmt) => {
     const inp = panel.querySelector('#' + id);
     const out = panel.querySelector('#' + outId);
     if (!inp || !out) return;
-    inp.oninput = () => { out.textContent = fmt(inp.value); };
+    inp.oninput = () => {
+      out.textContent = fmt(inp.value);
+      scheduleAutoSculpt(260);
+    };
+    inp.onchange = () => {
+      out.textContent = fmt(inp.value);
+      scheduleAutoSculpt(0);
+    };
   };
   bindVal('trScSmooth', 'trScSmoothVal', v => Number(v).toFixed(1));
+  bindVal('trRidgeSharp', 'trRidgeSharpVal', v => `${v}%`);
+  bindVal('trCrag', 'trCragVal', v => `${v}%`);
+  bindVal('trTerrace', 'trTerraceVal', v => `${v}%`);
   bindVal('trHydIters', 'trHydItersVal', v => String(v));
   bindVal('trHydStr', 'trHydStrVal', v => `${v}%`);
   bindVal('trThIters', 'trThItersVal', v => String(v));
   bindVal('trThAngle', 'trThAngleVal', v => `${v}°`);
   bindVal('trThStr', 'trThStrVal', v => `${v}%`);
+  const gridResSel = panel.querySelector('#trGridRes');
+  if (gridResSel) gridResSel.onchange = () => scheduleAutoSculpt(0);
 
   // --- Materials & Masks 4-layer PBR + Parallax UI ---
   const pushMaterialsTo3D = () => {
@@ -625,14 +667,20 @@ function initTerrainPanel() {
     };
   });
 
-  // Sculpt & Erosion actions
+  // Sculpt & Erosion actions (auto-applies when sliders change, coalescing overlapping requests)
   const runSculpt = async (resetRaw = false) => {
+    if (sculptTimer) { clearTimeout(sculptTimer); sculptTimer = null; }
+    if (sculptBusy) {
+      if (!resetRaw) { sculptQueued = true; return; }
+    }
+    sculptBusy = true;
     const btn = panel.querySelector('#trApplySculpt');
     if (btn) btn.disabled = true;
     setStatus(resetRaw ? 'Resetting terrain to raw DEM…' : 'Applying bilateral smooth & hydraulic/thermal erosion…');
     try {
       const payload = resetRaw ? {
         smooth: 0.0, hydraulicIters: 0, hydraulicStrength: 0, thermalIters: 0, thermalTalusDeg: 40, thermalStrength: 0,
+        ridgeSharpness: 0.0, cragginess: 0.0, terracing: 0.0, gridRes: 160,
         carveRoads: panel.querySelector('#trCarveRoads').checked,
       } : {
         smooth: Number(panel.querySelector('#trScSmooth').value) || 0,
@@ -641,6 +689,10 @@ function initTerrainPanel() {
         thermalIters: Number(panel.querySelector('#trThIters').value) || 0,
         thermalTalusDeg: Number(panel.querySelector('#trThAngle').value) || 40,
         thermalStrength: (Number(panel.querySelector('#trThStr').value) || 0) / 100.0,
+        ridgeSharpness: (Number(panel.querySelector('#trRidgeSharp')?.value) || 0) / 100.0,
+        cragginess: (Number(panel.querySelector('#trCrag')?.value) || 0) / 100.0,
+        terracing: (Number(panel.querySelector('#trTerrace')?.value) || 0) / 100.0,
+        gridRes: Number(panel.querySelector('#trGridRes')?.value) || 160,
         carveRoads: panel.querySelector('#trCarveRoads').checked,
       };
       const r = await fetch('/api/terrain/sculpt', {
@@ -654,18 +706,42 @@ function initTerrainPanel() {
       setStatus(
         resetRaw
           ? 'Reset terrain to original raw DEM.'
-          : `Erosion applied · Flow ${d.terrain.stats.flowPct}% · Sediment ${d.terrain.stats.sedimentPct}% · Max slope ${d.terrain.stats.maxSlopeDeg}°.`,
+          : `Terrain sculpted · Flow ${d.terrain.stats.flowPct}% · Sediment ${d.terrain.stats.sedimentPct}% · Max slope ${d.terrain.stats.maxSlopeDeg}°.`,
         'ok'
       );
     } catch (err) {
       setStatus(err.message || String(err), 'err');
     } finally {
+      sculptBusy = false;
       if (btn) btn.disabled = false;
+      if (sculptQueued) {
+        sculptQueued = false;
+        runSculpt(false);
+      }
     }
   };
   panel.querySelector('#trApplySculpt').onclick = () => runSculpt(false);
+  const sharpPresetBtn = panel.querySelector('#trSharpPreset');
+  if (sharpPresetBtn) {
+    sharpPresetBtn.onclick = () => {
+      panel.querySelector('#trScSmooth').value = '0.4'; panel.querySelector('#trScSmoothVal').textContent = '0.4';
+      panel.querySelector('#trRidgeSharp').value = '65'; panel.querySelector('#trRidgeSharpVal').textContent = '65%';
+      panel.querySelector('#trCrag').value = '55'; panel.querySelector('#trCragVal').textContent = '55%';
+      panel.querySelector('#trTerrace').value = '25'; panel.querySelector('#trTerraceVal').textContent = '25%';
+      const gr = panel.querySelector('#trGridRes'); if (gr) gr.value = '240';
+      panel.querySelector('#trHydIters').value = '20'; panel.querySelector('#trHydItersVal').textContent = '20';
+      panel.querySelector('#trThIters').value = '18'; panel.querySelector('#trThItersVal').textContent = '18';
+      runSculpt(false);
+    };
+  }
   panel.querySelector('#trResetSculpt').onclick = () => {
+    if (sculptTimer) { clearTimeout(sculptTimer); sculptTimer = null; }
+    sculptQueued = false;
     panel.querySelector('#trScSmooth').value = '0'; panel.querySelector('#trScSmoothVal').textContent = '0.0';
+    panel.querySelector('#trRidgeSharp').value = '0'; panel.querySelector('#trRidgeSharpVal').textContent = '0%';
+    panel.querySelector('#trCrag').value = '0'; panel.querySelector('#trCragVal').textContent = '0%';
+    panel.querySelector('#trTerrace').value = '0'; panel.querySelector('#trTerraceVal').textContent = '0%';
+    const gr = panel.querySelector('#trGridRes'); if (gr) gr.value = '160';
     panel.querySelector('#trHydIters').value = '0'; panel.querySelector('#trHydItersVal').textContent = '0';
     panel.querySelector('#trThIters').value = '0'; panel.querySelector('#trThItersVal').textContent = '0';
     runSculpt(true);
