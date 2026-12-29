@@ -228,12 +228,12 @@ if(!['sky','clear','haze','dust','fog','dense'].includes(WEATHER.mode)) WEATHER.
 WEATHER.density=THREE.MathUtils.clamp(Number.isFinite(+WEATHER.density)?+WEATHER.density:100,0,200);
 let weatherBaseFog = null;
 const WEATHER_PRESETS = {
-  sky:   { near: 4800, far: 36000, maxTerrainFog: 0.10 },
+  sky:   { near: 6000, far: 42000, maxTerrainFog: 0.04 },
   clear: { near: 0,    far: 0,     maxTerrainFog: 0.0  },
-  haze:  { near: 3200, far: 24000, maxTerrainFog: 0.18 },
-  dust:  { near: 1600, far: 14000, maxTerrainFog: 0.30, colour: 0xc8ad87 },
-  fog:   { near: 900,  far: 9000,  maxTerrainFog: 0.42, colour: 0xbac5cc },
-  dense: { near: 350,  far: 4200,  maxTerrainFog: 0.58, colour: 0xb8c2c9 },
+  haze:  { near: 3800, far: 28000, maxTerrainFog: 0.10 },
+  dust:  { near: 1800, far: 16000, maxTerrainFog: 0.24, colour: 0xc8ad87 },
+  fog:   { near: 900,  far: 9000,  maxTerrainFog: 0.36, colour: 0xbac5cc },
+  dense: { near: 350,  far: 4200,  maxTerrainFog: 0.52, colour: 0xb8c2c9 },
 };
 function safeSceneFogColor(rawColor, presetHex, exposure, maxExposedLum = 0.66, skyGain = 1.0){
   const exp = Math.max(Number(exposure) || 1, 1e-4);
@@ -777,8 +777,8 @@ function rebuildTerrainMesh(){
   _syncTerrainUniforms();
   applyWeatherFog();
 
-  const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.94, metalness:0.0, ior:1.32, envMapIntensity:0.42, specularIntensity:0.08, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
-  mat.customProgramCacheKey = () => 'rta-terrain-matte-v4';
+  const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.95, metalness:0.0, ior:1.32, envMapIntensity:0.18, specularIntensity:0.04, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
+  mat.customProgramCacheKey = () => 'rta-terrain-matte-v5';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -835,9 +835,12 @@ function rebuildTerrainMesh(){
           o.rgh = 0.90;
           o.h = 0.5;
           float sc = max(0.005, uGlobalTiling * tile * 0.028);
-          float rtaDistBlend = smoothstep(85.0, 820.0, length(cameraPosition - vRtaWorldPos));
+          float camDist = length(cameraPosition - vRtaWorldPos);
+          float rtaDistBlend = smoothstep(85.0, 820.0, camDist);
+          float rtaFarBlend = smoothstep(320.0, 2200.0, camDist);
           mat2 rtaMacroRot = mat2(0.82, -0.57, 0.57, 0.82);
           vec2 rtaMacroXZ = rtaMacroRot * (vRtaWorldPos.xz * sc * 0.16);
+          vec2 rtaFarXZ = mat2(0.61, 0.79, -0.79, 0.61) * (vRtaWorldPos.xz * sc * 0.032);
           float rtaMacro = rtaFbm(rtaMacroXZ * 2.4);
           vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
           if(hasTex > 0.5){
@@ -846,10 +849,11 @@ function rebuildTerrainMesh(){
             vec2 uvXZ = rtaParallaxUV(vRtaWorldPos.xz * sc, pDirXZ, orhTex, depth);
             vec3 tyNear = texture2D(tex, uvXZ).rgb;
             vec3 tyMacro = texture2D(tex, rtaMacroXZ).rgb;
-            vec3 ty = mix(tyNear, tyMacro, rtaDistBlend * 0.58) * (0.94 + 0.12 * rtaMacro);
+            vec3 tyFar = texture2D(tex, rtaFarXZ).rgb;
+            vec3 ty = mix(mix(tyNear, tyMacro, rtaDistBlend * 0.58), tyFar, rtaFarBlend * 0.55) * (0.90 + 0.20 * rtaMacro);
             vec3 nyNear = (hasPbr > 0.5) ? (texture2D(norTex, uvXZ).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
             vec3 nyMacro = (hasPbr > 0.5) ? (texture2D(norTex, rtaMacroXZ).xyz * 2.0 - 1.0) : nyNear;
-            vec3 ny = normalize(mix(nyNear, nyMacro, rtaDistBlend * 0.35));
+            vec3 ny = normalize(mix(nyNear, nyMacro, rtaDistBlend * 0.40));
             vec3 orhNear = (hasPbr > 0.5) ? texture2D(orhTex, uvXZ).rgb : vec3(1.0, 0.88, 0.5);
             vec3 orhMacro = (hasPbr > 0.5) ? texture2D(orhTex, rtaMacroXZ).rgb : orhNear;
             vec3 orhY = mix(orhNear, orhMacro, rtaDistBlend * 0.35);
@@ -863,15 +867,17 @@ function rebuildTerrainMesh(){
             // Dominant-axis triplanar side projection for steep cliffs (no vertical stretching, 2x faster)
             vec2 uvSide = (aw.x > aw.z) ? (vRtaWorldPos.zy * sc) : (vRtaWorldPos.xy * sc);
             vec2 uvSideMacro = rtaMacroRot * uvSide * 0.16;
+            vec2 uvSideFar = mat2(0.61, 0.79, -0.79, 0.61) * uvSide * 0.032;
             float sideW = clamp(1.0 - aw.y, 0.0, 1.0);
             vec3 tSideNear = texture2D(tex, uvSide).rgb;
             vec3 tSideMacro = texture2D(tex, uvSideMacro).rgb;
-            vec3 tSide = mix(tSideNear, tSideMacro, rtaDistBlend * 0.58) * (0.94 + 0.12 * rtaMacro);
+            vec3 tSideFar = texture2D(tex, uvSideFar).rgb;
+            vec3 tSide = mix(mix(tSideNear, tSideMacro, rtaDistBlend * 0.58), tSideFar, rtaFarBlend * 0.55) * (0.90 + 0.20 * rtaMacro);
             vec3 col = mix(ty, tSide, sideW);
             if(hasPbr > 0.5){
               vec3 nSideNear = texture2D(norTex, uvSide).xyz * 2.0 - 1.0;
               vec3 nSideMacro = texture2D(norTex, uvSideMacro).xyz * 2.0 - 1.0;
-              vec3 nSide = normalize(mix(nSideNear, nSideMacro, rtaDistBlend * 0.35));
+              vec3 nSide = normalize(mix(nSideNear, nSideMacro, rtaDistBlend * 0.40));
               vec3 orhSideNear = texture2D(orhTex, uvSide).rgb;
               vec3 orhSideMacro = texture2D(orhTex, uvSideMacro).rgb;
               vec3 orhSide = mix(orhSideNear, orhSideMacro, rtaDistBlend * 0.35);
@@ -945,20 +951,20 @@ function rebuildTerrainMesh(){
             float hw3 = clamp(w3 + (s3.h - hCur) * 0.35 * w3 * (1.0 - w3), 0.0, 1.0);
             col = mix(col, s3.col, hw3); nrm = mix(nrm, s3.nor, hw3); rgh = mix(rgh, s3.rgh, hw3);
           }
-          // Macro-scale geological breakup so distant mountains stay sculpted instead of blurring to flat mud
+          // Macro-scale geological breakup so distant mountains stay sculpted and solid instead of flat grey
           vec3 rtaGeoNrm = gl_FrontFacing ? normalize(vRtaWorldNrm) : -normalize(vRtaWorldNrm);
           float macroFar = smoothstep(80.0, 900.0, rtaDist);
           float macroN1 = rtaFbm(vRtaWorldPos.xz * 0.0022);
           float macroN2 = rtaFbm(vRtaWorldPos.xz * 0.00068 + vec2(17.3, -9.1));
-          float macroVar = mix(0.84, 1.14, macroN1 * 0.62 + macroN2 * 0.38);
+          float macroVar = mix(0.74, 1.18, macroN1 * 0.62 + macroN2 * 0.38);
           float slopeSin = sqrt(max(0.0, 1.0 - rtaGeoNrm.y * rtaGeoNrm.y));
           float strataBand = sin(vRtaWorldPos.y * 0.085 + macroN1 * 5.2 + macroN2 * 2.4);
-          float strataGain = mix(1.0, 0.84 + 0.16 * strataBand, smoothstep(0.12, 0.42, slopeSin));
+          float strataGain = mix(1.0, 0.78 + 0.22 * strataBand, smoothstep(0.10, 0.38, slopeSin));
           float elevTintT = clamp(vRtaMasks.x, 0.0, 1.0);
-          vec3 ridgeRockTint = mix(vec3(1.04, 0.99, 0.92), vec3(0.82, 0.76, 0.69), smoothstep(0.18, 0.78, elevTintT));
-          float creviceShade = mix(0.80, 1.06, clamp(0.52 + (rtaGeoNrm.y - 0.55) * 0.35 + (macroN1 - 0.5) * 0.28, 0.0, 1.0));
-          vec3 macroCol = col * mix(1.0, macroVar, 0.55 + 0.45 * macroFar) * strataGain * mix(vec3(1.0), ridgeRockTint, 0.48 + 0.35 * macroFar) * mix(1.0, creviceShade, 0.35 + 0.40 * macroFar);
-          float nrmGain = uNormalStrength * mix(1.0, 0.55, smoothstep(400.0, 3200.0, rtaDist));
+          vec3 ridgeRockTint = mix(vec3(1.04, 0.98, 0.90), vec3(0.70, 0.62, 0.54), smoothstep(0.14, 0.72, elevTintT));
+          float creviceShade = mix(0.76, 1.08, clamp(0.52 + (rtaGeoNrm.y - 0.55) * 0.35 + (macroN1 - 0.5) * 0.28, 0.0, 1.0));
+          vec3 macroCol = col * mix(1.0, macroVar, 0.60 + 0.40 * macroFar) * strataGain * mix(vec3(1.0), ridgeRockTint, 0.55 + 0.35 * macroFar) * mix(1.0, creviceShade, 0.40 + 0.40 * macroFar);
+          float nrmGain = uNormalStrength * mix(1.0, 0.60, smoothstep(400.0, 3200.0, rtaDist));
           diffuseColor.rgb = clamp(macroCol, vec3(0.0), vec3(2.0));
           rtaBlendNor = normalize(vec3(nrm.xy * nrmGain, max(0.28, nrm.z)));
           rtaBlendRgh = clamp(rgh, 0.85, 0.99);
@@ -977,7 +983,7 @@ function rebuildTerrainMesh(){
           normal = normalize((viewMatrix * vec4(rtaWorldPerturbed, 0.0)).xyz);
         }
       `)
-      .replace('#include <fog_fragment>', '\n#ifdef USE_FOG\n  #ifdef FOG_EXP2\n    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );\n  #else\n    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );\n  #endif\n  fogFactor *= exp(-max(0.0, vRtaWorldPos.y - 35.0) * 0.0011);\n  fogFactor = clamp(fogFactor, 0.0, uMaxFog);\n  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );\n#endif\n')
+      .replace('#include <fog_fragment>', '\n#ifdef USE_FOG\n  #ifdef FOG_EXP2\n    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );\n  #else\n    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );\n  #endif\n  fogFactor *= exp(-max(0.0, vRtaWorldPos.y - 10.0) * 0.0045);\n  fogFactor = clamp(fogFactor, 0.0, uMaxFog);\n  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );\n#endif\n')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n        gl_FragColor.a = 1.0;');
   };
 
