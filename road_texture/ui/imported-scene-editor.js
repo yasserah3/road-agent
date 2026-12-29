@@ -490,7 +490,11 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   onLevelRules,
   onStatus:status
  });
- $('openSceneLayers').onclick=()=>layerWindow.open();
+ $('openSceneLayers').onclick=()=>{
+  renderLayers();
+  layerWindow.open();
+  if(!makeTerrainLayer()) window.rtaTerrain?.refresh?.()?.then?.(()=>renderLayers());
+ };
  // the Interior window (ui/interior-editor.js): what the interior objects do in the unit walk
  const openInterior=(options)=>{if(!current){status('Open a scene first.');return;}import('./interior-editor.js').then(m=>m.openInteriorEditor(options)).catch(e=>status('The Interior window could not open: '+e.message));};
  $('openSceneInterior').onclick=()=>openInterior();
@@ -550,23 +554,24 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  };
  const makeTerrainLayer=()=>{
   const st=window.view3dControl?.terrain?.getState?.();
-  if(!st||!st.active)return null;
   const info=window.rtaTerrain?.getActive?.()||null;
-  const relief=Math.round(Number(st.reliefM)||0);
+  if((!st||!st.active)&&!info)return null;
+  const eff=st||{active:true,visible:true,scale:1,offsetX:0,offsetZ:0,reliefM:info?.stats?.reliefM||0,widthM:info?.widthM||0,depthM:info?.depthM||0,cols:info?.gridSize?.[0]||0,rows:info?.gridSize?.[1]||0,cliffPct:info?.stats?.cliffPct||0,minHeightM:info?.minHeightM||0};
+  const relief=Math.round(Number(eff.reliefM ?? info?.stats?.reliefM) || 0);
   const label=info?.sourceLabel?`${info.sourceLabel} (Δ ${relief} m)`:`Generated Terrain (Δ ${relief} m)`;
   return {
    id:'__terrain_active__',
    name:label,
    role:'terrain',
    object_group:'generated_terrain',
-   visible:st.visible!==false,
-   position:[Number(st.offsetX)||0,0,Number(st.offsetZ)||0],
+   visible:eff.visible!==false,
+   position:[Number(eff.offsetX)||0,0,Number(eff.offsetZ)||0],
    rotation_x_deg:0,
    rotation_deg:0,
    rotation_z_deg:0,
-   scale:Number(st.scale)||1,
+   scale:Number(eff.scale)||1,
    is_terrain_layer:true,
-   terrainState:st,
+   terrainState:eff,
    terrainInfo:info,
   };
  };
