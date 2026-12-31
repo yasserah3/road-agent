@@ -902,7 +902,11 @@ def plan(det, mpp, found, chosen, rules="simple", drive="right", edge_inset=None
             if math.hypot(j["cx"] - r["cx"], j["cy"] - r["cy"]) <= r["R"] + 2.0 / px:
                 rb = ri
         roles = ["equal"] * len(j["arms"])
-        through = _through_arms(dict(j, _shape=road_mask.shape), edges, cidx, px) if rb is None else []
+        # Only suppress through-highway markings at 3-arm T-junctions (minor side street);
+        # at 4+ arm crossroads and dual-carriageway intersections EVERY approach must stop and be marked.
+        real_arm_count = sum(1 for e in edges if e is not None)
+        through = (_through_arms(dict(j, _shape=road_mask.shape), edges, cidx, px)
+                   if (rb is None and real_arm_count <= 3) else [])
         if rb is not None:
             r = rbs[rb]
             ru = _unit(j["cx"] - r["cx"], j["cy"] - r["cy"])
@@ -960,10 +964,15 @@ def plan(det, mpp, found, chosen, rules="simple", drive="right", edge_inset=None
         if rb is None and poly is not None and not poly.is_empty:
             boxes.append({"j": ji, "poly": poly, "area_m2": area_m2, "big": big, "cross_m2": cross_m2,
                           "on_road": on_road, "through": bool(through)})
+        from app import decal_brain as DB
         for ai, (arm, e) in enumerate(zip(j["arms"], edges)):
             if e is None:
                 continue
             x, y, ox, oy, half = e
+            # Reject tiny dead-end bump stubs (< 10 m of contiguous asphalt) so road-edge
+            # bumps never receive fake crosswalks, stop bars, or arrows.
+            if DB.probe_arm_length_m(road_mask, x, y, ox, oy, px, max_check_m=14.0) < 10.0:
+                continue
             inf = info[ai]
             fr = inf["frame"]
             road_m = 2 * (fr[4] if fr else half) * px

@@ -479,7 +479,15 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None, decal_names=None, brai
                     h = w * aspect
                 setback = max(float(L["back_m"]), float(rule.get("setback_m", 0.0))) if brain_on else float(L["back_m"])
                 far = (setback + h / 2 + GAP_M) / mpp
-                make(li, ex + ox * far, ey + oy * far, -ox, -oy, w, h, "intersection", share=0.25, others=False)
+                px_c, py_c = ex + ox * far, ey + oy * far
+                if make(li, px_c, py_c, -ox, -oy, w, h, "intersection", share=0.25, others=False) is None:
+                    # If the arm narrows slightly at setback, clamp cleanly inside kerbs instead of dropping the arm
+                    w_fit = max(0.5, min(w, 2 * half * mpp - 2 * kerb_margin_m))
+                    if w_fit < w * 0.99:
+                        h_fit = w_fit * aspect
+                        far_fit = (setback + h_fit / 2 + GAP_M) / mpp
+                        make(li, ex + ox * far_fit, ey + oy * far_fit, -ox, -oy, w_fit, h_fit,
+                             "intersection", share=0.25, others=False)
 
     # ---- Place junction edge: beside the right (or left) kerb / centered in right driving lane, behind a crossing
     for li, (L, aspect, rng) in enumerate(ctx):
