@@ -1151,7 +1151,7 @@ function _isDrapeMesh(mesh){
   return false;
 }
 
-function _subdivideGeometryForTerrain(geom, mw, maxEdgeM = 8.0, maxPasses = 2, maxVerts = 60000){
+function _subdivideGeometryForTerrain(geom, mw, maxEdgeM = 16.0, maxPasses = 1, maxVerts = 16000){
   if(!geom || !geom.attributes?.position) return null;
   let src = geom.index ? geom.toNonIndexed() : geom.clone();
   let pos = src.attributes.position;
@@ -1186,7 +1186,7 @@ function _subdivideGeometryForTerrain(geom, mw, maxEdgeM = 8.0, maxPasses = 2, m
         const hc = sampleTerrainHeight(wc.x, wc.z);
         const hm = sampleTerrainHeight((wa.x + wb.x + wc.x) / 3, (wa.z + wb.z + wc.z) / 3);
         const span = Math.max(ha, hb, hc, hm) - Math.min(ha, hb, hc, hm);
-        if(span > 0.35) needSplit = true;
+        if(span > 0.85) needSplit = true;
       }
       if(!needSplit){
         outPos.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z);
@@ -1249,13 +1249,15 @@ function _drapeMeshVertices(mesh, enable){
     }
     const base = mesh.userData._preTerrainPos;
     const inv = mw.clone().invert();
+    const isBlockMesh = /^blocks?$/i.test(String(mesh.name || '')) || /^blocks?$/i.test(String(mesh.parent?.name || ''));
+    const baseLift = isBlockMesh ? 0.18 : 0.26;
     const v = new THREE.Vector3();
     for(let i = 0; i < pos.count; i++){
       v.set(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]).applyMatrix4(mw);
       const h = sampleTerrainHeight(v.x, v.z);
       const hX = sampleTerrainHeight(v.x+1,v.z)-sampleTerrainHeight(v.x-1,v.z);
       const hZ = sampleTerrainHeight(v.x,v.z+1)-sampleTerrainHeight(v.x,v.z-1);
-      v.y += h + 0.14 + Math.min(0.45, Math.hypot(hX,hZ)*0.04);
+      v.y += h + baseLift + Math.min(0.45, Math.hypot(hX,hZ)*0.04);
       v.applyMatrix4(inv);
       pos.setXYZ(i, v.x, v.y, v.z);
     }
@@ -1301,7 +1303,7 @@ function _patchBlockMaterialForTerrain(mat){
   mat.userData._rtaOrigDepthWrite = mat.depthWrite !== false;
   const prevCompile = mat.onBeforeCompile;
   const prevKey = mat.customProgramCacheKey;
-  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|rta-block-terrain-blend-v1';
+  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|rta-block-terrain-blend-v2';
   mat.onBeforeCompile = (shader, rdr) => {
     if(prevCompile) prevCompile(shader, rdr);
     shader.uniforms.uRtaTerrainBlend = _TERRAIN_BLEND_UNIFORM;
@@ -1320,17 +1322,17 @@ function _patchBlockMaterialForTerrain(mat){
           return mix(mix(rtaBlkHash(i), rtaBlkHash(i + vec2(1.0, 0.0)), f.x),
                      mix(rtaBlkHash(i + vec2(0.0, 1.0)), rtaBlkHash(i + vec2(1.0, 1.0)), f.x), f.y);
         }`)
-      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+      .replace('#include <color_fragment>', `#include <color_fragment>
         if(uRtaTerrainBlend > 0.5){
           float blkSlope = sqrt(max(0.0, 1.0 - clamp(abs(vRtaBlkNrm.y), 0.0, 1.0) * clamp(abs(vRtaBlkNrm.y), 0.0, 1.0)));
-          float blkH = smoothstep(0.6, 5.5, vRtaBlkPos.y);
-          float blkS = smoothstep(0.09, 0.24, blkSlope);
-          float blkN = rtaBlkNoise(vRtaBlkPos.xz * 0.022) * 0.65 + rtaBlkNoise(vRtaBlkPos.xz * 0.075 + 4.1) * 0.35;
-          float baseMtn = max(blkH, blkS);
-          float mtnFade = clamp(baseMtn + (blkN - 0.5) * 0.42 * smoothstep(0.02, 0.35, baseMtn), 0.0, 1.0);
+          float blkS = smoothstep(0.11, 0.28, blkSlope);
+          float blkH = smoothstep(22.0, 65.0, vRtaBlkPos.y);
+          float blkN = rtaBlkNoise(vRtaBlkPos.xz * 0.018) * 0.65 + rtaBlkNoise(vRtaBlkPos.xz * 0.065 + 4.1) * 0.35;
+          float baseMtn = max(blkS, blkH);
+          float mtnFade = clamp(baseMtn + (blkN - 0.5) * 0.38 * smoothstep(0.04, 0.40, baseMtn), 0.0, 1.0);
           float keepA = 1.0 - mtnFade;
-          if(keepA < 0.02) discard;
-          gl_FragColor.a *= keepA;
+          if(keepA < 0.03) discard;
+          diffuseColor.a *= keepA;
         }`);
   };
   mat.needsUpdate = true;
@@ -1345,6 +1347,15 @@ function _syncBlocksVisibilityForTerrain(root){
     const isBlockFill = /^blocks?$/i.test(String(n.name || '')) || /^blocks?$/i.test(String(n.parent?.name || ''));
     if(!isBlockFill) return;
     if(n.userData._hiddenByTerrain){ n.visible = true; delete n.userData._hiddenByTerrain; }
+    // Never cast shadows from ground-level Blocks onto the terrain mesh underneath (causes pitch-black Z-fight patches)
+    if(useTerrain){
+      if(n.userData._rtaOrigCastShadow === undefined) n.userData._rtaOrigCastShadow = !!n.castShadow;
+      n.castShadow = false;
+      n.renderOrder = 1;
+    } else if(n.userData._rtaOrigCastShadow !== undefined){
+      n.castShadow = n.userData._rtaOrigCastShadow;
+      n.renderOrder = 0;
+    }
     const mats = Array.isArray(n.material) ? n.material : [n.material];
     for(const m of mats){
       if(!m) continue;
@@ -1355,8 +1366,8 @@ function _syncBlocksVisibilityForTerrain(root){
         m.transparent = wantTrans;
         m.depthWrite = wantDW;
         m.polygonOffset = useTerrain;
-        m.polygonOffsetFactor = useTerrain ? -1 : 0;
-        m.polygonOffsetUnits = useTerrain ? -1 : 0;
+        m.polygonOffsetFactor = useTerrain ? -2 : 0;
+        m.polygonOffsetUnits = useTerrain ? -2 : 0;
         m.needsUpdate = true;
       }
     }
@@ -1377,7 +1388,7 @@ function _drapePatchFlatToTerrain(){
         const h = sampleTerrainHeight(x, z);
         const hX = sampleTerrainHeight(x + 2, z) - sampleTerrainHeight(x - 2, z);
         const hZ = sampleTerrainHeight(x, z + 2) - sampleTerrainHeight(x, z - 2);
-        pos.setY(i, h + 0.16 + Math.min(0.45, Math.hypot(hX, hZ) * 0.04));
+        pos.setY(i, h + 0.24 + Math.min(0.45, Math.hypot(hX, hZ) * 0.04));
       } else {
         pos.setY(i, -0.02);
       }
@@ -1642,22 +1653,17 @@ function syncPatchFlatSeaCutout(){
     PATCHES.flatAlphaTex = null;
   }
   const terrainActive = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
-  const fu = PATCHES.flatUniforms;
-  if(fu){
-    fu.uFlatTerrainBlend.value = terrainActive ? 1.0 : 0.0;
-    fu.uFlatHasRoadMask.value = (terrainActive && PATCHES.roadMaskTex) ? 1.0 : 0.0;
-    fu.uFlatRoadMask.value = (terrainActive && PATCHES.roadMaskTex) ? PATCHES.roadMaskTex : _DUMMY_1X1_TEX;
-  }
   if(terrainActive && PATCHES.roadMaskTex){
-    // Smooth organic foothill blend: flat city islands + all roads stay opaque; mountain foothills feather into Terrain PBR rock
-    PATCHES.flatMat.alphaMap = null;
-    PATCHES.flatMat.alphaTest = 0.0;
-    PATCHES.flatMat.transparent = true;
-    PATCHES.flatMat.depthWrite = false;
+    // Fast opaque alphaTest road-only cutout: eliminates pale-cream flat ground patches & full-screen transparent overdraw
+    PATCHES.flatMat.alphaMap = PATCHES.roadMaskTex;
+    PATCHES.flatMat.alphaTest = 0.35;
+    PATCHES.flatMat.transparent = false;
+    PATCHES.flatMat.depthWrite = true;
     PATCHES.flatMat.needsUpdate = true;
     return;
   }
   PATCHES.flatMat.depthWrite = true;
+  PATCHES.flatMat.transparent = false;
   if(SEA.show && seaDetection && seaDetection.mask && seaDetection.width && seaDetection.height && seaDetection.pixels > 0){
     const { width, height, mask } = seaDetection;
     const smooth = smoothBinarySeaMask(mask, width, height, 2);
@@ -3040,54 +3046,13 @@ async function startPatches(res, gid, early){
   const [Wm, Hm] = res.size_m, P = res.patch_m;
   const hugeMap=Wm*Hm>LARGE_MAP_DOTS_MAX_M2;
   PATCHES = { gid, plan: res.plan, base: res.base_sig, size: [Wm, Hm], items: new Map(), mats: new Map(), oldMats:new Set(), loading: 0,
-              flat: new THREE.Group(), flatMat: null, flatUniforms: null, flatAlphaTex: null, roadMaskTex: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
+              flat: new THREE.Group(), flatMat: null, flatAlphaTex: null, roadMaskTex: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
   PATCHES.flat.name = 'Map texture (far)';
   world.add(PATCHES.flat);
   // the flat map: every 1 km square of it, the texture's part on each (plain grey until
-  // the picture is in: the view does not wait for it). Subdivided so it curves smoothly
-  // over mountains and cliffs whenever active terrain is present, and organically blends
-  // flat city islands into the Terrain PBR rock at mountain foothills while keeping roads 100% crisp.
-  PATCHES.flatUniforms = {
-    uFlatTerrainBlend: { value: 0.0 },
-    uFlatHasRoadMask: { value: 0.0 },
-    uFlatRoadMask: { value: _DUMMY_1X1_TEX },
-  };
-  PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  PATCHES.flatMat.customProgramCacheKey = () => 'rta-patch-flat-terrain-blend-v1';
-  PATCHES.flatMat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, PATCHES.flatUniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRtaFlatPos;\nvarying vec3 vRtaFlatNrm;\nvarying vec2 vRtaFlatUv;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRtaFlatPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRtaFlatNrm = normalize(mat3(modelMatrix) * objectNormal);\nvRtaFlatUv = uv;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform float uFlatTerrainBlend;
-        uniform float uFlatHasRoadMask;
-        uniform sampler2D uFlatRoadMask;
-        varying vec3 vRtaFlatPos;
-        varying vec3 vRtaFlatNrm;
-        varying vec2 vRtaFlatUv;
-        float rtaFlatHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float rtaFlatNoise(vec2 p){
-          vec2 i = floor(p), f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(rtaFlatHash(i), rtaFlatHash(i + vec2(1.0, 0.0)), f.x),
-                     mix(rtaFlatHash(i + vec2(0.0, 1.0)), rtaFlatHash(i + vec2(1.0, 1.0)), f.x), f.y);
-        }`)
-      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
-        if(uFlatTerrainBlend > 0.5){
-          float isRoad = uFlatHasRoadMask > 0.5 ? smoothstep(0.18, 0.55, texture2D(uFlatRoadMask, vRtaFlatUv).r) : 0.0;
-          float fSlope = sqrt(max(0.0, 1.0 - clamp(abs(vRtaFlatNrm.y), 0.0, 1.0) * clamp(abs(vRtaFlatNrm.y), 0.0, 1.0)));
-          float fH = smoothstep(0.6, 5.5, vRtaFlatPos.y);
-          float fS = smoothstep(0.09, 0.24, fSlope);
-          float fN = rtaFlatNoise(vRtaFlatPos.xz * 0.022) * 0.65 + rtaFlatNoise(vRtaFlatPos.xz * 0.075 + 4.1) * 0.35;
-          float baseMtn = max(fH, fS);
-          float mtnFade = clamp(baseMtn + (fN - 0.5) * 0.42 * smoothstep(0.02, 0.35, baseMtn), 0.0, 1.0);
-          float keepA = max(isRoad, 1.0 - mtnFade);
-          if(keepA < 0.02) discard;
-          gl_FragColor.a *= keepA;
-        }`);
-  };
+  // the picture is in: the view does not wait for it). Subdivided lightly (~80 m grid) so
+  // roads curve smoothly over terrain with opaque alphaTest road cutout and high FPS.
+  PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   syncPatchFlatSeaCutout();
   if(SEA.show){
     if(!seaDetection && SEA.areaKey){
@@ -3119,8 +3084,8 @@ async function startPatches(res, gid, early){
   const nx = Math.ceil(Wm / P - 1e-9), nz = Math.ceil(Hm / P - 1e-9);
   for(let j = 0; j < nz; j++) for(let i = 0; i < nx; i++){
     const x0 = i * P - Wm / 2, z0 = j * P - Hm / 2, x1 = Math.min(Wm / 2, x0 + P), z1 = Math.min(Hm / 2, z0 + P);
-    const segX = Math.max(4, Math.min(28, Math.round((x1 - x0) / 40)));
-    const segZ = Math.max(4, Math.min(28, Math.round((z1 - z0) / 40)));
+    const segX = Math.max(4, Math.min(12, Math.round((x1 - x0) / 85)));
+    const segZ = Math.max(4, Math.min(12, Math.round((z1 - z0) / 85)));
     const pos = [], nrm = [], uv = [], idx = [];
     for(let gz = 0; gz <= segZ; gz++){
       const z = z0 + (z1 - z0) * (gz / segZ);
@@ -3145,6 +3110,7 @@ async function startPatches(res, gid, early){
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     const sq = new THREE.Mesh(geo, PATCHES.flatMat);
+    sq.castShadow = false;
     sq.receiveShadow = true;
     sq.name = `flat_${i}_${j}`;
     PATCHES.flat.add(sq);
