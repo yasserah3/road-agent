@@ -6401,19 +6401,49 @@ def enhance_alpha_endpoint(payload: dict):
                     street_rgb = np.array(sim.convert("RGB"))
             except Exception:
                 street_rgb = None
-        gj_p = area_dir / "roads.geojson"
-        if gj_p.is_file():
-            bounds_val = coords_meta.get("bounds")
-            if not bounds_val and (area_dir / "area.json").is_file():
-                try:
-                    bounds_val = json.loads((area_dir / "area.json").read_text(encoding="utf-8")).get("bounds")
-                except Exception:
-                    bounds_val = None
-            if bounds_val:
-                try:
-                    osm_polys_px = AE.osm_geojson_to_polylines_px(gj_p, bounds_val, (H, W))
-                except Exception:
-                    osm_polys_px = None
+        sel_ids = orig_meta.get("selected_street_ids")
+        src_mid = str(orig_meta.get("source_mask_id") or mask_id)
+        if sel_ids is not None:
+            sel_set = set(str(s) for s in sel_ids)
+            cached_st = (_ALPHA_SEL_CACHE.get(src_mid) or {}).get("streets")
+            if not cached_st and (area_dir / "roads.geojson").is_file():
+                bounds_val = coords_meta.get("bounds")
+                if not bounds_val and (area_dir / "area.json").is_file():
+                    try:
+                        bounds_val = json.loads((area_dir / "area.json").read_text(encoding="utf-8")).get("bounds")
+                    except Exception:
+                        bounds_val = None
+                if bounds_val:
+                    try:
+                        from app import alpha_selector as ASEL
+                        cached_st = ASEL._load_osm_streets(area_dir, bounds_val)
+                    except Exception:
+                        cached_st = None
+            if cached_st:
+                osm_polys_px = [
+                    {
+                        "highway": str(st.get("highway") or ""),
+                        "pts": [(float(p[0]) * (W - 1), float(p[1]) * (H - 1)) for p in seg],
+                    }
+                    for st in cached_st
+                    if str(st.get("id")) in sel_set
+                    for seg in (st.get("segments") or [])
+                    if len(seg) >= 2
+                ]
+        if osm_polys_px is None:
+            gj_p = area_dir / "roads.geojson"
+            if gj_p.is_file():
+                bounds_val = coords_meta.get("bounds")
+                if not bounds_val and (area_dir / "area.json").is_file():
+                    try:
+                        bounds_val = json.loads((area_dir / "area.json").read_text(encoding="utf-8")).get("bounds")
+                    except Exception:
+                        bounds_val = None
+                if bounds_val:
+                    try:
+                        osm_polys_px = AE.osm_geojson_to_polylines_px(gj_p, bounds_val, (H, W))
+                    except Exception:
+                        osm_polys_px = None
     wm_path = orig_meta.get("water_mask_path")
     water_mask = RB.load_water_mask_for_path(orig_path, (H, W), extra_paths=[wm_path] if wm_path else None)
 
