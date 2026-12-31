@@ -227,8 +227,8 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x28323e);
   const camera = new THREE.PerspectiveCamera(42, 1.3, 0.05, 500);
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   vpWrap.prepend(renderer.domElement);
@@ -250,23 +250,35 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
   let previewGroup = new THREE.Group();
   scene.add(previewGroup);
 
+  let rafId = 0;
+  let idleFrames = 0;
+  const requestRender = (frames = 20) => {
+    if (closed) return;
+    idleFrames = Math.max(idleFrames, frames);
+    if (!rafId) rafId = requestAnimationFrame(tick);
+  };
+  const tick = () => {
+    rafId = 0;
+    if (closed) return;
+    const moved = controls.update();
+    renderer.render(scene, camera);
+    if (moved || idleFrames > 1) {
+      idleFrames = Math.max(0, idleFrames - 1);
+      rafId = requestAnimationFrame(tick);
+    }
+  };
+  controls.addEventListener('change', () => requestRender(12));
+
   const resizeVp = () => {
     const w = Math.max(120, vpWrap.clientWidth || 360);
     const h = Math.max(120, vpWrap.clientHeight || 260);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+    requestRender(4);
   };
   const ro = new ResizeObserver(resizeVp);
   ro.observe(vpWrap);
-
-  let rafId = 0;
-  const tick = () => {
-    if (closed) return;
-    rafId = requestAnimationFrame(tick);
-    controls.update();
-    renderer.render(scene, camera);
-  };
 
   function framePreview(obj) {
     const box = new THREE.Box3().setFromObject(obj);
@@ -278,6 +290,7 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
     controls.target.copy(center);
     camera.position.set(center.x + maxDim * 1.15, center.y + maxDim * 0.72, center.z + maxDim * 1.35);
     controls.update();
+    requestRender(6);
   }
 
   function updateStatsPill() {
@@ -346,15 +359,25 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
     updateDynamicMaterialLut(THREE, masterMat, baked.uvNodes);
     updateStatsPill();
     drawAtlasPreview();
-    // Update modular texture node thumbnail if visible
+    requestRender(4);
+    // Update modular texture node thumbnail if visible (scaled down to 256px to avoid 2048px PNG stall)
     const modThumb = host.querySelector('[data-mod-tex-thumb]');
-    if (modThumb) modThumb.src = baked.canvas.toDataURL('image/png');
+    if (modThumb) {
+      const tc = document.createElement('canvas');
+      tc.width = 256; tc.height = 256;
+      tc.getContext('2d').drawImage(baked.canvas, 0, 0, 256, 256);
+      modThumb.src = tc.toDataURL('image/jpeg', 0.82);
+    }
   }
 
   async function rebuildBake(res) {
     resolution = Number(res) || 2048;
     $('[data-status]').textContent = `Baking ${resolution}×${resolution} modular atlas & unwrapping UVs…`;
-    if (masterMat) { masterMat.dispose(); masterMat = null; }
+    if (masterMat) {
+      masterMat.userData?.__rtaDynamicLut?.dispose?.();
+      masterMat.dispose();
+      masterMat = null;
+    }
     if (baked?.atlasTexture) baked.atlasTexture.dispose();
 
     workingRoot = sourceRootOriginal.clone(true);
@@ -384,6 +407,7 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
 
     await compositeCustomMapsOntoAtlas(baked.baseCanvas, baked.canvas, baked.atlasTexture, baked.uvNodes);
     updateDynamicMaterialLut(THREE, masterMat, baked.uvNodes);
+    requestRender(6);
 
     // Initialize default clean 3-column node positions
     nodePositions.clear();
@@ -864,7 +888,7 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
       {
         id: 'ext_metalness', title: 'RGB → Metalness', img: previews.metalness, x: 575, y: 470,
         controls: [
-          { key: 'metalnessThreshold', label: 'Threshold', min: 0.05, max: 0.98, step: 0.02 },
+          { key: 'metalnessThreshold', label: 'Threshold (1.0 = Off)', min: 0.05, max: 1.0, step: 0.01 },
           { key: 'metalnessSmooth', label: 'Smooth', min: 0.04, max: 0.5, step: 0.02 },
         ],
       },
@@ -896,6 +920,7 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
           ex[k] = inp.type === 'checkbox' ? inp.checked : Number(inp.value);
           if (inp.type === 'range' && inp.nextElementSibling) inp.nextElementSibling.textContent = Number(ex[k]).toFixed(2);
           updateDynamicMaterialLut(THREE, masterMat, baked.uvNodes);
+          requestRender(4);
           const fresh = renderRgbExtractionPreviews(baked.canvas, uvNode, 112);
           const mapKey = ext.id.replace('ext_', '');
           const imgEl = el.querySelector(`[data-ext-img="${ext.id}"]`);
@@ -934,6 +959,7 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
   $('[data-preview-mode]').onchange = e => {
     if (masterMat?.userData?.__rtaDynamicUniforms) {
       masterMat.userData.__rtaDynamicUniforms.uDynPreviewMode.value = Number(e.target.value) || 0;
+      requestRender(4);
     }
   };
 
@@ -1013,14 +1039,42 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
     }
   };
 
+  function disposeTree(obj) {
+    if (!obj) return;
+    obj.traverse?.(n => {
+      if (n.geometry) n.geometry.dispose?.();
+      const mats = Array.isArray(n.material) ? n.material : (n.material ? [n.material] : []);
+      for (const m of mats) {
+        if (!m || m === masterMat) continue;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap']) {
+          m[k]?.dispose?.();
+        }
+        m.dispose?.();
+      }
+    });
+  }
+
   function close() {
     if (closed) return;
     closed = true;
-    cancelAnimationFrame(rafId);
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     ro.disconnect();
-    if (masterMat) masterMat.dispose();
+    try { controls.dispose(); } catch {}
+    try { disposeTree(previewGroup); } catch {}
+    try { disposeTree(sourceRootOriginal); } catch {}
+    previewGroup.clear();
+    if (masterMat) {
+      masterMat.userData?.__rtaDynamicLut?.dispose?.();
+      masterMat.dispose();
+      masterMat = null;
+    }
     if (baked?.atlasTexture) baked.atlasTexture.dispose();
-    renderer.dispose();
+    if (baked?.canvas) { baked.canvas.width = 1; baked.canvas.height = 1; }
+    if (baked?.baseCanvas) { baked.baseCanvas.width = 1; baked.baseCanvas.height = 1; }
+    try { renderer.renderLists?.dispose?.(); } catch {}
+    try { renderer.dispose(); } catch {}
+    try { renderer.forceContextLoss(); } catch {}
+    try { renderer.domElement.remove(); } catch {}
     host.remove();
     if (activeStudio?.host === host) activeStudio = null;
   }

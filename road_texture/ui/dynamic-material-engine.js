@@ -43,7 +43,7 @@ export function defaultExtractionParams(matHints = {}) {
     aoRadius: matHints.aoRadius ?? 2.0,
     alphaThreshold: matHints.alphaThreshold ?? 0.0,
     alphaInvert: !!matHints.alphaInvert,
-    metalnessThreshold: matHints.metalnessThreshold ?? (matHints.metalness > 0.4 ? 0.35 : 0.78),
+    metalnessThreshold: matHints.metalnessThreshold ?? (matHints.metalness > 0.35 ? 0.35 : 1.0),
     metalnessSmooth: matHints.metalnessSmooth ?? 0.18,
   };
 }
@@ -263,7 +263,7 @@ function drawProceduralTile(ctx, x, y, w, h, slot) {
       ctx.fillStyle = 'rgba(15,8,4,0.28)';
       ctx.fillRect(x, py, w, Math.max(1, ph * 0.08));
     }
-  } else if (/metal|steel|iron|roof|frame|trim|shutter/.test(lname) || slot.metalness > 0.35) {
+  } else if (/metal|steel|iron|chrome|alum|frame|trim|shutter/.test(lname) || slot.metalness > 0.35) {
     for (let i = 0; i < 64; i++) {
       const py = y + (i / 64) * h;
       const alpha = 0.03 + rand(i * 7) * 0.06;
@@ -602,7 +602,7 @@ export function packUvNodesDataTexture(THREE, uvNodes, existingTex = null) {
     // col 1: extraction A
     setTexel(1, (ex.normalStrength ?? 1.25) / 4.0, (ex.normalRadius ?? 1.5) / 4.0, (ex.roughnessContrast ?? 1.15) / 3.0, ex.roughnessBias ?? 0.55);
     // col 2: extraction B
-    setTexel(2, ex.specularLevel ?? 0.52, (ex.aoStrength ?? 0.78) / 2.0, ex.alphaThreshold ?? 0.0, ex.metalnessThreshold ?? 0.78);
+    setTexel(2, ex.specularLevel ?? 0.52, (ex.aoStrength ?? 0.78) / 2.0, ex.alphaThreshold ?? 0.0, ex.metalnessThreshold ?? 1.0);
     // col 3: extraction C
     setTexel(3, ex.roughnessInvert ? 1 : 0, ex.alphaInvert ? 1 : 0, ex.metalnessSmooth ?? 0.18, (ex.aoRadius ?? 2.0) / 4.0);
 
@@ -656,11 +656,14 @@ export function packUvNodesDataTexture(THREE, uvNodes, existingTex = null) {
 // Create the SINGLE unified 1-Texture GPU PBR Material that extracts all 6 maps from RGB on the GPU
 export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { resolution = 2048 } = {}) {
   const lutTex = packUvNodesDataTexture(THREE, uvNodes);
+  const hasAttrs = Array.isArray(uvNodes) && uvNodes.some(n => (n.attributes || []).some(a => a && a.enabled !== false && a.channel !== 'tile_size'));
+  const hasAlphaCutout = Array.isArray(uvNodes) && uvNodes.some(n => ((n.extraction?.alphaThreshold ?? 0) > 0.01) || (n.attributes || []).some(a => a && a.enabled !== false && a.channel === 'alpha'));
   const uniforms = {
     uDynLut: { value: lutTex },
     uDynAtlasSize: { value: Number(resolution) || 2048 },
     uDynPreviewMode: { value: 0 }, // 0=Lit PBR, 1=BaseColor, 2=Normal, 3=Roughness, 4=Specular, 5=AO, 6=Alpha, 7=Metalness, 8=UV Atlas
     uDynHighlightNode: { value: -1 },
+    uDynHasAttrs: { value: hasAttrs ? 1.0 : 0.0 },
   };
 
   const mat = new THREE.MeshStandardMaterial({
@@ -670,7 +673,7 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
     metalness: 1.0,
     side: THREE.DoubleSide,
     transparent: false,
-    alphaTest: 0.05,
+    alphaTest: hasAlphaCutout ? 0.05 : 0.0,
   });
 
   mat.userData.__rtaDynamicUniforms = uniforms;
@@ -703,6 +706,7 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
         uniform float uDynAtlasSize;
         uniform int uDynPreviewMode;
         uniform int uDynHighlightNode;
+        uniform float uDynHasAttrs;
         varying float vDynNodeId;
         varying vec3 vDynWorldPos;
         varying vec3 vDynWorldNorm;
@@ -784,67 +788,67 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
 
         // 1) Normal extracted via Sobel luminance height gradient
         vec3 dynTanNormal = normalize(vec3((lL - lR) * dynNorStr * 2.4, (lD - lU) * dynNorStr * 2.4, 1.0));
-        vec4 attrNor = dynLut(vDynNodeId, 6.0);
-        if (attrNor.a > 0.5) {
-          float nMul = dynBlendF(dynNorStr / 4.0, attrNor.r, int(floor(attrNor.g * 10.0 + 0.5)), attrNor.b) * 4.0;
-          dynTanNormal = normalize(vec3((lL - lR) * nMul * 2.4, (lD - lU) * nMul * 2.4, 1.0));
-        }
-
         // 2) Roughness extracted from inverted luminance + micro-variance
         float lAvg = (lL + lR + lD + lU) * 0.25;
         float microVar = abs(l0 - lAvg) * 2.5;
         float baseRough = clamp((1.0 - l0) * 0.65 + microVar * 0.35, 0.0, 1.0);
         if (dynRoughInv > 0.5) baseRough = 1.0 - baseRough;
         float dynRough = clamp((baseRough - 0.5) * dynRoughCon + dynRoughBia, 0.06, 0.98);
-        vec4 attrRough = dynLut(vDynNodeId, 7.0);
-        if (attrRough.a > 0.5) {
-          dynRough = clamp(dynBlendF(dynRough, attrRough.r, int(floor(attrRough.g * 10.0 + 0.5)), attrRough.b), 0.04, 0.99);
-        }
-
         // 3) Specular extracted from bright dielectric highlights & cavity factor
         float dynSpec = clamp(dynSpecLvl * (0.65 + 0.55 * l0) * (1.0 - dynRough * 0.35), 0.0, 1.0);
-        vec4 attrSpec = dynLut(vDynNodeId, 8.0);
-        if (attrSpec.a > 0.5) {
-          dynSpec = clamp(dynBlendF(dynSpec, attrSpec.r, int(floor(attrSpec.g * 10.0 + 0.5)), attrSpec.b), 0.0, 1.0);
-        }
-
         // 4) Ambient Occlusion extracted from wider neighborhood cavity darkening
-        float lWide = (
-          dynLuma(texture2D(map, clamp(dynUv + vec2(-dynPx * dynAoRad * 2.0, -dynPx * dynAoRad * 2.0), dynMinUv, dynMaxUv)).rgb) +
-          dynLuma(texture2D(map, clamp(dynUv + vec2( dynPx * dynAoRad * 2.0,  dynPx * dynAoRad * 2.0), dynMinUv, dynMaxUv)).rgb) +
-          lL + lR + lD + lU
-        ) / 6.0;
-        float cavity = clamp(1.0 - max(0.0, lWide - l0) * 2.8 - (1.0 - l0) * 0.22, 0.0, 1.0);
-        float dynAO = clamp(mix(1.0, cavity, clamp(dynAoStr, 0.0, 1.0)), 0.12, 1.0);
-        vec4 attrAO = dynLut(vDynNodeId, 9.0);
-        if (attrAO.a > 0.5) {
-          dynAO = clamp(dynBlendF(dynAO, attrAO.r, int(floor(attrAO.g * 10.0 + 0.5)), attrAO.b), 0.05, 1.0);
+        float dynAO = 1.0;
+        if (dynAoStr > 0.01) {
+          float lWide = (
+            dynLuma(texture2D(map, clamp(dynUv + vec2(-dynPx * dynAoRad * 2.0, -dynPx * dynAoRad * 2.0), dynMinUv, dynMaxUv)).rgb) +
+            dynLuma(texture2D(map, clamp(dynUv + vec2( dynPx * dynAoRad * 2.0,  dynPx * dynAoRad * 2.0), dynMinUv, dynMaxUv)).rgb) +
+            lL + lR + lD + lU
+          ) / 6.0;
+          float cavity = clamp(1.0 - max(0.0, lWide - l0) * 2.8 - (1.0 - l0) * 0.22, 0.0, 1.0);
+          dynAO = clamp(mix(1.0, cavity, clamp(dynAoStr, 0.0, 1.0)), 0.12, 1.0);
         }
-
         // 5) Alpha Map extracted via threshold cutout
         float alphaSrc = dynAlphaInv > 0.5 ? (1.0 - l0) : l0;
         float dynAlpha = dynAlphaThr > 0.01 ? smoothstep(dynAlphaThr - 0.04, dynAlphaThr + 0.04, alphaSrc) : 1.0;
-        vec4 attrAlpha = dynLut(vDynNodeId, 10.0);
-        if (attrAlpha.a > 0.5) {
-          dynAlpha = clamp(dynBlendF(dynAlpha, attrAlpha.r, int(floor(attrAlpha.g * 10.0 + 0.5)), attrAlpha.b), 0.0, 1.0);
-        }
-
-        // 6) Metalness extracted from low-saturation bright metallic sheen
+        // 6) Metalness extracted from low-saturation bright metallic sheen (disabled when threshold >= 0.99 for dielectric materials like white concrete)
         float maxC = max(dynC0.r, max(dynC0.g, dynC0.b));
         float minC = min(dynC0.r, min(dynC0.g, dynC0.b));
         float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
         float metScore = l0 * (1.0 - sat * 0.65);
-        float dynMetal = smoothstep(dynMetThr - dynMetSm, dynMetThr + dynMetSm, metScore);
-        vec4 attrMet = dynLut(vDynNodeId, 11.0);
-        if (attrMet.a > 0.5) {
-          dynMetal = clamp(dynBlendF(dynMetal, attrMet.r, int(floor(attrMet.g * 10.0 + 0.5)), attrMet.b), 0.0, 1.0);
-        }
+        float dynMetal = (dynMetThr >= 0.99) ? 0.0 : smoothstep(dynMetThr - dynMetSm, dynMetThr + dynMetSm, metScore);
 
-        // 7) Base Color attribute override (Photoshop/Substance blend modes strictly on this UV Node!)
-        vec4 attrBC = dynLut(vDynNodeId, 4.0);
-        vec4 attrBCMeta = dynLut(vDynNodeId, 5.0);
-        if (attrBCMeta.g > 0.5) {
-          diffuseColor.rgb = dynBlendRGB(diffuseColor.rgb, attrBC.rgb, int(floor(attrBCMeta.r * 10.0 + 0.5)), attrBC.a);
+        // 7) Optional per-UV-Node attribute overrides (skip all 8 LUT texture fetches when no attributes exist)
+        if (uDynHasAttrs > 0.5) {
+          vec4 attrNor = dynLut(vDynNodeId, 6.0);
+          if (attrNor.a > 0.5) {
+            float nMul = dynBlendF(dynNorStr / 4.0, attrNor.r, int(floor(attrNor.g * 10.0 + 0.5)), attrNor.b) * 4.0;
+            dynTanNormal = normalize(vec3((lL - lR) * nMul * 2.4, (lD - lU) * nMul * 2.4, 1.0));
+          }
+          vec4 attrRough = dynLut(vDynNodeId, 7.0);
+          if (attrRough.a > 0.5) {
+            dynRough = clamp(dynBlendF(dynRough, attrRough.r, int(floor(attrRough.g * 10.0 + 0.5)), attrRough.b), 0.04, 0.99);
+          }
+          vec4 attrSpec = dynLut(vDynNodeId, 8.0);
+          if (attrSpec.a > 0.5) {
+            dynSpec = clamp(dynBlendF(dynSpec, attrSpec.r, int(floor(attrSpec.g * 10.0 + 0.5)), attrSpec.b), 0.0, 1.0);
+          }
+          vec4 attrAO = dynLut(vDynNodeId, 9.0);
+          if (attrAO.a > 0.5) {
+            dynAO = clamp(dynBlendF(dynAO, attrAO.r, int(floor(attrAO.g * 10.0 + 0.5)), attrAO.b), 0.05, 1.0);
+          }
+          vec4 attrAlpha = dynLut(vDynNodeId, 10.0);
+          if (attrAlpha.a > 0.5) {
+            dynAlpha = clamp(dynBlendF(dynAlpha, attrAlpha.r, int(floor(attrAlpha.g * 10.0 + 0.5)), attrAlpha.b), 0.0, 1.0);
+          }
+          vec4 attrMet = dynLut(vDynNodeId, 11.0);
+          if (attrMet.a > 0.5) {
+            dynMetal = clamp(dynBlendF(dynMetal, attrMet.r, int(floor(attrMet.g * 10.0 + 0.5)), attrMet.b), 0.0, 1.0);
+          }
+          vec4 attrBC = dynLut(vDynNodeId, 4.0);
+          vec4 attrBCMeta = dynLut(vDynNodeId, 5.0);
+          if (attrBCMeta.g > 0.5) {
+            diffuseColor.rgb = dynBlendRGB(diffuseColor.rgb, attrBC.rgb, int(floor(attrBCMeta.r * 10.0 + 0.5)), attrBC.a);
+          }
         }
         // Apply Specular boost gently to dielectric sheen & AO darkening
         diffuseColor.rgb *= mix(0.75, 1.0, dynAO) * mix(0.88, 1.14, dynSpec);
@@ -891,7 +895,7 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
       `);
   };
 
-  mat.customProgramCacheKey = () => 'rta_dynamic_modular_pbr_v1';
+  mat.customProgramCacheKey = () => 'rta_dynamic_modular_pbr_v2';
   return mat;
 }
 
@@ -899,6 +903,17 @@ export function updateDynamicMaterialLut(THREE, material, uvNodes) {
   const lut = material?.userData?.__rtaDynamicLut;
   if (!lut) return;
   packUvNodesDataTexture(THREE, uvNodes, lut);
+  const uniforms = material?.userData?.__rtaDynamicUniforms;
+  if (uniforms?.uDynHasAttrs) {
+    const hasAttrs = Array.isArray(uvNodes) && uvNodes.some(n => (n.attributes || []).some(a => a && a.enabled !== false && a.channel !== 'tile_size'));
+    uniforms.uDynHasAttrs.value = hasAttrs ? 1.0 : 0.0;
+  }
+  const hasAlphaCutout = Array.isArray(uvNodes) && uvNodes.some(n => ((n.extraction?.alphaThreshold ?? 0) > 0.01) || (n.attributes || []).some(a => a && a.enabled !== false && a.channel === 'alpha'));
+  const wantAlphaTest = hasAlphaCutout ? 0.05 : 0.0;
+  if (material.alphaTest !== wantAlphaTest) {
+    material.alphaTest = wantAlphaTest;
+    material.needsUpdate = true;
+  }
 }
 
 // Apply the single modular material to every mesh in the object root
@@ -994,9 +1009,10 @@ export function renderRgbExtractionPreviews(atlasCanvas, uvNode, thumbSize = 128
       const alb = b255(alVal);
       alpha.img.data[o] = alb; alpha.img.data[o + 1] = alb; alpha.img.data[o + 2] = alb; alpha.img.data[o + 3] = 255;
 
-      // Metalness
+      // Metalness (disabled when threshold >= 0.99 so white concrete/plaster stays dielectric)
       const mScore = l0 * (1 - sat[idx] * 0.65);
-      const mVal = smoothstep((ex.metalnessThreshold ?? 0.78) - (ex.metalnessSmooth ?? 0.18), (ex.metalnessThreshold ?? 0.78) + (ex.metalnessSmooth ?? 0.18), mScore);
+      const mThr = ex.metalnessThreshold ?? 1.0;
+      const mVal = mThr >= 0.99 ? 0.0 : smoothstep(mThr - (ex.metalnessSmooth ?? 0.18), mThr + (ex.metalnessSmooth ?? 0.18), mScore);
       const mb = b255(mVal);
       metalness.img.data[o] = mb; metalness.img.data[o + 1] = mb; metalness.img.data[o + 2] = mb; metalness.img.data[o + 3] = 255;
     }
