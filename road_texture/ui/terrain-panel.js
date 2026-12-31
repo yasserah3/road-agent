@@ -278,18 +278,13 @@ function initTerrainPanel() {
             <input type="range" id="trTerrace" min="0" max="100" step="5" value="0">
           </div>
           <div class="tr-sl-row">
-            <div class="tr-sl-h"><span>Rock Facet Shading (Sharp Edges)</span><b id="trRockFacetVal">0%</b></div>
+            <div class="tr-sl-h"><span>Micro-Erosion Detail (Per-Pixel)</span><b id="trRockFacetVal">0%</b></div>
             <input type="range" id="trRockFacet" min="0" max="100" step="5" value="0">
           </div>
-          <label class="tr-lbl" style="margin:6px 0 4px">Mesh Detail Resolution
-            <select id="trGridRes">
-              <option value="160" selected>Standard (160×160 · Fast)</option>
-              <option value="240">High (240×240 · Sharp Ridges)</option>
-              <option value="320">Ultra (320×320 · Razor Crags)</option>
-              <option value="384">World Creator (384×384 · Deep Gullies)</option>
-              <option value="448">Extreme (448×448 · Fine Fluting)</option>
-            </select>
-          </label>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Polygon Density (Low → High Poly)</span><b id="trGridResVal">160×160 (~51k tris)</b></div>
+            <input type="range" id="trGridRes" min="48" max="512" step="16" value="160">
+          </div>
           <div style="font-size:11px;font-weight:600;color:var(--blue-ink);margin:8px 0 2px">Hydraulic Erosion (Water Channels &amp; Flow)</div>
           <div class="tr-sl-row">
             <div class="tr-sl-h"><span>Hydraulic Iterations</span><b id="trHydItersVal">28</b></div>
@@ -436,8 +431,13 @@ function initTerrainPanel() {
   bindVal('trThStr', 'trThStrVal', v => `${v}%`);
   const erosionStyleSel = panel.querySelector('#trErosionStyle');
   if (erosionStyleSel) erosionStyleSel.onchange = () => scheduleAutoSculpt(0);
-  const gridResSel = panel.querySelector('#trGridRes');
-  if (gridResSel) gridResSel.onchange = () => scheduleAutoSculpt(0);
+  const fmtGridRes = (v) => {
+    const n = Math.max(48, Math.min(512, Number(v) || 160));
+    const trisK = Math.round((n * n * 2) / 1000);
+    const tier = n <= 96 ? 'Low Poly' : n <= 192 ? 'Medium' : n <= 320 ? 'High' : 'Ultra';
+    return `${n}×${n} (~${trisK}k tris · ${tier})`;
+  };
+  bindVal('trGridRes', 'trGridResVal', fmtGridRes);
   const rockFacetInp = panel.querySelector('#trRockFacet');
   const rockFacetVal = panel.querySelector('#trRockFacetVal');
   if (rockFacetInp && rockFacetVal) {
@@ -796,20 +796,20 @@ function initTerrainPanel() {
   if (wcPresetBtn) {
     wcPresetBtn.onclick = () => {
       setCtrl('trErosionStyle', 'sharp');
-      setCtrl('trScSmooth', 0.2, 'trScSmoothVal', '0.2');
-      setCtrl('trRidgeSharp', 130, 'trRidgeSharpVal', '130%');
-      setCtrl('trGullySharp', 145, 'trGullySharpVal', '145%');
-      setCtrl('trFlankFlute', 135, 'trFlankFluteVal', '135%');
-      setCtrl('trCliffSharp', 115, 'trCliffSharpVal', '115%');
-      setCtrl('trCrag', 85, 'trCragVal', '85%');
+      setCtrl('trScSmooth', 0.6, 'trScSmoothVal', '0.6');
+      setCtrl('trRidgeSharp', 65, 'trRidgeSharpVal', '65%');
+      setCtrl('trGullySharp', 85, 'trGullySharpVal', '85%');
+      setCtrl('trFlankFlute', 80, 'trFlankFluteVal', '80%');
+      setCtrl('trCliffSharp', 55, 'trCliffSharpVal', '55%');
+      setCtrl('trCrag', 30, 'trCragVal', '30%');
       setCtrl('trTerrace', 0, 'trTerraceVal', '0%');
-      setCtrl('trRockFacet', 65, 'trRockFacetVal', '65%');
-      window.view3dControl?.terrain?.setRockFacet?.(0.65);
-      setCtrl('trGridRes', 384);
-      setCtrl('trHydIters', 24, 'trHydItersVal', '24');
-      setCtrl('trHydStr', 65, 'trHydStrVal', '65%');
+      setCtrl('trRockFacet', 55, 'trRockFacetVal', '55%');
+      window.view3dControl?.terrain?.setRockFacet?.(0.55);
+      setCtrl('trGridRes', 384, 'trGridResVal', fmtGridRes(384));
+      setCtrl('trHydIters', 22, 'trHydItersVal', '22');
+      setCtrl('trHydStr', 55, 'trHydStrVal', '55%');
       setCtrl('trThIters', 10, 'trThItersVal', '10');
-      setCtrl('trThStr', 45, 'trThStrVal', '45%');
+      setCtrl('trThStr', 40, 'trThStrVal', '40%');
       runSculpt(false);
     };
   }
@@ -817,18 +817,18 @@ function initTerrainPanel() {
   if (sharpPresetBtn) {
     sharpPresetBtn.onclick = () => {
       setCtrl('trErosionStyle', 'sharp');
-      setCtrl('trScSmooth', 0.2, 'trScSmoothVal', '0.2');
-      setCtrl('trRidgeSharp', 115, 'trRidgeSharpVal', '115%');
-      setCtrl('trGullySharp', 85, 'trGullySharpVal', '85%');
-      setCtrl('trFlankFlute', 70, 'trFlankFluteVal', '70%');
-      setCtrl('trCliffSharp', 90, 'trCliffSharpVal', '90%');
-      setCtrl('trCrag', 110, 'trCragVal', '110%');
-      setCtrl('trTerrace', 25, 'trTerraceVal', '25%');
-      setCtrl('trRockFacet', 75, 'trRockFacetVal', '75%');
-      window.view3dControl?.terrain?.setRockFacet?.(0.75);
-      setCtrl('trGridRes', 240);
-      setCtrl('trHydIters', 22, 'trHydItersVal', '22');
-      setCtrl('trThIters', 16, 'trThItersVal', '16');
+      setCtrl('trScSmooth', 0.6, 'trScSmoothVal', '0.6');
+      setCtrl('trRidgeSharp', 60, 'trRidgeSharpVal', '60%');
+      setCtrl('trGullySharp', 60, 'trGullySharpVal', '60%');
+      setCtrl('trFlankFlute', 50, 'trFlankFluteVal', '50%');
+      setCtrl('trCliffSharp', 55, 'trCliffSharpVal', '55%');
+      setCtrl('trCrag', 45, 'trCragVal', '45%');
+      setCtrl('trTerrace', 20, 'trTerraceVal', '20%');
+      setCtrl('trRockFacet', 50, 'trRockFacetVal', '50%');
+      window.view3dControl?.terrain?.setRockFacet?.(0.50);
+      setCtrl('trGridRes', 320, 'trGridResVal', fmtGridRes(320));
+      setCtrl('trHydIters', 20, 'trHydItersVal', '20');
+      setCtrl('trThIters', 14, 'trThItersVal', '14');
       runSculpt(false);
     };
   }
@@ -845,7 +845,7 @@ function initTerrainPanel() {
     setCtrl('trTerrace', 0, 'trTerraceVal', '0%');
     setCtrl('trRockFacet', 0, 'trRockFacetVal', '0%');
     window.view3dControl?.terrain?.setRockFacet?.(0.0);
-    setCtrl('trGridRes', 160);
+    setCtrl('trGridRes', 160, 'trGridResVal', fmtGridRes(160));
     setCtrl('trHydIters', 0, 'trHydItersVal', '0');
     setCtrl('trThIters', 0, 'trThItersVal', '0');
     runSculpt(true);

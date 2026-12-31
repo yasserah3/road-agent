@@ -2513,7 +2513,7 @@ async def terrain_sculpt(req: Request):
     flank_fluting = max(0.0, min(2.0, float(body.get("flankFluting") or 0.0)))
     cliff_sharpness = max(0.0, min(2.0, float(body.get("cliffSharpness") or 0.0)))
     min_height_override = body.get("minHeightM")
-    grid_res = max(120, min(448, int(body.get("gridRes") or 160)))
+    grid_res = max(48, min(512, int(body.get("gridRes") or 160)))
     carve_roads = bool(body.get("carveRoads", True))
     road_mask = _latest_road_mask_path() if carve_roads else None
 
@@ -2568,7 +2568,7 @@ async def terrain_fetch_aws(req: Request):
     exaggerate = float(body.get("exaggerate") if body.get("exaggerate") is not None else 1.0)
     min_height_m = max(0.0, float(body.get("minHeightM") or 0.0))
     carve_roads = bool(body.get("carveRoads", True))
-    grid_res = max(48, min(256, int(body.get("gridRes") or 160)))
+    grid_res = max(48, min(512, int(body.get("gridRes") or 160)))
     width_override = body.get("widthM")
     depth_override = body.get("depthM")
     road_mask = _latest_road_mask_path() if carve_roads else None

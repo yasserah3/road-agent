@@ -798,7 +798,7 @@ function rebuildTerrainMesh(){
   applyWeatherFog();
 
   const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.95, metalness:0.0, ior:1.32, envMapIntensity:0.18, specularIntensity:0.04, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
-  mat.customProgramCacheKey = () => 'rta-terrain-matte-v8';
+  mat.customProgramCacheKey = () => 'rta-terrain-matte-v9';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -829,6 +829,13 @@ function rebuildTerrainMesh(){
         }
         float rtaFbm(vec2 p){
           return rtaNoise(p) * 0.68 + rtaNoise(p * 2.17 + 7.3) * 0.32;
+        }
+        float rtaRidgedMicro(vec2 p){
+          // Per-pixel 3-octave ridged micro-gully height (World Creator style, zero flat triangle facets)
+          float n1 = 1.0 - abs(2.0 * rtaNoise(p * 0.055) - 1.0);
+          float n2 = 1.0 - abs(2.0 * rtaNoise(mat2(0.8, -0.6, 0.6, 0.8) * (p * 0.13) + 11.4) - 1.0);
+          float n3 = 1.0 - abs(2.0 * rtaNoise(mat2(0.6, 0.8, -0.8, 0.6) * (p * 0.29) + 27.1) - 1.0);
+          return n1 * n1 * 0.54 + n2 * n2 * 0.30 + n3 * n3 * 0.16;
         }
         RtaSample rtaSampleLayer(vec3 baseCol, float tile, float hasTex, float hasPbr, sampler2D tex, sampler2D norTex, float isCliff){
           RtaSample o;
@@ -983,12 +990,18 @@ function rebuildTerrainMesh(){
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if(uUseMultiMat > 0.5){
           vec3 rtaN = gl_FrontFacing ? normalize(vRtaWorldNrm) : -normalize(vRtaWorldNrm);
-          // Optional crisp angular rock facet shading (like Jabal Uhud) via geometric triangle normal
+          // Per-pixel procedural ridged micro-gully normal (sub-pixel World Creator sharpness, never flat-shaded triangles)
           if(uRockFacet > 0.005){
-            vec3 geoN = normalize(cross(dFdx(vRtaWorldPos), dFdy(vRtaWorldPos)));
-            if(dot(geoN, rtaN) < 0.0) geoN = -geoN;
-            float slopeMask = smoothstep(0.06, 0.28, sqrt(max(0.0, 1.0 - rtaN.y * rtaN.y)));
-            rtaN = normalize(mix(rtaN, geoN, uRockFacet * slopeMask));
+            float slopeMask = smoothstep(0.08, 0.32, sqrt(max(0.0, 1.0 - rtaN.y * rtaN.y)));
+            if(slopeMask > 0.005){
+              float eps = 0.55;
+              float hC = rtaRidgedMicro(vRtaWorldPos.xz);
+              float hX = rtaRidgedMicro(vRtaWorldPos.xz + vec2(eps, 0.0));
+              float hZ = rtaRidgedMicro(vRtaWorldPos.xz + vec2(0.0, eps));
+              float gain = uRockFacet * slopeMask * 0.85;
+              vec3 microGrad = vec3((hC - hX) / eps, 0.0, (hC - hZ) / eps) * (gain * 4.5);
+              rtaN = normalize(rtaN + microGrad);
+            }
           }
           if(uNormalStrength > 0.001 && rtaTotalLayerW > 0.005){
             // Pole-free terrain tangent frame (using Z-up reference avoids hilltop discontinuity at slope < 8 deg)

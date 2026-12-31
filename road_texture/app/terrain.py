@@ -613,64 +613,77 @@ def sharpen_mountain_ridges(
     elev_w = elev_w * elev_w * (3.0 - 2.0 * elev_w)
     mtn_mask = np.clip(np.maximum(slope_w, elev_w * 0.70) * np.clip(elev_norm / 0.06, 0.0, 1.0), 0.0, 1.0)
 
-    # 1. Ridge Sharpness: knife-edge ridge spines + 4-octave ridged multifractal + radial flank spurs/gullies
+    # 1. Ridge Sharpness: crisp ridge spines + coherent 3-octave ridged multifractal + flank spurs
     if rs > 1e-4:
-        base_blur = _gaussian_blur_2d(h, sigma=3.5)
+        base_blur = _gaussian_blur_2d(h, sigma=max(2.5, min(rows, cols) / 60.0))
         detail = h - base_blur
-        # Accentuate positive crests into sharp angular mountain spines & deepen incised valleys
-        sharp_crest = np.where(detail > 0.0, np.power(np.maximum(detail, 0.0) + 1e-4, 0.82) * 1.85, detail * 1.35)
-        h += sharp_crest * (1.15 * rs) * mtn_mask
+        # Accentuate positive crests into crisp angular mountain spines without single-vertex spikes
+        sharp_crest = np.where(detail > 0.0, np.power(np.maximum(detail, 0.0) + 1e-4, 0.88) * 1.15, detail * 1.10)
+        h += sharp_crest * (0.55 * rs) * mtn_mask
 
-        # 4-octave ridged multifractal noise (1 - |2n - 1|)^2.4 creates razor-sharp arêtes
-        n1 = _value_noise_2d(rows, cols, rows / 16.0, cols / 16.0, seed=101)
-        n2 = _value_noise_2d(rows, cols, rows / 8.0, cols / 8.0, seed=203)
-        n3 = _value_noise_2d(rows, cols, rows / 4.0, cols / 4.0, seed=307)
-        n4 = _value_noise_2d(rows, cols, rows / 2.2, cols / 2.2, seed=353)
-        r1 = np.power(np.maximum(1.0 - np.abs(2.0 * n1 - 1.0), 0.0), 2.4)
-        r2 = np.power(np.maximum(1.0 - np.abs(2.0 * n2 - 1.0), 0.0), 2.4)
-        r3 = np.power(np.maximum(1.0 - np.abs(2.0 * n3 - 1.0), 0.0), 2.2)
-        r4 = np.power(np.maximum(1.0 - np.abs(2.0 * n4 - 1.0), 0.0), 2.0)
-        ridged = (r1 * 0.44 + r2 * 0.28 + r3 * 0.18 + r4 * 0.10) - 0.26
-        h += ridged * (relief * 0.20 * rs) * mtn_mask
+        # 3-octave ridged multifractal noise with wavelengths >= 6 grid cells (zero Nyquist aliasing)
+        n1 = _value_noise_2d(rows, cols, max(4.0, rows / 22.0), max(4.0, cols / 22.0), seed=101)
+        n2 = _value_noise_2d(rows, cols, max(6.0, rows / 12.0), max(6.0, cols / 12.0), seed=203)
+        n3 = _value_noise_2d(rows, cols, max(8.0, rows / 7.0), max(8.0, cols / 7.0), seed=307)
+        r1 = np.power(np.maximum(1.0 - np.abs(2.0 * n1 - 1.0), 0.0), 2.0)
+        r2 = np.power(np.maximum(1.0 - np.abs(2.0 * n2 - 1.0), 0.0), 2.0)
+        r3 = np.power(np.maximum(1.0 - np.abs(2.0 * n3 - 1.0), 0.0), 1.8)
+        ridged = (r1 * 0.50 + r2 * 0.32 + r3 * 0.18) - 0.30
+        h += ridged * (relief * 0.105 * rs) * mtn_mask
 
-        # Radial flank spurs & V-gullies (signature triangular buttresses of Jabal Uhud)
+        # Coherent radial flank spurs & V-gullies
         flank_w = slope_w * np.clip(elev_norm * 3.0, 0.0, 1.0) * (1.0 - 0.35 * np.clip((elev_norm - 0.78) / 0.22, 0.0, 1.0))
-        aspect = np.arctan2(gy, gx)
-        warp_ang = (_value_noise_2d(rows, cols, rows / 12.0, cols / 12.0, seed=419) - 0.5) * 2.4
-        spurs = 1.0 - np.abs(np.sin(aspect * 7.0 + warp_ang))
-        spurs = np.power(np.maximum(spurs, 0.0), 1.8) - 0.42
-        h += spurs * (relief * 0.095 * rs) * flank_w
+        h_s = _gaussian_blur_2d(h, sigma=max(2.0, min(rows, cols) / 75.0))
+        sgy, sgx = np.gradient(h_s, dz_m, dx_m)
+        aspect = np.arctan2(sgy, sgx)
+        warp_ang = (_value_noise_2d(rows, cols, max(4.0, rows / 16.0), max(4.0, cols / 16.0), seed=419) - 0.5) * 2.0
+        spurs = 1.0 - np.abs(np.sin(aspect * 6.0 + warp_ang))
+        spurs = np.power(np.maximum(spurs, 0.0), 1.6) - 0.42
+        h += spurs * (relief * 0.048 * rs) * flank_w
 
-    # 2. Craggy Rock Detail: high-frequency angular rock facets, fractured ribs & steep cliff gullies
+    # 2. Craggy Rock Detail: coherent angular rock ribs (minimum 6-cell wavelength to avoid jagged teeth)
     if cr > 1e-4:
-        steep_mask = np.clip((slope_deg - 6.0) / 14.0, 0.0, 1.0) * mtn_mask
-        c1 = _value_noise_2d(rows, cols, rows / 6.0, cols / 6.0, seed=409)
-        c2 = _value_noise_2d(rows, cols, rows / 3.0, cols / 3.0, seed=521)
-        c3 = _value_noise_2d(rows, cols, rows / 1.8, cols / 1.8, seed=601)
-        # Sharp V-crevice fracture pattern
-        crag = (
-            (1.0 - np.abs(2.0 * c1 - 1.0)) * 0.48
-            + (1.0 - np.abs(2.0 * c2 - 1.0)) * 0.34
-            + (1.0 - np.abs(2.0 * c3 - 1.0)) * 0.18
-        )
-        # Sharpen facets using sub-linear contrast around mid-level for jagged angular rock faces
+        steep_mask = np.clip((slope_deg - 7.0) / 14.0, 0.0, 1.0) * mtn_mask
+        c1 = _value_noise_2d(rows, cols, max(6.0, rows / 11.0), max(6.0, cols / 11.0), seed=409)
+        c2 = _value_noise_2d(rows, cols, max(8.0, rows / 6.5), max(8.0, cols / 6.5), seed=521)
+        crag = (1.0 - np.abs(2.0 * c1 - 1.0)) * 0.62 + (1.0 - np.abs(2.0 * c2 - 1.0)) * 0.38
         crag_signed = (crag - 0.5) * 2.0
-        crag_angular = np.sign(crag_signed) * np.power(np.abs(crag_signed) + 1e-4, 0.55)
-        h += crag_angular * (relief * 0.105 * cr) * steep_mask
+        crag_angular = np.sign(crag_signed) * np.power(np.abs(crag_signed) + 1e-4, 0.72)
+        h += crag_angular * (relief * 0.046 * cr) * steep_mask
 
     # 3. Rock Terracing / Stratified Ledges: noise-warped horizontal cliff benches
     if tr > 1e-4:
         steps = max(5.0, min(22.0, relief / 22.0))
-        warp = (_value_noise_2d(rows, cols, rows / 16.0, cols / 16.0, seed=613) - 0.5) * 0.65
+        warp = (_value_noise_2d(rows, cols, max(4.0, rows / 16.0), max(4.0, cols / 16.0), seed=613) - 0.5) * 0.65
         phase = ((h - h_min) / relief) * steps + warp
         floor_p = np.floor(phase)
         frac = phase - floor_p
-        # Steep cliff riser + flatter rocky bench
         bench = np.where(frac < 0.72, frac * 0.32, 0.2304 + (frac - 0.72) * (0.7696 / 0.28))
         h_terraced = h_min + ((floor_p + bench - warp) / steps) * relief
         h = h + (h_terraced - h) * (0.85 * tr) * mtn_mask
 
     return h.astype(np.float32)
+
+
+def _clamp_max_slope(h: np.ndarray, dx_m: float, dz_m: float, max_deg: float = 58.0, passes: int = 5) -> np.ndarray:
+    """Relax only impossible single-vertex needle spikes above max_deg while preserving crisp 30-56 deg ridges."""
+    arr = h.astype(np.float32, copy=True)
+    rows, cols = arr.shape
+    cell_m = max(0.5, (dx_m + dz_m) * 0.5)
+    max_dh = math.tan(math.radians(max_deg)) * cell_m
+    nbrs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    for _ in range(passes):
+        pad = np.pad(arr, 1, mode="edge")
+        delta = np.zeros_like(arr, dtype=np.float32)
+        for dy, dx in nbrs:
+            nb = pad[1 + dy : 1 + dy + rows, 1 + dx : 1 + dx + cols]
+            diff = arr - nb
+            excess_out = np.maximum(0.0, diff - max_dh) * 0.20
+            excess_in = np.maximum(0.0, (-diff) - max_dh) * 0.20
+            delta -= excess_out
+            delta += excess_in
+        arr += delta
+    return arr
 
 
 def sharp_ridged_erosion(
@@ -682,9 +695,9 @@ def sharp_ridged_erosion(
     cliff_sharpness: float = 0.0,
     erosion_style: str = "classic",
 ) -> tuple[np.ndarray, np.ndarray]:
-    """World Creator-style sharp ridged erosion: D8 dendritic V-gullies, knife-edge flank fluting ribs, and crisp cliff edges.
+    """World Creator-style sharp ridged erosion: D8 dendritic V-gullies, coherent flank fluting ribs, and crisp cliff edges.
 
-    Returns (sculpted_height_m, dendritic_flow_mask_0_1).
+    Every carved rib and V-gully spans multiple grid cells so mountains look smoothly sculpted (never low-poly spikes).
     Strictly masked by mountain slope & elevation so flat valleys and city roads stay untouched.
     """
     style = str(erosion_style or "classic").strip().lower()
@@ -692,15 +705,14 @@ def sharp_ridged_erosion(
     ff = max(0.0, min(2.0, float(flank_fluting or 0.0)))
     cs = max(0.0, min(2.0, float(cliff_sharpness or 0.0)))
 
-    # Style baselines: even if individual sliders are low, selecting Sharp / Badlands gives crisp results
     if style == "sharp":
-        gs = max(gs, 0.55)
-        ff = max(ff, 0.45)
-        cs = max(cs, 0.35)
+        gs = max(gs, 0.50)
+        ff = max(ff, 0.40)
+        cs = max(cs, 0.30)
     elif style == "badlands":
-        gs = max(gs, 0.85)
-        ff = max(ff, 0.85)
-        cs = max(cs, 0.65)
+        gs = max(gs, 0.75)
+        ff = max(ff, 0.75)
+        cs = max(cs, 0.55)
 
     h = height_m.astype(np.float32, copy=True)
     rows, cols = h.shape
@@ -724,12 +736,11 @@ def sharp_ridged_erosion(
     elev_w = elev_w * elev_w * (3.0 - 2.0 * elev_w)
     mtn_mask = np.clip(np.maximum(slope_w, elev_w * 0.72) * np.clip(elev_norm / 0.05, 0.0, 1.0), 0.0, 1.0)
 
-    # 1. Slope-Aligned Dendritic Flank Fluting (closely spaced parallel-to-branching sharp ribs & V-rills)
+    # 1. Slope-Aligned Dendritic Flank Fluting (coherent multi-cell ribs & V-rills radiating down both slopes)
     if ff > 1e-4:
-        h_macro = _gaussian_blur_2d(h, sigma=max(2.0, min(rows, cols) / 70.0))
+        h_macro = _gaussian_blur_2d(h, sigma=max(3.0, min(rows, cols) / 50.0))
         mgy, mgx = np.gradient(h_macro, dz_m, dx_m)
         gmag = np.hypot(mgx, mgy) + 1e-5
-        # Unit contour tangent perpendicular to slope direction
         tx = -mgy / gmag
         ty = mgx / gmag
 
@@ -738,40 +749,34 @@ def sharp_ridged_erosion(
         xn = (xx / max(1.0, cols - 1)) * aspect_ratio
         yn = yy / max(1.0, rows - 1)
 
-        # Contour coordinate u + downslope coordinate v
         u = xn * tx + yn * ty
         v = xn * (-ty) + yn * tx
 
-        # Multi-scale organic domain warp so ribs branch dendritically instead of forming straight stripes
-        w1 = (_value_noise_2d(rows, cols, rows / 14.0, cols / 14.0, seed=701) - 0.5) * 0.36
-        w2 = (_value_noise_2d(rows, cols, rows / 7.0, cols / 7.0, seed=809) - 0.5) * 0.18
-        w3 = (_value_noise_2d(rows, cols, rows / 3.8, cols / 3.8, seed=911) - 0.5) * 0.09
+        # Keep rib wavelengths >= 8 grid cells so every rib is cleanly resolved across multiple vertices
+        base_f = min(13.0, max(5.5, min(rows, cols) / 26.0))
+        w1 = (_value_noise_2d(rows, cols, max(4.0, rows / 18.0), max(4.0, cols / 18.0), seed=701) - 0.5) * 0.34
+        w2 = (_value_noise_2d(rows, cols, max(6.0, rows / 11.0), max(6.0, cols / 11.0), seed=809) - 0.5) * 0.18
 
-        # Sharp C0 triangular-crest / deep V-gully waveform across 3 scales
-        # (1 - |sin(phase)|)^p gives knife-edge crests separated by crisp V-incisions
-        p1 = (u * 19.0 + v * 1.8 + w1 * 7.5) * math.pi
-        p2 = (u * 36.0 - v * 2.4 + w2 * 10.0) * math.pi
-        p3 = (u * 64.0 + v * 3.1 + w3 * 12.0) * math.pi
-        rib1 = np.power(np.maximum(1.0 - np.abs(np.sin(p1)), 0.0), 1.65) - 0.42
-        rib2 = np.power(np.maximum(1.0 - np.abs(np.sin(p2)), 0.0), 1.50) - 0.42
-        rib3 = np.power(np.maximum(1.0 - np.abs(np.sin(p3)), 0.0), 1.35) - 0.42
+        p1 = (u * base_f + v * 1.4 + w1 * 5.5) * math.pi
+        p2 = (u * (base_f * 1.85) - v * 1.9 + w2 * 7.5) * math.pi
+        rib1 = np.power(np.maximum(1.0 - np.abs(np.sin(p1)), 0.0), 1.45) - 0.42
+        rib2 = np.power(np.maximum(1.0 - np.abs(np.sin(p2)), 0.0), 1.35) - 0.42
 
-        # Combine with downslope branching modulation so ribs fork & merge naturally
-        branch_mod = 0.65 + 0.55 * _value_noise_2d(rows, cols, rows / 10.0, cols / 10.0, seed=997)
-        flute = (rib1 * 0.52 + rib2 * 0.32 + rib3 * 0.16) * branch_mod
-        # Strongest on mountain flanks, tapering cleanly on flat valley floors
+        branch_mod = 0.65 + 0.55 * _value_noise_2d(rows, cols, max(4.0, rows / 14.0), max(4.0, cols / 14.0), seed=997)
+        flute = (rib1 * 0.64 + rib2 * 0.36) * branch_mod
         flank_w = np.clip((slope_deg - 5.0) / 14.0, 0.0, 1.0) * mtn_mask
-        style_boost = 1.25 if style == "badlands" else 1.0
-        h += flute * (relief * 0.072 * ff * style_boost) * flank_w
+        style_boost = 1.20 if style == "badlands" else 1.0
+        h += flute * (relief * 0.036 * ff * style_boost) * flank_w
 
-    # 2. Steepest-Descent (D8) Dendritic V-Gully Erosion + Interfluve Knife-Edge Pinching
+    # 2. Steepest-Descent (D8) Dendritic V-Gully Erosion (smoothly resolved V-walls, zero 1-px spikes)
     flow_accum_total = np.zeros((rows, cols), dtype=np.float32)
+    passes = 2
     if gs > 1e-4:
         nbrs_d8 = [
             (-1, 0, 1.0), (1, 0, 1.0), (0, -1, 1.0), (0, 1, 1.0),
             (-1, -1, 1.4142), (-1, 1, 1.4142), (1, -1, 1.4142), (1, 1, 1.4142),
         ]
-        passes = 3 if (style in ("sharp", "badlands") or gs >= 0.8) else 2
+        passes = 2
         for p_idx in range(passes):
             pad = np.pad(h, 1, mode="edge")
             drops = np.empty((8, rows, cols), dtype=np.float32)
@@ -782,14 +787,12 @@ def sharp_ridged_erosion(
             best_drop = np.max(drops, axis=0)
             has_down = best_drop > 1e-5
 
-            # Vectorized D8 runoff routing (100% to single steepest neighbor -> crisp branching channels)
             water = mtn_mask.astype(np.float32, copy=True)
             accum = water.copy()
             for _ in range(18):
                 next_w = np.zeros((rows, cols), dtype=np.float32)
                 for k, (dy, dx, _) in enumerate(nbrs_d8):
                     send = np.where((best_k == k) & has_down, water, 0.0)
-                    # Shift send by (dy, dx) into receiver cells
                     y_src0 = max(0, -dy)
                     y_src1 = rows - max(0, dy)
                     x_src0 = max(0, -dx)
@@ -805,51 +808,42 @@ def sharp_ridged_erosion(
             flow_accum_total += accum
             log_f = np.log1p(accum)
             f_scale = max(1e-4, float(np.percentile(log_f, 99.0)))
-            f_norm = np.clip(log_f / f_scale, 0.0, 1.35)
+            f_norm = np.clip(log_f / f_scale, 0.0, 1.25)
 
-            # Carve narrow V-shaped gullies along dendritic channels
+            # Carve coherent V-gullies: lightly blur the carved delta (sigma=0.8) so gully walls span 3-5 clean vertices
             gy_c, gx_c = np.gradient(h, dz_m, dx_m)
-            sl_c = np.clip(np.degrees(np.arctan(np.hypot(gx_c, gy_c))) / 32.0, 0.15, 1.25)
-            pass_w = (0.45 if passes == 3 else 0.60) * (1.0 - 0.15 * p_idx)
-            incise = np.power(f_norm, 0.78) * (relief * 0.045 * gs * pass_w) * mtn_mask * sl_c
-            h -= incise
+            sl_c = np.clip(np.degrees(np.arctan(np.hypot(gx_c, gy_c))) / 32.0, 0.15, 1.15)
+            pass_w = 0.55 if p_idx == 0 else 0.45
+            raw_incise = np.power(f_norm, 0.85) * (relief * 0.038 * gs * pass_w) * mtn_mask * sl_c
+            h -= _gaussian_blur_2d(raw_incise, sigma=0.85)
 
-            # Knife-edge interfluve pinching: sharpen crests between gullies into crisp triangular arêtes
-            pad4 = np.pad(h, 1, mode="edge")
-            avg4 = 0.25 * (
-                pad4[0:rows, 1:cols + 1] + pad4[2:rows + 2, 1:cols + 1] +
-                pad4[1:rows + 1, 0:cols] + pad4[1:rows + 1, 2:cols + 2]
-            )
-            diff4 = h - avg4
-            # Pinch positive crests upward & narrow V-bottoms downward
-            pinch_up = np.where(diff4 > 0.0, np.power(np.maximum(diff4, 0.0) + 1e-4, 0.80) * 0.42, 0.0)
-            pinch_dn = np.where(diff4 < 0.0, np.power(np.maximum(-diff4, 0.0) + 1e-4, 0.85) * 0.26, 0.0)
-            h += (pinch_up - pinch_dn) * (gs * pass_w) * mtn_mask
+            # Gentle interfluve crest definition (bounded so it never creates needle spikes)
+            h_loc = _gaussian_blur_2d(h, sigma=1.6)
+            diff_loc = h - h_loc
+            crest_lift = np.clip(diff_loc, -relief * 0.02, relief * 0.02)
+            h += crest_lift * (0.20 * gs * pass_w) * mtn_mask
 
-    # 3. Cliff Edge & Scarp Sharpness (chiseled upper cliff rims & angular rock facets)
+    # 3. Cliff Edge & Scarp Sharpness (crisp upper cliff rims & coherent rock ribs)
     if cs > 1e-4:
         gy2, gx2 = np.gradient(h, dz_m, dx_m)
         sl2 = np.degrees(np.arctan(np.hypot(gx2, gy2))).astype(np.float32)
-        cliff_w = np.clip((sl2 - 12.0) / 18.0, 0.0, 1.0)
+        cliff_w = np.clip((sl2 - 14.0) / 18.0, 0.0, 1.0)
         cliff_w = cliff_w * cliff_w * (3.0 - 2.0 * cliff_w) * mtn_mask
 
-        # Break-of-slope sharpening: turns rounded hilltops/shoulders into razor-sharp cliff rims
-        h_blur_c = _gaussian_blur_2d(h, sigma=2.0)
-        hp = h - h_blur_c
-        # Signed power contrast enhances angular edges without creating flat plateaus
-        hp_sharp = np.sign(hp) * np.power(np.abs(hp) + 1e-4, 0.65)
-        h += (hp_sharp - hp * 0.35) * (0.68 * cs) * np.maximum(cliff_w, mtn_mask * 0.35)
+        h_blur_c = _gaussian_blur_2d(h, sigma=2.8)
+        hp = np.clip(h - h_blur_c, -relief * 0.08, relief * 0.08)
+        hp_sharp = np.sign(hp) * np.power(np.abs(hp) + 1e-4, 0.78)
+        h += (hp_sharp - hp * 0.55) * (0.35 * cs) * np.maximum(cliff_w, mtn_mask * 0.25)
 
-        # Crisp fractured rock ribs on steep faces
-        f_rock = _value_noise_2d(rows, cols, rows / 4.2, cols / 4.2, seed=1103)
-        f_rock2 = _value_noise_2d(rows, cols, rows / 2.3, cols / 2.3, seed=1217)
-        facets = (1.0 - np.abs(2.0 * f_rock - 1.0)) * 0.62 + (1.0 - np.abs(2.0 * f_rock2 - 1.0)) * 0.38
-        facets_s = (facets - 0.5) * 2.0
-        facets_ang = np.sign(facets_s) * np.power(np.abs(facets_s) + 1e-4, 0.50)
-        h += facets_ang * (relief * 0.055 * cs) * cliff_w
+        f_rock = _value_noise_2d(rows, cols, max(6.0, rows / 10.0), max(6.0, cols / 10.0), seed=1103)
+        facets_s = ((1.0 - np.abs(2.0 * f_rock - 1.0)) - 0.5) * 2.0
+        facets_ang = np.sign(facets_s) * np.power(np.abs(facets_s) + 1e-4, 0.70)
+        h += facets_ang * (relief * 0.028 * cs) * cliff_w
+
+    # Anti-spike talus limiter: guarantees crisp 35-58 deg ridges with zero 80-deg needle pyramids
+    h = _clamp_max_slope(h, dx_m, dz_m, max_deg=58.0, passes=5)
 
     # Normalize dendritic flow mask for erosion preview & shader flow-channel coloring
-    # Subtract per-pixel rainfall baseline so only true incised V-gully channels stand out
     if flow_accum_total.max() > 0:
         excess_flow = np.maximum(0.0, flow_accum_total - float(passes) * 1.35)
         lf = np.log1p(excess_flow)
@@ -911,14 +905,14 @@ def process_and_save_terrain(
         np.save(out_dir / "raw_height.npy", raw_height_m.astype(np.float32))
         (out_dir / "raw_meta.json").write_text(json.dumps(meta_to_save, indent=2), encoding="utf-8")
 
-    # Resample to working grid (keep aspect ratio up to grid_res on longest side)
-    grid_res = max(96, min(448, int(grid_res or 160)))
+    # Resample to working grid (keep aspect ratio; 48 = Low Poly, 512 = Ultra High Detail)
+    grid_res = max(48, min(512, int(grid_res or 160)))
     if width_m >= depth_m:
         cols = int(grid_res)
-        rows = max(32, int(round(grid_res * (depth_m / width_m))))
+        rows = max(24, int(round(grid_res * (depth_m / width_m))))
     else:
         rows = int(grid_res)
-        cols = max(32, int(round(grid_res * (width_m / depth_m))))
+        cols = max(24, int(round(grid_res * (width_m / depth_m))))
 
     h = _resample_2d(raw_height_m, cols, rows)
     if smooth_sigma and float(smooth_sigma) > 0:
