@@ -525,7 +525,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       tx = mx - (mx - tx)*(ns/s); ty = my - (my - ty)*(ns/s); s = ns; apply();
     }, { passive:false });
     root.addEventListener('pointerdown', e => {
-      if(!has || e.target.closest('.vp-tools')) return;
+      if(!has || e.target.closest('.vp-tools') || root.dataset.panBlock === '1') return;
       drag = { x:e.clientX, y:e.clientY, tx, ty }; moved = false;
     });
     addEventListener('pointermove', e => {
@@ -936,7 +936,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     }catch(e){ log('Upload failed: ' + e.message, 'bad'); status('Upload failed.'); }
   });
   // a street mask to generate from: a loaded alpha map, or an area's alpha from its coordinates
-  async function useGenMask(rec){
+  async function useGenMask(rec, opts = {}){
       const otherMask = !S.gen.mask || S.gen.mask.id !== rec.id;
       if(otherMask) window.dispatchEvent(new Event('gen-mask-changed'));
       S.gen.mask = rec; S.gen.junctions = null;
@@ -949,7 +949,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       drawInto($('.thumb', genRow), rec.img);
       $('.imgrow-s', genRow).textContent = `${rec.name}, ${rec.width} × ${rec.height}`;
       drawInto($('#genMaskPrev'), rec.img);
-      genVp.show(rec.img, rec.plan ? `Imported scene from above, ${(rec.width * rec.plan.mpp).toFixed(0)} × ${(rec.height * rec.plan.mpp).toFixed(0)} m` : `Mask, ${rec.width} × ${rec.height}`);
+      genVp.show(rec.img, rec.plan ? `Imported scene from above, ${(rec.width * rec.plan.mpp).toFixed(0)} × ${(rec.height * rec.plan.mpp).toFixed(0)} m` : `Mask, ${rec.width} × ${rec.height}`, !!opts.keepView);
       log(rec.plan ? `Imported scene "${rec.name}" from above as the map: ${(rec.width * rec.plan.mpp).toFixed(0)} × ${(rec.height * rec.plan.mpp).toFixed(0)} m, ${rec.plan.mpp.toFixed(2)} m a pixel. Place plants and objects on it; the 3D tab sets each on the surface below.`
                    : `Loaded street mask ${rec.name} (${rec.width} × ${rec.height}, ${fmt(rec.road_px)} road pixels).`);
       $('#btnAddBridge').disabled = false;
@@ -964,6 +964,10 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       }
       const alphaEnhBtn = $('#btnAlphaEnhance');
       if(alphaEnhBtn) alphaEnhBtn.hidden = !!rec.plan;
+      const alphaRegBox = $('#alphaRegionBox');
+      if(alphaRegBox) alphaRegBox.hidden = !!rec.plan;
+      if(typeof clearAlphaFixRect === 'function' && !opts.keepRect) clearAlphaFixRect(true);
+      else if(typeof renderAlphaFixRect === 'function') requestAnimationFrame(renderAlphaFixRect);
       try{
         const saved = await api('/api/bridges?mask=' + rec.id);
         S.gen.bridges = saved.bridges || []; S.gen.bridgePreview = [];
@@ -1179,6 +1183,256 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     }finally{
       btn.disabled = false;
       btn.textContent = prevTxt;
+      status('Ready.');
+    }
+  });
+
+  /* ---- Targeted Alpha Region Fix Box (draw rectangle on alpha map & regenerate with alternative technique) ---- */
+  const ALPHA_RECT = {
+    drawing: false,
+    dragging: false,
+    rect: null,        // { x0, y0, x1, y1 } in mask pixels
+    anchor: null,      // { x, y } start in mask pixels
+    fixedTag: '',
+  };
+  const _genVpEl = $('#genVp');
+  const _alphaRectOvl = $('#alphaRectOvl');
+  const _alphaRectTag = $('#alphaRectTag');
+  const _alphaRectBanner = $('#alphaRectBanner');
+  const _btnAlphaDrawRect = $('#btnAlphaDrawRect');
+  const _btnAlphaRegenRect = $('#btnAlphaRegenRect');
+  const _btnAlphaClearRect = $('#btnAlphaClearRect');
+  const _alphaRegionTech = $('#alphaRegionTech');
+  const _alphaRegionNote = $('#alphaRegionNote');
+  const _alphaRegionSize = $('#alphaRegionSize');
+
+  function _alphaActiveMpp(){
+    return +$('#scale')?.value || (S.gen.coords?.mpp) || (S.gen.mask?.coords?.mpp) || 0.25;
+  }
+
+  function _clientToMaskPx(clientX, clientY){
+    if(!S.gen.mask) return null;
+    const cr = genVp.canvas.getBoundingClientRect();
+    if(!cr.width || !cr.height) return null;
+    const mx = Math.round(((clientX - cr.left) / cr.width) * S.gen.mask.width);
+    const my = Math.round(((clientY - cr.top) / cr.height) * S.gen.mask.height);
+    return {
+      x: Math.max(0, Math.min(S.gen.mask.width, mx)),
+      y: Math.max(0, Math.min(S.gen.mask.height, my)),
+    };
+  }
+
+  function setAlphaRectDrawMode(on){
+    ALPHA_RECT.drawing = !!on && !!S.gen.mask && !S.gen.mask.plan;
+    if(!ALPHA_RECT.drawing) ALPHA_RECT.dragging = false;
+    if(_genVpEl){
+      _genVpEl.dataset.panBlock = ALPHA_RECT.drawing ? '1' : '0';
+      _genVpEl.classList.toggle('alpha-rect-drawing', ALPHA_RECT.drawing);
+    }
+    if(_alphaRectBanner) _alphaRectBanner.hidden = !ALPHA_RECT.drawing;
+    if(_btnAlphaDrawRect){
+      _btnAlphaDrawRect.setAttribute('aria-pressed', ALPHA_RECT.drawing ? 'true' : 'false');
+      _btnAlphaDrawRect.classList.toggle('active-draw', ALPHA_RECT.drawing);
+      _btnAlphaDrawRect.textContent = ALPHA_RECT.drawing
+        ? '⬜ Drawing Fix Box… (drag on map)'
+        : (ALPHA_RECT.rect ? '⬜ Redraw Fix Rectangle' : '⬜ Draw Fix Rectangle on Alpha');
+    }
+  }
+
+  function renderAlphaFixRect(){
+    if(!_alphaRectOvl || !_genVpEl) return;
+    const r = ALPHA_RECT.rect;
+    if(!r || !S.gen.mask || S.gen.mask.plan){
+      _alphaRectOvl.hidden = true;
+      if(_alphaRegionSize) _alphaRegionSize.textContent = '';
+      if(_btnAlphaRegenRect) _btnAlphaRegenRect.disabled = true;
+      if(_btnAlphaClearRect) _btnAlphaClearRect.disabled = true;
+      return;
+    }
+    const vr = _genVpEl.getBoundingClientRect();
+    const cr = genVp.canvas.getBoundingClientRect();
+    if(!cr.width || !cr.height){
+      _alphaRectOvl.hidden = true;
+      return;
+    }
+    const sx = cr.width / Math.max(1, S.gen.mask.width);
+    const sy = cr.height / Math.max(1, S.gen.mask.height);
+    const left = (cr.left - vr.left) + r.x0 * sx;
+    const top = (cr.top - vr.top) + r.y0 * sy;
+    const w = Math.max(2, (r.x1 - r.x0) * sx);
+    const h = Math.max(2, (r.y1 - r.y0) * sy);
+    _alphaRectOvl.hidden = false;
+    _alphaRectOvl.classList.toggle('fixed', !!ALPHA_RECT.fixedTag);
+    _alphaRectOvl.style.left = `${left.toFixed(1)}px`;
+    _alphaRectOvl.style.top = `${top.toFixed(1)}px`;
+    _alphaRectOvl.style.width = `${w.toFixed(1)}px`;
+    _alphaRectOvl.style.height = `${h.toFixed(1)}px`;
+
+    const pw = Math.max(1, r.x1 - r.x0), ph = Math.max(1, r.y1 - r.y0);
+    const mpp = _alphaActiveMpp();
+    const mw = Math.round(pw * mpp), mh = Math.round(ph * mpp);
+    const dimTxt = `${pw}×${ph} px (${mw}×${mh} m)`;
+    if(_alphaRectTag){
+      _alphaRectTag.textContent = ALPHA_RECT.fixedTag ? `${ALPHA_RECT.fixedTag} · ${dimTxt}` : dimTxt;
+    }
+    if(_alphaRegionSize) _alphaRegionSize.textContent = `${pw}×${ph} px`;
+    const valid = pw >= 8 && ph >= 8 && !ALPHA_RECT.dragging;
+    if(_btnAlphaRegenRect) _btnAlphaRegenRect.disabled = !valid;
+    if(_btnAlphaClearRect) _btnAlphaClearRect.disabled = !r;
+  }
+
+  function clearAlphaFixRect(silent){
+    ALPHA_RECT.rect = null;
+    ALPHA_RECT.anchor = null;
+    ALPHA_RECT.dragging = false;
+    ALPHA_RECT.fixedTag = '';
+    setAlphaRectDrawMode(false);
+    renderAlphaFixRect();
+    if(!silent && _alphaRegionNote){
+      _alphaRegionNote.textContent = 'Draw a rectangle around any merged or flawed area on the alpha map, then hit Regenerate.';
+    }
+  }
+
+  _btnAlphaDrawRect?.addEventListener('click', () => {
+    if(!S.gen.mask || !S.gen.mask.id){
+      log('Load or generate an alpha mask first before drawing a fix rectangle.', 'bad');
+      return;
+    }
+    if(ALPHA_RECT.drawing){
+      setAlphaRectDrawMode(false);
+      return;
+    }
+    ALPHA_RECT.fixedTag = '';
+    setAlphaRectDrawMode(true);
+    if(_alphaRegionNote){
+      _alphaRegionNote.textContent = 'Drag a rectangle on the alpha viewport around the area to diagnose & regenerate.';
+    }
+  });
+
+  _btnAlphaClearRect?.addEventListener('click', () => clearAlphaFixRect(false));
+
+  _genVpEl?.addEventListener('pointerdown', e => {
+    if(!ALPHA_RECT.drawing || e.button !== 0) return;
+    if(e.target.closest('.vp-tools, .sat-card')) return;
+    const pt = _clientToMaskPx(e.clientX, e.clientY);
+    if(!pt) return;
+    e.preventDefault();
+    e.stopPropagation();
+    ALPHA_RECT.dragging = true;
+    ALPHA_RECT.anchor = pt;
+    ALPHA_RECT.fixedTag = '';
+    ALPHA_RECT.rect = { x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y };
+    renderAlphaFixRect();
+  });
+
+  addEventListener('pointermove', e => {
+    if(!ALPHA_RECT.dragging || !ALPHA_RECT.anchor) return;
+    const pt = _clientToMaskPx(e.clientX, e.clientY);
+    if(!pt) return;
+    ALPHA_RECT.rect = {
+      x0: Math.min(ALPHA_RECT.anchor.x, pt.x),
+      y0: Math.min(ALPHA_RECT.anchor.y, pt.y),
+      x1: Math.max(ALPHA_RECT.anchor.x, pt.x),
+      y1: Math.max(ALPHA_RECT.anchor.y, pt.y),
+    };
+    renderAlphaFixRect();
+  });
+
+  addEventListener('pointerup', () => {
+    if(!ALPHA_RECT.dragging) return;
+    ALPHA_RECT.dragging = false;
+    const r = ALPHA_RECT.rect;
+    if(!r || (r.x1 - r.x0) < 8 || (r.y1 - r.y0) < 8){
+      ALPHA_RECT.rect = null;
+      renderAlphaFixRect();
+      if(_alphaRegionNote) _alphaRegionNote.textContent = 'Rectangle too small — drag a wider box around the road area.';
+      return;
+    }
+    setAlphaRectDrawMode(false);
+    renderAlphaFixRect();
+    const pw = r.x1 - r.x0, ph = r.y1 - r.y0;
+    const mpp = _alphaActiveMpp();
+    if(_alphaRegionNote){
+      _alphaRegionNote.textContent = `Selected ${pw} × ${ph} px (${Math.round(pw * mpp)} × ${Math.round(ph * mpp)} m). Pick a technique or Auto, then click Regenerate Area.`;
+    }
+  });
+
+  addEventListener('keydown', e => {
+    if(e.key === 'Escape' && ALPHA_RECT.drawing){
+      setAlphaRectDrawMode(false);
+      renderAlphaFixRect();
+    }
+  });
+
+  _genVpEl?.addEventListener('vpview', () => renderAlphaFixRect());
+  addEventListener('resize', () => renderAlphaFixRect());
+
+  const _TECH_LABELS = {
+    auto: 'Auto',
+    dual_separate: 'Dual-Carriageway Split',
+    osm_vector: 'OSM Vector Rebuild',
+    street_reextract: 'Street Map Re-Extract',
+    satellite_asphalt: 'Satellite Asphalt',
+    ribbon_smooth: 'Architectural Ribbon',
+    original: 'Kept Original (already optimal)',
+  };
+
+  _btnAlphaRegenRect?.addEventListener('click', async () => {
+    if(!S.gen.mask || !S.gen.mask.id || !ALPHA_RECT.rect){
+      log('Draw a fix rectangle on the alpha map first.', 'bad');
+      return;
+    }
+    const btn = _btnAlphaRegenRect;
+    const prevTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Diagnosing & regenerating…';
+    if(_btnAlphaDrawRect) _btnAlphaDrawRect.disabled = true;
+    status('Diagnosing drawn region and testing alternative alpha techniques…');
+    try{
+      const mpp = _alphaActiveMpp();
+      const technique = _alphaRegionTech ? _alphaRegionTech.value : 'auto';
+      const res = await api('/api/alpha/regenerate-region', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          mask_id: S.gen.mask.id,
+          rect: ALPHA_RECT.rect,
+          technique,
+          mpp,
+        }),
+      });
+      if(res && res.mask){
+        res.mask.img = await loadImage(API + res.mask.url);
+        const rep = res.report || {};
+        const used = rep.technique_used || technique;
+        const usedLbl = _TECH_LABELS[used] || used;
+        ALPHA_RECT.fixedTag = `Fixed · ${usedLbl}`;
+        await useGenMask(res.mask, { keepView: true, keepRect: true });
+        renderAlphaFixRect();
+        const bef = rep.before?.score ?? '?';
+        const aft = rep.after?.score ?? '?';
+        const diagList = Array.isArray(rep.diagnosis) && rep.diagnosis.length ? rep.diagnosis.join('; ') : 'Checked region';
+        const candStr = rep.candidates
+          ? Object.entries(rep.candidates).map(([k, v]) => `${k}:${v.score}`).join(', ')
+          : '';
+        if(_alphaRegionNote){
+          _alphaRegionNote.textContent = `Applied ${usedLbl} (${bef} → ${aft}/100, ${fmt(rep.changed_px || 0)} px updated). Try another technique or draw a new box.`;
+        }
+        log(
+          `🔧 Region Regenerated [${rep.rect?.w || 0}×${rep.rect?.h || 0} px] via "${usedLbl}": score ${bef} → ${aft}/100 `
+          + `(seam ${Math.round((rep.after?.seam_continuity ?? 1) * 100)}%, changed ${fmt(rep.changed_px || 0)} px). `
+          + `Diagnosis: ${diagList}.`
+          + (candStr ? ` Tried: [${candStr}].` : ''),
+          'ok'
+        );
+      }
+    }catch(e){
+      log('Region regenerate failed: ' + (e?.message || e), 'bad');
+      if(_alphaRegionNote) _alphaRegionNote.textContent = 'Regeneration failed: ' + (e?.message || e);
+    }finally{
+      btn.textContent = prevTxt;
+      if(_btnAlphaDrawRect) _btnAlphaDrawRect.disabled = false;
+      renderAlphaFixRect();
       status('Ready.');
     }
   });
