@@ -411,6 +411,8 @@ function initProjectMenus() {
       vfx: window.rtaVfxTab?.getState?.() || null,
       vfx3d: window.rtaGetVfxExportData?.() || null,
       dynamicObjects: window.__rtaDynamicObjects || null,
+      roadProject: window.rtaRoadProject?.exportState?.() || null,
+      terrain: window.rtaTerrain?.exportState?.() || null,
       tabs,
       storage: captureLocalStorageSubset(),
       preferences: { graphicsQuality: prefs.graphicsQuality, theme: prefs.theme },
@@ -474,9 +476,48 @@ function initProjectMenus() {
     if (proj.tabs && typeof proj.tabs === 'object') {
       for (const pid of TAB_PANES) restorePaneControls(pid, proj.tabs[pid]);
     }
+    // 1. Restore project terrain snapshot on disk before loading roads / 3D scene
+    let terrainRestored = false;
+    if (proj.id && (proj.has_terrain_snapshot || proj.terrain?.active)) {
+      try {
+        const trRes = await fetch(`/api/projects/${encodeURIComponent(proj.id)}/restore-terrain`, { method: 'POST' });
+        if (trRes.ok) {
+          const trData = await trRes.json();
+          terrainRestored = !!trData.restored;
+        }
+      } catch {}
+    }
+    // 2. Restore generated road mask, texture, coordinates & islands
+    let roadRes = { ok: false, hasResult: false, has3dRoadScene: false };
+    if (proj.roadProject && window.rtaRoadProject?.importState) {
+      try { roadRes = await window.rtaRoadProject.importState(proj.roadProject); } catch {}
+    }
+    // 3. Restore imported 3D scene if present
     const targetSceneId = activeProject.active_scene_id || proj.imported_scene_id || activeProject.scenes[0]?.id || '';
     if (targetSceneId && window.rtaSceneAPI?.open) {
       try { await window.rtaSceneAPI.open(targetSceneId); } catch {}
+    }
+    // 4. Restore 3D generated road scene + terrain (or terrain-only 3D mesh)
+    if (roadRes.hasResult && (roadRes.has3dRoadScene || proj.active_tab === 'view3d')) {
+      const tab3d = document.querySelector('.topbar .tab[data-tab="view3d"]');
+      if (tab3d) tab3d.click();
+      if (proj.terrain && window.rtaTerrain?.restoreState) {
+        try { await window.rtaTerrain.restoreState(proj.terrain, false); } catch {}
+      }
+      const btn3d = document.getElementById('btnScene3d');
+      if (btn3d && !btn3d.disabled) {
+        btn3d.click();
+        setTimeout(async () => {
+          if (proj.terrain && window.rtaTerrain?.restoreState) {
+            try { await window.rtaTerrain.restoreState(proj.terrain, true); } catch {}
+          }
+          if (proj.camera?.pos && proj.camera?.target && window.view3dControl?.view) {
+            try { window.view3dControl.view(proj.camera.pos, proj.camera.target); } catch {}
+          }
+        }, 900);
+      }
+    } else if ((terrainRestored || proj.terrain?.meshActive) && window.rtaTerrain?.restoreState) {
+      try { await window.rtaTerrain.restoreState(proj.terrain || { active: true, meshActive: true }, true); } catch {}
     }
     if (proj.camera?.pos && proj.camera?.target && window.view3dControl?.view) {
       try { window.view3dControl.view(proj.camera.pos, proj.camera.target); } catch {}

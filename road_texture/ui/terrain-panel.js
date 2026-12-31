@@ -957,6 +957,52 @@ function initTerrainPanel() {
   window.rtaTerrain = {
     getActive: () => activeTerrain,
     refresh: () => syncActiveTerrain(true, !!window.view3dControl?.world?.() || !!window.view3dControl?.terrain?.getState?.()?.active),
+    exportState: () => {
+      const st = window.view3dControl?.terrain?.getState?.() || null;
+      return {
+        active: !!(activeTerrain || st?.active),
+        meshActive: !!st?.active,
+        state: st,
+        materials: window.view3dControl?.terrain?.getMaterials?.() || structuredClone(matState),
+        rockFacet: Number(panel.querySelector('#trRockFacet')?.value) || 0,
+      };
+    },
+    restoreState: async (saved, applyTo3d = true) => {
+      if (!saved || typeof saved !== 'object') return false;
+      if (saved.materials && Array.isArray(saved.materials.layers)) {
+        matState = structuredClone(saved.materials);
+        renderMaterialLayers();
+      }
+      if (saved.state) {
+        const showEl = panel.querySelector('#trShow3d');
+        if (showEl && saved.state.visible != null) showEl.checked = !!saved.state.visible;
+        const scEl = panel.querySelector('#trScale'), scVal = panel.querySelector('#trScaleVal');
+        if (scEl && saved.state.scale != null) {
+          scEl.value = String(saved.state.scale);
+          if (scVal) scVal.textContent = `${Number(saved.state.scale).toFixed(1)}×`;
+        }
+        const clEl = panel.querySelector('#trCliffShade');
+        if (clEl && saved.state.cliffShading != null) clEl.checked = !!saved.state.cliffShading;
+      }
+      if (saved.rockFacet != null) {
+        const rf = panel.querySelector('#trRockFacet'), rfv = panel.querySelector('#trRockFacetVal');
+        if (rf) rf.value = String(saved.rockFacet);
+        if (rfv) rfv.textContent = `${saved.rockFacet}%`;
+        window.view3dControl?.terrain?.setRockFacet?.(Number(saved.rockFacet) / 100.0);
+      }
+      const tr = await syncActiveTerrain(true, !!applyTo3d);
+      pushMaterialsTo3D();
+      if (tr && applyTo3d && saved.state?.snapped && window.view3dControl?.terrain?.snapObjects) {
+        objectsSnapped = true;
+        const snapBtn = panel.querySelector('#trSnapObjs');
+        if (snapBtn) {
+          snapBtn.setAttribute('aria-pressed', 'true');
+          snapBtn.textContent = 'Restore Flat Y';
+        }
+        window.view3dControl.terrain.snapObjects(true);
+      }
+      return !!tr;
+    },
   };
 }
 
