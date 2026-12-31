@@ -224,35 +224,71 @@ def _refine(P, road, half_px, px):
         P = P + N * mid[:, None]
 
     P = _smooth(P, 5)
-    # Architectural straightening & width stabilization (same standard as 3D street ribbons)
-    # Eliminates S-wave centerline wobble, wavy edge lines, and crooked/tilting dashes.
+    # Architectural zero-shrinkage spline smoothing & exact kerb re-centering:
+    # Eliminates S-wave centerline wobble on curved highways AND keeps SHC 602 yellow edge lines
+    # hugging both kerbs (never crushing road width symmetrically with 2*dt_p when P drifts slightly!).
     from app import road_brain as RB
-    P, _ = RB.straighten_centerline_architectural(P, half_px, px, straightness=0.85, is_ramp=False)
-    hw_stab, _ = RB.stabilize_road_width(wid * 0.5, px, straightness=0.85)
-    wid = hw_stab * 2.0
+    P, _ = RB.straighten_centerline_architectural(P, half_px, px, straightness=0.88, is_ramp=False)
 
-    # Final strict kerb containment: clamp wid to the exact inscribed asphalt
-    # diameter 2 * dt(P) so edge lines NEVER float off the road onto grass,
-    # then smooth gently so pixel quantization never tilts individual dashes.
-    dt_map = ndi.distance_transform_edt(road)
-    xi = np.clip(np.round(P[:, 0]).astype(int), 0, W - 1)
-    yi = np.clip(np.round(P[:, 1]).astype(int), 0, H - 1)
-    dt_p = dt_map[yi, xi]
+    # Re-measure actual left/right kerbs perpendicular to the smooth spline P
+    T = np.gradient(_smooth(P, min(21, max(5, win // 2)) | 1), axis=0)
+    T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-9)
+    N = np.column_stack([-T[:, 1], T[:, 0]])
+
+    def _kerb_ext(sign):
+        X = P[:, 0:1] + sign * N[:, 0:1] * t[None, :]
+        Y = P[:, 1:2] + sign * N[:, 1:2] * t[None, :]
+        xi_k, yi_k = np.round(X).astype(int), np.round(Y).astype(int)
+        ins = (xi_k >= 0) & (xi_k < W) & (yi_k >= 0) & (yi_k < H)
+        on = np.zeros(X.shape, bool)
+        on[ins] = road[yi_k[ins], xi_k[ins]]
+        off = ~on
+        hit = off.any(axis=1)
+        return t[np.where(hit, off.argmax(axis=1), len(t) - 1)], hit
+
+    af, haf = _kerb_ext(1.0)
+    bf, hbf = _kerb_ext(-1.0)
+    w_meas = af + bf
+    med_raw = float(np.nanmedian(w_meas[haf & hbf])) if (haf & hbf).any() else float(np.median(wid))
+    valid_k = haf & hbf & (w_meas >= 0.72 * med_raw) & (w_meas <= 1.24 * med_raw)
+    if valid_k.sum() >= 3:
+        # Smoothly re-center P dead-center between both real kerbs!
+        mid_k = np.interp(arc, arc[valid_k], ndi.median_filter(((af - bf) * 0.5)[valid_k], size=min(11, int(valid_k.sum())), mode="nearest"))
+        sig_m = max(4.0, min(16.0, 10.0 / max(px, 1e-4)))
+        mid_k = ndi.gaussian_filter1d(mid_k, sigma=sig_m, mode="nearest")
+        P = P + N * mid_k[:, None]
+        # Re-smooth gently so zero micro-kinks are introduced
+        P = RB._smooth_curve_zero_shrink(P, sigma_samples=max(3.0, 7.0 / max(px, 1e-4)))
+        w_true = np.interp(arc, arc[valid_k], ndi.median_filter(w_meas[valid_k], size=min(11, int(valid_k.sum())), mode="nearest"))
+        hw_stab, _ = RB.stabilize_road_width(w_true * 0.5, px, straightness=0.88)
+        wid = hw_stab * 2.0
+    else:
+        hw_stab, _ = RB.stabilize_road_width(wid * 0.5, px, straightness=0.88)
+        wid = hw_stab * 2.0
+
+    # Gentle safety containment against actual re-centered kerbs (never crushing >10% below true width)
+    af2, haf2 = _kerb_ext(1.0)
+    bf2, hbf2 = _kerb_ext(-1.0)
+    both2 = haf2 & hbf2
     end_pad = min(int(round(half_px)) + 2, max(2, len(P) // 10))
     interior = np.zeros(len(P), bool)
     if len(P) > 2 * end_pad:
         interior[end_pad:-end_pad] = True
     else:
         interior[:] = True
-    safe_cap = np.where(interior, np.maximum(2.0, 2.0 * dt_p - 0.5), wid)
-    wid = np.minimum(wid, safe_cap)
+    if both2.any():
+        med_w = float(np.median(wid))
+        kerb_span = af2 + bf2
+        # Only clamp where both kerbs are real road edges; keep a floor of 0.90*med_w so
+        # a single tiny kerb notch never pulls the yellow edge line 3m inward into the lane!
+        per_side_cap = np.maximum(0.90 * med_w, 2.0 * np.minimum(af2, bf2) - 0.3)
+        use_cap = interior & both2 & (kerb_span >= 0.72 * med_w) & (kerb_span <= 1.24 * med_w)
+        wid = np.where(use_cap, np.minimum(wid, per_side_cap), wid)
     if len(P) > 2 * end_pad and end_pad > 0:
         wid[:end_pad] = wid[end_pad]
         wid[-end_pad:] = wid[-end_pad - 1]
     if len(wid) >= 7:
-        wid_sm = ndi.gaussian_filter1d(wid, sigma=max(4.0, min(14.0, len(wid) / 6.0)), mode="nearest")
-        # Keep smoothed width strictly inside safe_cap on interior points
-        wid = np.where(interior, np.minimum(wid_sm, safe_cap), wid_sm)
+        wid = ndi.gaussian_filter1d(wid, sigma=max(6.0, min(20.0, len(wid) / 5.0)), mode="nearest")
     return P, np.maximum(0.0, wid - 0.5) * px
 
 

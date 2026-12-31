@@ -908,7 +908,7 @@ def _chain_lanes(mesh, picks, mpp, scale, dashes, window):
             if (P[:, 0].max() < window[0] - m or P[:, 0].min() > window[2] + m or
                     P[:, 1].max() < window[1] - m or P[:, 1].min() > window[3] + m):
                 continue
-        tg_src = _smooth_line(P, min(11, (len(P) // 2) * 2 - 1)) if len(P) >= 7 else P
+        tg_src = _smooth_line(P, min(15, (len(P) // 2) * 2 - 1)) if len(P) >= 7 else P
         tg = np.gradient(tg_src, axis=0)
         tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
         side = np.column_stack([-tg[:, 1], tg[:, 0]])

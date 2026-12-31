@@ -149,6 +149,38 @@ def _taubin_smooth_pts(pts: np.ndarray, iterations: int = 8, lam: float = 0.5, m
     return p
 
 
+def _smooth_curve_zero_shrink(pts: np.ndarray, sigma_samples: float = 6.0) -> np.ndarray:
+    """Zero-shrinkage two-pass Gaussian (biharmonic) spline smoother for curved roads.
+
+    Removes medium-scale 10-40 m wiggles and jagged notches along curved highways while
+    preserving true circular-arc curvature with zero inward shrinkage and anchored endpoints.
+    """
+    n = len(pts)
+    if n < 5 or sigma_samples < 0.75:
+        return pts.astype(np.float64).copy()
+    p = pts.astype(np.float64)
+    sig = float(min(max(1.0, sigma_samples), max(1.0, (n - 2) / 3.0)))
+    # Two-pass bias-corrected Gaussian: s1 smooths wiggles; adding smoothed residual
+    # (p - s1) cancels circular-arc shrinkage while keeping high-frequency wiggles attenuated.
+    s1 = np.column_stack([
+        ndi.gaussian_filter1d(p[:, 0], sig, mode="nearest"),
+        ndi.gaussian_filter1d(p[:, 1], sig, mode="nearest"),
+    ])
+    err = p - s1
+    corr = np.column_stack([
+        ndi.gaussian_filter1d(err[:, 0], sig, mode="nearest"),
+        ndi.gaussian_filter1d(err[:, 1], sig, mode="nearest"),
+    ])
+    out = s1 + 0.85 * corr
+    # Smoothly anchor endpoints so junction mouths stay exact without sharp kinks
+    fade_n = max(2, min(n // 4, int(round(sig * 1.5))))
+    w = np.ones(n, dtype=np.float64)
+    ramp = np.linspace(0.0, 1.0, fade_n)
+    w[:fade_n] = ramp
+    w[-fade_n:] = np.minimum(w[-fade_n:], ramp[::-1])
+    return p * (1.0 - w[:, None]) + out * w[:, None]
+
+
 def _find_bends(pts: np.ndarray, mpp: float, angle_deg: float = 18.0, chord_m: float = 10.0) -> List[int]:
     """Find indices of true geometric bends along a resampled polyline."""
     n = len(pts)
@@ -192,10 +224,11 @@ def straighten_centerline_architectural(
 ) -> Tuple[np.ndarray, Dict[str, float]]:
     """
     Architectural anti-jiggle pass for a street centerline:
-      - Splits at true bends (> 18 deg).
+      - Splits at true sharp bends (> 24 deg).
       - Snaps nearly-straight stretches whose raster wobble is within tolerance directly
         onto exact mathematical straight lines (smoothly anchored at endpoints).
-      - Applies curvature-preserving Taubin smoothing to genuinely curved stretches.
+      - Applies zero-shrinkage biharmonic spline smoothing to genuinely curved stretches
+        so sweeping highways become glass-smooth without inward curve shrinkage.
     Returns (cleaned_pts, stats).
     """
     n = len(pts)
@@ -205,12 +238,15 @@ def straighten_centerline_architectural(
 
     s = float(np.clip(straightness, 0.0, 1.0))
     road_w_m = max(3.0, 2.0 * float(hw_med_px) * mpp)
+    seg_lens_all = np.hypot(np.diff(pts[:, 0]), np.diff(pts[:, 1])) * mpp
+    med_step_m = max(0.3, float(np.median(seg_lens_all))) if len(seg_lens_all) else 2.0
     # Maximum raster wobble allowed to snap a stretch to a straight architectural line
     line_tol_m = max(1.4, min(4.5, 0.32 * road_w_m)) * (0.45 + 0.85 * s)
     if is_ramp:
         line_tol_m *= 0.55
 
-    bends = _find_bends(pts, mpp, angle_deg=18.0 if not is_ramp else 14.0, chord_m=10.0 if not is_ramp else 6.0)
+    # Split only at genuine sharp corners (not smooth highway curves)
+    bends = _find_bends(pts, mpp, angle_deg=26.0 if not is_ramp else 16.0, chord_m=12.0 if not is_ramp else 6.0)
     splits = [0] + bends + [n - 1]
 
     out = pts.astype(np.float64).copy()
@@ -232,21 +268,24 @@ def straighten_centerline_architectural(
                 u = chord / chord_len
                 t = np.clip(np.sum((seg - p0) * u[None, :], axis=1) / chord_len, 0.0, 1.0)
                 line_pts = p0[None, :] + t[:, None] * chord[None, :]
-                blend = min(1.0, 0.72 + 0.28 * s)
+                blend = min(1.0, 0.78 + 0.22 * s)
                 out[a:b + 1] = seg * (1.0 - blend) + line_pts * blend
                 any_snapped = True
                 stats["jiggle_removed_m"] += max_dev_m
         else:
-            # Genuinely curved road / roundabout / ramp -> Taubin curvature-preserving smooth
-            iters = max(4, int(round(4 + 8 * s))) if not is_ramp else 4
-            out[a:b + 1] = _taubin_smooth_pts(seg, iterations=iters)
+            # Genuinely curved highway / arterial / ramp -> zero-shrinkage spline smoothing
+            # sigma = 9..16 m removes 10-35 m medium-scale S-wiggles while hugging real highway curves
+            sigma_m = (5.0 + 4.0 * s) if is_ramp else (8.0 + 10.0 * s)
+            sigma_samp = max(2.0, sigma_m / med_step_m)
+            out[a:b + 1] = _smooth_curve_zero_shrink(seg, sigma_samples=sigma_samp)
+            any_snapped = True
 
-    # Lightly round the join at detected bends over +-2 samples so tangents stay C1 smooth
-    if bends and n >= 7:
+    # Smoothly blend across any detected sharp bend over +-3 samples so tangents stay C1 continuous
+    if bends and n >= 9:
         for bi in bends:
-            lo = max(1, bi - 2)
-            hi = min(n - 2, bi + 2)
-            out[lo:hi + 1] = _taubin_smooth_pts(out[max(0, lo - 1):min(n, hi + 2)], iterations=2)[1:-1]
+            lo = max(1, bi - 3)
+            hi = min(n - 2, bi + 3)
+            out[lo:hi + 1] = _taubin_smooth_pts(out[max(0, lo - 1):min(n, hi + 2)], iterations=3)[1:-1]
 
     if any_snapped:
         stats["straightened"] = 1.0
@@ -261,10 +300,9 @@ def stabilize_road_width(
     straightness: float = 0.7,
 ) -> Tuple[np.ndarray, bool]:
     """
-    Eliminate periodic raster 'sausage bulges' on highways and side roads.
-    Measures interior width away from junction flares (15%..85%). If the road's interior
-    width is mostly uniform (IQR/median < 0.24), locks it firmly to its architectural
-    median width; otherwise applies a heavy monotonic-friendly Gaussian taper capped at 1.18x.
+    Eliminate periodic raster 'sausage bulges' and jagged width notches on straight AND
+    curved highways. Measures interior width away from junction flares (15%..85%), rejects
+    narrow notch outliers, and locks uniform corridors smoothly to their architectural width.
     """
     n = len(hw)
     if n < 3:
@@ -274,17 +312,17 @@ def stabilize_road_width(
     lo = int(n * 0.15)
     hi = max(lo + 1, int(n * 0.85))
     inner = hw[lo:hi] if hi > lo else hw
-    hw_const = float(np.median(inner))
+    hw_const = float(np.percentile(inner, 55))
     q25, q75 = np.percentile(inner, [25, 75])
     iqr_ratio = float(q75 - q25) / max(hw_const, 1e-4)
 
-    hw_med = ndi.median_filter(hw, size=min(7, n))
-    sigma = max(1.5, (4.0 + 12.0 * s))
+    hw_med = ndi.median_filter(hw, size=min(11, n))
+    sigma = max(2.5, (6.0 + 16.0 * s))
     hw_smooth = ndi.gaussian_filter1d(hw_med, sigma, mode="nearest")
-    hw_smooth = np.clip(hw_smooth, 0.82 * hw_const, 1.16 * hw_const)
+    hw_smooth = np.clip(hw_smooth, 0.88 * hw_const, 1.12 * hw_const)
 
-    # When width oscillation is just raster jiggle (IQR < 24%), lock strongly to constant width!
-    lock_weight = min(1.0, 0.85 + 0.15 * s) if iqr_ratio < 0.24 else (0.55 + 0.40 * s)
+    # Lock strongly to constant architectural width when variation is raster/caterpillar wobble (IQR < 36%)
+    lock_weight = min(1.0, 0.88 + 0.12 * s) if iqr_ratio < 0.36 else (0.65 + 0.30 * s)
     hw_out = hw_smooth * (1.0 - lock_weight) + hw_const * lock_weight
     bulge_fixed = bool(float(np.max(hw) - np.min(hw)) * mpp > 0.6)
     return hw_out, bulge_fixed

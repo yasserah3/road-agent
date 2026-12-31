@@ -177,7 +177,9 @@ def audit_alpha_quality(
     # Ideal architectural road has wobble <= 0.04; caterpillar road has >= 0.25
     width_score = max(0.0, min(100.0, 100.0 - max(0.0, width_wobble - 0.03) * 320.0))
 
-    # 4. Boundary edge smoothness / caterpillar waviness audit (6 m chord ignores 1px diagonal staircases)
+    # 4. Boundary edge smoothness / high-frequency jaggedness audit
+    # Measures deviation of signed turn angle from the local smooth curve trend so a smooth
+    # circular highway curve scores ~98-100 while jagged/wavy notches score low!
     padded = np.pad(road_b.astype(np.float32), 1, mode="constant", constant_values=0.0)
     contours = find_contours(padded, 0.5)
     step_px = max(2.0, 2.0 / px)
@@ -186,22 +188,26 @@ def audit_alpha_quality(
         if len(c) < 16:
             continue
         ring = _resample_ring(c - 1.0, step_px)
-        if len(ring) < 12:
+        if len(ring) < 14:
             continue
         k = min(3, max(2, len(ring) // 16))
         v1 = ring - np.roll(ring, k, axis=0)
         v2 = np.roll(ring, -k, axis=0) - ring
         n1 = np.maximum(np.linalg.norm(v1, axis=1), 1e-6)
         n2 = np.maximum(np.linalg.norm(v2, axis=1), 1e-6)
-        cos_a = np.clip(np.sum(v1 * v2, axis=1) / (n1 * n2), -1.0, 1.0)
-        ang = np.degrees(np.arccos(cos_a))
-        # Exclude genuine sharp intersection corners (> 42 deg)
-        non_corner = ang[ang <= 42.0]
-        if len(non_corner) >= 6:
-            rough_vals.append(float(np.mean(non_corner)))
+        cross = v1[:, 0] * v2[:, 1] - v1[:, 1] * v2[:, 0]
+        dot = v1[:, 0] * v2[:, 0] + v1[:, 1] * v2[:, 1]
+        signed_ang = np.degrees(np.arctan2(cross, dot))
+        # Exclude genuine sharp intersection corners (|angle| > 42 deg)
+        non_corner = np.abs(signed_ang) <= 42.0
+        if int(non_corner.sum()) >= 8:
+            # Local low-frequency curve trend over ~16 m window
+            trend = ndi.uniform_filter1d(signed_ang, size=min(9, max(5, len(ring) // 12)), mode="wrap")
+            jitter = np.abs(signed_ang - trend)[non_corner]
+            rough_vals.append(float(np.mean(jitter)))
     edge_roughness_deg = float(np.mean(rough_vals)) if rough_vals else 0.0
-    # Crisp architectural road has mean non-corner turn <= 2.5 deg; wavy caterpillar has 8..25 deg
-    edge_score = max(0.0, min(100.0, 100.0 - max(0.0, edge_roughness_deg - 2.2) * 11.5))
+    # Crisp architectural straight OR curved road has jitter <= 1.2 deg; jagged/wavy has 5..20 deg
+    edge_score = max(0.0, min(100.0, 100.0 - max(0.0, edge_roughness_deg - 1.2) * 14.0))
 
     # 5. Connectivity & OSM coverage score
     conn_score = max(0.0, 100.0 - broken_gaps * 18.0)
@@ -692,14 +698,14 @@ def _polish_contours_fullres(
         n = len(ring)
         if n < 6:
             continue
-        # Detect sharp corners (> 38 deg over 2-step chord)
-        k = max(1, min(3, n // 8))
+        # Detect genuine intersection corners (>= 52 deg over ~6 m chord) so jagged 20-45 deg notches are smoothed out
+        k = max(2, min(4, n // 8))
         v1 = ring - np.roll(ring, k, axis=0)
         v2 = np.roll(ring, -k, axis=0) - ring
         n1 = np.maximum(np.linalg.norm(v1, axis=1), 1e-6)
         n2 = np.maximum(np.linalg.norm(v2, axis=1), 1e-6)
         ang = np.degrees(np.arccos(np.clip(np.sum(v1 * v2, axis=1) / (n1 * n2), -1.0, 1.0)))
-        sharp = ang >= 38.0
+        sharp = ang >= 52.0
         corners = []
         if sharp.any() and not sharp.all():
             start = int(np.flatnonzero(~sharp)[0])
@@ -716,6 +722,7 @@ def _polish_contours_fullres(
 
         # Smooth each stretch between corners, snapping near-straight stretches to exact lines
         out_ring = ring.copy()
+        sig_c = max(2.5, 6.0 / max(step_px * px, 0.5))
         if len(corners) >= 2:
             for a, b in zip(corners, corners[1:] + [corners[0] + n]):
                 ids = np.arange(a, b + 1) % n
@@ -732,12 +739,14 @@ def _polish_contours_fullres(
                         t = np.clip(((seg[:, 0] - p0[0]) * u[0] + (seg[:, 1] - p0[1]) * u[1]) / cl, 0.0, 1.0)
                         out_ring[ids] = p0[None, :] + t[:, None] * ch[None, :]
                         continue
-                # Curved stretch: curvature-preserving Taubin smoothing with endpoints anchored
-                out_ring[ids] = RB._taubin_smooth_pts(seg, iterations=5)
+                # Curved stretch: zero-shrinkage biharmonic spline removes 6-25 m jagged notches cleanly
+                out_ring[ids] = RB._smooth_curve_zero_shrink(seg, sigma_samples=sig_c)
         else:
-            # Closed loop with no sharp corners (e.g. roundabout): periodic Gaussian smooth
-            out_ring[:, 0] = ndi.gaussian_filter1d(ring[:, 0], 1.5, mode="wrap")
-            out_ring[:, 1] = ndi.gaussian_filter1d(ring[:, 1], 1.5, mode="wrap")
+            # Closed loop with no sharp corners (e.g. roundabout): zero-shrink periodic Gaussian
+            s1_r = ndi.gaussian_filter1d(ring[:, 0], sig_c, mode="wrap")
+            s1_c = ndi.gaussian_filter1d(ring[:, 1], sig_c, mode="wrap")
+            out_ring[:, 0] = s1_r + 0.85 * ndi.gaussian_filter1d(ring[:, 0] - s1_r, sig_c, mode="wrap")
+            out_ring[:, 1] = s1_c + 0.85 * ndi.gaussian_filter1d(ring[:, 1] - s1_c, sig_c, mode="wrap")
 
         # Map (row, col) -> full-resolution (x, y)
         gx = np.clip(out_ring[:, 1] * sx, 0.0, float(tW - 1))
@@ -771,7 +780,7 @@ def enhance_road_alpha(
       3. Bridges broken road connections.
       4. Slices off knobby side-street stub warts.
       5. Reconstructs crisp constant-width road ribbons & filleted junctions.
-      6. Polishes full-resolution architectural contours (straight lines + Taubin curves).
+      6. Polishes full-resolution architectural contours (straight lines + zero-shrink curves).
       7. Re-audits and loops until target_score or convergence, keeping the best pass.
 
     Returns (enhanced_bool_mask_fullres, report_dict).
@@ -790,8 +799,8 @@ def enhance_road_alpha(
             "after": audit_alpha_quality(road_orig, px_orig),
         }
 
-    # Adaptive working resolution (<= 1600 px) for fast morphological/skeleton analysis
-    work_scale = min(1.0, 1600.0 / max(H, W))
+    # Adaptive working resolution (<= 2000 px) preserves crisp detail even on 4K street maps
+    work_scale = min(1.0, 2000.0 / max(H, W))
     wW = max(64, int(round(W * work_scale)))
     wH = max(64, int(round(H * work_scale)))
     px_work = px_orig / max(work_scale, 1e-6)
