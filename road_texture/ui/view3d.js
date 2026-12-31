@@ -410,7 +410,7 @@ function init(){
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI * 0.495;                          // never below the ground
-  controls.maxDistance = 2500;
+  controls.maxDistance = 15000;
   controls.addEventListener('start', () => {
     if(photo && photo.on) stopPhoto('The camera moved: back to the live view.');
     centrePivot();                                                   // turn round what is in the middle of the view
@@ -1090,6 +1090,14 @@ function rebuildTerrainMesh(){
   mesh.userData.rtaTerrain = true;
   _ensureTerrainRoot().add(mesh);
   TERRAIN_3D.mesh = mesh;
+  // Expand camera zoom-out & far clip limits so huge terrains (5–30 km) can always be viewed in full
+  const terrainDiag = Math.hypot(w, d);
+  const desiredMaxDist = Math.min(120000, Math.max(15000, terrainDiag * 4.0));
+  if(controls && (controls.maxDistance || 0) < desiredMaxDist) controls.maxDistance = desiredMaxDist;
+  if(camera && (camera.far || 0) < desiredMaxDist * 2.5){
+    camera.far = Math.min(250000, Math.max(40000, desiredMaxDist * 2.5));
+    camera.updateProjectionMatrix();
+  }
   // Keep the cloud deck above the actual DEM peak instead of using a fixed 480 m
   // altitude that can sit halfway up Saudi mountain ranges.
   let terrainPeak = 0;
@@ -1808,7 +1816,11 @@ function frame(c, r){
   }
   camera.position.set(c.x + 0.55 * r, Math.max(0.6 * r, 30), c.z + 0.85 * r);
   controls.target.copy(c);
-  controls.maxDistance = Math.max(400, 3 * r);
+  controls.maxDistance = Math.max(controls.maxDistance || 0, 4000, 4 * r);
+  if(camera.far < controls.maxDistance * 2.5){
+    camera.far = Math.min(250000, Math.max(40000, controls.maxDistance * 2.5));
+    camera.updateProjectionMatrix();
+  }
   controls.update();
 }
 
@@ -3133,8 +3145,12 @@ async function startPatches(res, gid, early){
   if(hugeMap){endDots();if(early)early.then(d=>{if(d)disposeDots(d);}).catch(()=>{});}
   else showDots(gid,false,early);
   frame(new THREE.Vector3(0, 0, 0), Math.min(900, Math.max(Wm, Hm) / 2));
-  // as far out as the haze lets the map show (further, the sky's haze covers it all)
-  controls.maxDistance = Math.min(4500, Math.max(Wm, Hm) * 1.1);
+  // Allow zooming all the way out over large city/terrain maps without clipping
+  controls.maxDistance = Math.min(120000, Math.max(controls.maxDistance || 0, 8000, Math.hypot(Wm, Hm) * 2.5));
+  if(camera.far < controls.maxDistance * 2.5){
+    camera.far = Math.min(250000, Math.max(40000, controls.maxDistance * 2.5));
+    camera.updateProjectionMatrix();
+  }
   PATCHES.onMove = () => { patchesTick(); patchFocus(); };
   controls.addEventListener('change', PATCHES.onMove);
   PATCHES.timer = setInterval(patchPoll, 2500);
