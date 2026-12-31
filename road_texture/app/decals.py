@@ -312,13 +312,20 @@ def _detect(gray):
     return _det[key]
 
 
-def place(gray, mpp, layers, sizes, seed=7, bridges=None):
+def place(gray, mpp, layers, sizes, seed=7, bridges=None, decal_names=None, brain_memory=None):
     """
     Where every decal goes: [{"layer", "decal", "x", "y" (mask pixels, its
     centre), "ux", "uy" (the way its top faces, in image axes), "w_m", "h_m",
     "at" ("intersection", "street", "junction" or "edge")}].
     sizes: {decal id: (width px, height px)}.
     """
+    from app import decal_brain as DB
+    brain_mem = brain_memory if isinstance(brain_memory, dict) else DB.load_memory(None)
+    brain_on = bool(brain_mem.get("enabled", True))
+    name_map = decal_names if isinstance(decal_names, dict) else {}
+    layer_roles = [DB.classify_decal(L["decal"], name_map.get(L["decal"], ""), L, brain_mem) for L in layers]
+    layer_rules = [DB.role_rule(r, brain_mem) for r in layer_roles]
+    kerb_margin_m = float(brain_mem.get("kerb_margin_m", KERB_M))
     det = _detect(gray)
     road = det["road"]
     H, W = road.shape
@@ -391,12 +398,20 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None):
         if not (0 <= xi < W and 0 <= yi < H) or not road[yi, xi] or _in_bridge(cx, cy, bridges):
             return None
         n = math.hypot(ux, uy) or 1.0
-        if layers[li].get("relative_fit") and not _fits(cx, cy, ux / n, uy / n, w / mpp, h / mpp, road):
+        # Rule 1: Full 4-corner + edge asphalt containment (never overhangs kerbs or off-road stubs)
+        must_fit = bool(layers[li].get("relative_fit")) or (brain_on and bool(brain_mem.get("require_full_fit", True)))
+        if must_fit and not _fits(cx, cy, ux / n, uy / n, w / mpp, h / mpp, road):
             return None
+        # Rule 5: Per-role anti-clutter minimum spacing between decals of the same layer
+        if brain_on and at in ("street", "edge", "junction"):
+            min_sp_m = float(layer_rules[li].get("min_spacing_m", 0.0) or 0.0)
+            if min_sp_m > 0.5:
+                sp_px = min_sp_m / mpp
+                for q in near_mine[li].near(cx, cy, sp_px):
+                    if math.hypot(q["x"] - cx, q["y"] - cy) < sp_px:
+                        return None
         p = {"layer": li, "decal": layers[li]["decal"], "x": round(float(cx), 2), "y": round(float(cy), 2),
              "ux": round(ux / n, 5), "uy": round(uy / n, 5), "w_m": round(w, 3), "h_m": round(h, 3), "at": at}
-        # two of a layer never on each other (a short street between two junctions: one crossing, not
-        # two); share lets two crossings' corners meet at a junction's corner; gap keeps room between
         if not free(p, li, gap, share, others):
             return None
         placed[li].append(p)
@@ -410,9 +425,10 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None):
         pw, ph = sizes[L["decal"]]
         ctx.append((L, ph / max(1, pw), np.random.default_rng([int(seed), 3101, li])))
 
-    def lying(L, rng, x, y):
-        """A decal's top direction: along the road (either way), or any way with spin."""
-        if L["spin"] and not L.get("relative_fit"):
+    def lying(li, L, rng, x, y):
+        """A decal's top direction: strictly along the road for directional roles, or any way with spin."""
+        allow_spin = bool(layer_rules[li].get("allow_spin", True)) if brain_on else True
+        if L["spin"] and allow_spin and not L.get("relative_fit"):
             a = rng.uniform(0, 2 * math.pi)
             return math.cos(a), math.sin(a)
         dx, dy = along(x, y)
@@ -423,6 +439,8 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None):
     for li, (L, aspect, rng) in enumerate(ctx):
         if not L["inter"]:
             continue
+        role = layer_roles[li]
+        rule = layer_rules[li]
         mode = "all" if L["all_edges"] else "even" if L["even_edges"] else "chance"
         for ji, j in enumerate(junctions):
             idx = list(range(len(j["arms"])))
@@ -444,24 +462,31 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None):
                 if e is None:
                     continue
                 ex, ey, ox, oy, half = e
-                if L.get("relative_fit"):
+                # Always snap to true kerb frame when Brain is active so crosswalks/stop lines sit square across the road
+                if brain_on or L.get("relative_fit"):
                     fr = kerb_frame(road, ex, ey, ox, oy, half, max(8.0, 3 * half))
                     if fr is not None:
                         ex, ey, ox, oy, half = fr
+                # Rule 2 & 3: Reject dead-end side-stubs, tiny alleys, 2-arm bends, or out-of-range freeway widths
+                if brain_on and not DB.arm_allowed_for_role(road, j, ex, ey, ox, oy, half, mpp, role, brain_mem):
+                    continue
                 size = relative_size(L["width_m"], aspect, 2 * half * mpp) if L.get("relative_fit") else (L["width_m"], L["width_m"] * aspect)
                 if size is None:
                     continue
                 w, h = size
                 if L["fit"]:
-                    w = max(.001, 2 * half * mpp * .96)
+                    w = max(.001, 2 * half * mpp * .92)
                     h = w * aspect
-                far = (L["back_m"] + h / 2 + GAP_M) / mpp
+                setback = max(float(L["back_m"]), float(rule.get("setback_m", 0.0))) if brain_on else float(L["back_m"])
+                far = (setback + h / 2 + GAP_M) / mpp
                 make(li, ex + ox * far, ey + oy * far, -ox, -oy, w, h, "intersection", share=0.25, others=False)
 
-    # ---- Place junction edge: beside the right (or left) kerb, next to the junction (behind a crossing)
+    # ---- Place junction edge: beside the right (or left) kerb / centered in right driving lane, behind a crossing
     for li, (L, aspect, rng) in enumerate(ctx):
         if not L["edge"]:
             continue
+        role = layer_roles[li]
+        rule = layer_rules[li]
         w, h = L["width_m"], L["width_m"] * aspect
         for ji, j in enumerate(junctions):
             for ai in range(len(j["arms"])):
@@ -469,29 +494,37 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None):
                 if e is None:
                     continue
                 ex, ey, ox, oy, half = e
-                if L.get("relative_fit"):
+                if brain_on or L.get("relative_fit"):
                     fr = kerb_frame(road, ex, ey, ox, oy, half, max(8.0, 3 * half))
                     if fr is not None:
                         ex, ey, ox, oy, half = fr
+                if brain_on and not DB.arm_allowed_for_role(road, j, ex, ey, ox, oy, half, mpp, role, brain_mem):
+                    continue
+                if L.get("relative_fit"):
                     size = relative_size(L["width_m"], aspect, 2 * half * mpp)
                     if size is None:
                         continue
                     w, h = size
                 # driving towards the junction (-out), the right is (out y, -out x) on the map
                 rx, ry = (oy, -ox) if L["edge_side"] == "right" else (-oy, ox)
-                # clear of the kerb by KERB_M, plus half a mask pixel (the kerb line is smoothed across it)
-                side = (half * mpp - w / 2 - KERB_M - 0.5 * mpp) / mpp
-                if side < 0:
+                max_side_m = half * mpp - w / 2 - kerb_margin_m - 0.5 * mpp
+                if max_side_m < 0:
                     continue                                          # the street is too narrow for it there
-                back = 0.0
+                # Rule 4: For lane arrows & speed text, center neatly in the right-hand driving lane (not hugging the kerb)
+                if brain_on and rule.get("right_lane_align"):
+                    lane_center_m = min(max_side_m, max(0.0, half * mpp * 0.50))
+                    side = lane_center_m / mpp
+                else:
+                    side = max_side_m / mpp
+                back = max(0.0, float(rule.get("setback_m", 0.0))) if brain_on and rule.get("right_lane_align") else 0.0
                 for _ in range(_count(L["edge_w"], rng)):            # more than one: one behind the other
-                    while back < 30.0:
+                    while back < 36.0:
                         far = (back + h / 2 + GAP_M) / mpp
                         if make(li, ex + ox * far + rx * side, ey + oy * far + ry * side, -ox, -oy, w, h, "edge",
                                 share=0.0):
-                            back += h + 1.0
+                            back += h + max(1.5, float(rule.get("min_spacing_m", 1.5)) * 0.4)
                             break
-                        back += 0.5
+                        back += 0.6
 
     # ---- Place on junctions: inside the junctions only
     for li, (L, aspect, rng) in enumerate(ctx):
@@ -535,7 +568,7 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None):
             if laid >= n:
                 break
             cx, cy = xs[k] + rng.random() - 0.5, ys[k] + rng.random() - 0.5
-            ux, uy = lying(L, rng, cx, cy)
+            ux, uy = lying(li, L, rng, cx, cy)
             if L.get("relative_fit"):
                 ux, uy, road_m = road_frame(cx, cy, ux, uy)
                 size = relative_size(L["width_m"], aspect, road_m)

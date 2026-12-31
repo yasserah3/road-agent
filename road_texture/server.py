@@ -4854,6 +4854,46 @@ def apply_decals(payload: dict):
     return lay()
 
 
+@app.get("/api/decals/brain")
+def get_decal_brain():
+    """Return the persistent Decal Brain rules and learned per-decal role overrides."""
+    from app import decal_brain as DB
+    return {"ok": True, "memory": DB.load_memory(WORK)}
+
+
+@app.post("/api/decals/brain")
+def update_decal_brain(payload: dict):
+    """Persist updates to the Decal Brain rules or per-decal role overrides."""
+    from app import decal_brain as DB
+    mem_data = DB.load_memory(WORK)
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "invalid payload")
+    if "enabled" in payload:
+        mem_data["enabled"] = bool(payload["enabled"])
+    if "kerb_margin_m" in payload:
+        try:
+            mem_data["kerb_margin_m"] = max(0.05, min(3.0, float(payload["kerb_margin_m"])))
+        except (TypeError, ValueError):
+            pass
+    if isinstance(payload.get("rules"), dict):
+        rules = mem_data.setdefault("rules", {})
+        for role, patch in payload["rules"].items():
+            if isinstance(patch, dict):
+                cur = dict(rules.get(role) or {})
+                cur.update(patch)
+                rules[role] = cur
+    roles_patch = payload.get("decal_roles") if isinstance(payload.get("decal_roles"), dict) else payload.get("decal_overrides")
+    if isinstance(roles_patch, dict):
+        ov = mem_data.setdefault("decal_roles", {})
+        for k, v in roles_patch.items():
+            if v is None or v == "":
+                ov.pop(str(k), None)
+            else:
+                ov[str(k)] = str(v)
+    saved = DB.save_memory(WORK, mem_data)
+    return {"ok": True, "memory": saved}
+
+
 def _marks_overrides(raw):
     """The drive side and colours as the page has them now (the rest of the lines' settings need a new texture)."""
     if not isinstance(raw, dict):
@@ -4893,7 +4933,11 @@ def _lay_decals(gid, raw_layers, mode, seed, area, whole=False, overrides=None):
     # the streets as traced without the project areas (they go on under them): app/decals.py places along them
     lines_mask = art["meta"].get("lines_path")
     lgray = np.array(Image.open(lines_mask).convert("L")) if lines_mask and Path(lines_mask).exists() else gray
-    placements = DC.place(lgray, mpp, [layers[i] for i in pic], sizes, seed, bridges)
+    from app import decal_brain as DB
+    decal_names = {d["id"]: d.get("name", "") for d in idx}
+    brain_memory = DB.load_memory(WORK)
+    placements = DC.place(lgray, mpp, [layers[i] for i in pic], sizes, seed, bridges,
+                          decal_names=decal_names, brain_memory=brain_memory)
     for p in placements:
         p["layer"] = pic[p["layer"]]
     presets = _preset_layers(layers)
