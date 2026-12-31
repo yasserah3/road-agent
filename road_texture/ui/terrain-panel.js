@@ -245,10 +245,29 @@ function initTerrainPanel() {
             <div class="tr-sl-h"><span>Bilateral Smooth</span><b id="trScSmoothVal">1.4</b></div>
             <input type="range" id="trScSmooth" min="0" max="5" step="0.2" value="1.4">
           </div>
-          <div style="font-size:11px;font-weight:600;color:var(--blue-ink);margin:8px 0 2px">Sharp Rock &amp; Mountain Ridges</div>
+          <div style="font-size:11px;font-weight:600;color:var(--blue-ink);margin:8px 0 2px">Sharp Rock, Cliffs &amp; Ridged Erosion</div>
+          <label class="tr-lbl" style="margin:4px 0 6px">Erosion Style
+            <select id="trErosionStyle">
+              <option value="classic" selected>Classic Smooth</option>
+              <option value="sharp">Sharp Ridged (World Creator)</option>
+              <option value="badlands">Badlands &amp; Fluted Cliffs</option>
+            </select>
+          </label>
           <div class="tr-sl-row">
             <div class="tr-sl-h"><span>Ridge Sharpness (Arêtes &amp; Spurs)</span><b id="trRidgeSharpVal">0%</b></div>
             <input type="range" id="trRidgeSharp" min="0" max="200" step="5" value="0">
+          </div>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Sharp Gully Erosion (V-Channels)</span><b id="trGullySharpVal">0%</b></div>
+            <input type="range" id="trGullySharp" min="0" max="200" step="5" value="0">
+          </div>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Flank Fluting (Dendritic Ribs)</span><b id="trFlankFluteVal">0%</b></div>
+            <input type="range" id="trFlankFlute" min="0" max="200" step="5" value="0">
+          </div>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Cliff Edge Sharpness</span><b id="trCliffSharpVal">0%</b></div>
+            <input type="range" id="trCliffSharp" min="0" max="200" step="5" value="0">
           </div>
           <div class="tr-sl-row">
             <div class="tr-sl-h"><span>Craggy Rock Detail</span><b id="trCragVal">0%</b></div>
@@ -267,6 +286,8 @@ function initTerrainPanel() {
               <option value="160" selected>Standard (160×160 · Fast)</option>
               <option value="240">High (240×240 · Sharp Ridges)</option>
               <option value="320">Ultra (320×320 · Razor Crags)</option>
+              <option value="384">World Creator (384×384 · Deep Gullies)</option>
+              <option value="448">Extreme (448×448 · Fine Fluting)</option>
             </select>
           </label>
           <div style="font-size:11px;font-weight:600;color:var(--blue-ink);margin:8px 0 2px">Hydraulic Erosion (Water Channels &amp; Flow)</div>
@@ -291,8 +312,9 @@ function initTerrainPanel() {
             <div class="tr-sl-h"><span>Thermal Strength</span><b id="trThStrVal">55%</b></div>
             <input type="range" id="trThStr" min="0" max="150" step="5" value="55">
           </div>
-          <div class="btn-row" style="margin-top:8px">
-            <button type="button" class="btn" id="trSharpPreset" title="Applies crisp rocky ridges, radial spurs, crags & angular rock facets like Jabal Uhud">Uhud Sharp Rock</button>
+          <div class="btn-row" style="margin-top:8px;flex-wrap:wrap">
+            <button type="button" class="btn" id="trWcSharpPreset" title="World Creator style: razor-sharp main ridges, deep dendritic V-gullies, parallel flank fluting & crisp cliff edges">World Creator Sharp</button>
+            <button type="button" class="btn secondary" id="trSharpPreset" title="Applies crisp rocky ridges, radial spurs, crags & angular rock facets like Jabal Uhud">Uhud Sharp Rock</button>
             <button type="button" class="btn secondary" id="trApplySculpt">Apply Now</button>
             <button type="button" class="btn secondary" id="trResetSculpt">Reset Raw</button>
           </div>
@@ -402,6 +424,9 @@ function initTerrainPanel() {
   };
   bindVal('trScSmooth', 'trScSmoothVal', v => Number(v).toFixed(1));
   bindVal('trRidgeSharp', 'trRidgeSharpVal', v => `${v}%`);
+  bindVal('trGullySharp', 'trGullySharpVal', v => `${v}%`);
+  bindVal('trFlankFlute', 'trFlankFluteVal', v => `${v}%`);
+  bindVal('trCliffSharp', 'trCliffSharpVal', v => `${v}%`);
   bindVal('trCrag', 'trCragVal', v => `${v}%`);
   bindVal('trTerrace', 'trTerraceVal', v => `${v}%`);
   bindVal('trHydIters', 'trHydItersVal', v => String(v));
@@ -409,6 +434,8 @@ function initTerrainPanel() {
   bindVal('trThIters', 'trThItersVal', v => String(v));
   bindVal('trThAngle', 'trThAngleVal', v => `${v}°`);
   bindVal('trThStr', 'trThStrVal', v => `${v}%`);
+  const erosionStyleSel = panel.querySelector('#trErosionStyle');
+  if (erosionStyleSel) erosionStyleSel.onchange = () => scheduleAutoSculpt(0);
   const gridResSel = panel.querySelector('#trGridRes');
   if (gridResSel) gridResSel.onchange = () => scheduleAutoSculpt(0);
   const rockFacetInp = panel.querySelector('#trRockFacet');
@@ -709,7 +736,9 @@ function initTerrainPanel() {
     try {
       const payload = resetRaw ? {
         smooth: 0.0, hydraulicIters: 0, hydraulicStrength: 0, thermalIters: 0, thermalTalusDeg: 40, thermalStrength: 0,
-        ridgeSharpness: 0.0, cragginess: 0.0, terracing: 0.0, gridRes: 160, minHeightM: 0.0,
+        ridgeSharpness: 0.0, cragginess: 0.0, terracing: 0.0,
+        erosionStyle: 'classic', gullySharpness: 0.0, flankFluting: 0.0, cliffSharpness: 0.0,
+        gridRes: 160, minHeightM: 0.0,
         carveRoads: panel.querySelector('#trCarveRoads').checked,
       } : {
         smooth: Number(panel.querySelector('#trScSmooth').value) || 0,
@@ -721,6 +750,10 @@ function initTerrainPanel() {
         ridgeSharpness: (Number(panel.querySelector('#trRidgeSharp')?.value) || 0) / 100.0,
         cragginess: (Number(panel.querySelector('#trCrag')?.value) || 0) / 100.0,
         terracing: (Number(panel.querySelector('#trTerrace')?.value) || 0) / 100.0,
+        erosionStyle: panel.querySelector('#trErosionStyle')?.value || 'classic',
+        gullySharpness: (Number(panel.querySelector('#trGullySharp')?.value) || 0) / 100.0,
+        flankFluting: (Number(panel.querySelector('#trFlankFlute')?.value) || 0) / 100.0,
+        cliffSharpness: (Number(panel.querySelector('#trCliffSharp')?.value) || 0) / 100.0,
         minHeightM: Math.max(0, Number(panel.querySelector('#trMinHeight')?.value) || 0),
         gridRes: Number(panel.querySelector('#trGridRes')?.value) || 160,
         carveRoads: panel.querySelector('#trCarveRoads').checked,
@@ -751,35 +784,70 @@ function initTerrainPanel() {
     }
   };
   panel.querySelector('#trApplySculpt').onclick = () => runSculpt(false);
+  const setCtrl = (id, val, txtId, txt) => {
+    const el = panel.querySelector('#' + id);
+    if (el) el.value = String(val);
+    if (txtId) {
+      const t = panel.querySelector('#' + txtId);
+      if (t) t.textContent = txt;
+    }
+  };
+  const wcPresetBtn = panel.querySelector('#trWcSharpPreset');
+  if (wcPresetBtn) {
+    wcPresetBtn.onclick = () => {
+      setCtrl('trErosionStyle', 'sharp');
+      setCtrl('trScSmooth', 0.2, 'trScSmoothVal', '0.2');
+      setCtrl('trRidgeSharp', 130, 'trRidgeSharpVal', '130%');
+      setCtrl('trGullySharp', 145, 'trGullySharpVal', '145%');
+      setCtrl('trFlankFlute', 135, 'trFlankFluteVal', '135%');
+      setCtrl('trCliffSharp', 115, 'trCliffSharpVal', '115%');
+      setCtrl('trCrag', 85, 'trCragVal', '85%');
+      setCtrl('trTerrace', 0, 'trTerraceVal', '0%');
+      setCtrl('trRockFacet', 65, 'trRockFacetVal', '65%');
+      window.view3dControl?.terrain?.setRockFacet?.(0.65);
+      setCtrl('trGridRes', 384);
+      setCtrl('trHydIters', 24, 'trHydItersVal', '24');
+      setCtrl('trHydStr', 65, 'trHydStrVal', '65%');
+      setCtrl('trThIters', 10, 'trThItersVal', '10');
+      setCtrl('trThStr', 45, 'trThStrVal', '45%');
+      runSculpt(false);
+    };
+  }
   const sharpPresetBtn = panel.querySelector('#trSharpPreset');
   if (sharpPresetBtn) {
     sharpPresetBtn.onclick = () => {
-      panel.querySelector('#trScSmooth').value = '0.2'; panel.querySelector('#trScSmoothVal').textContent = '0.2';
-      panel.querySelector('#trRidgeSharp').value = '115'; panel.querySelector('#trRidgeSharpVal').textContent = '115%';
-      panel.querySelector('#trCrag').value = '110'; panel.querySelector('#trCragVal').textContent = '110%';
-      panel.querySelector('#trTerrace').value = '25'; panel.querySelector('#trTerraceVal').textContent = '25%';
-      const rf = panel.querySelector('#trRockFacet'); if (rf) rf.value = '75';
-      const rfv = panel.querySelector('#trRockFacetVal'); if (rfv) rfv.textContent = '75%';
+      setCtrl('trErosionStyle', 'sharp');
+      setCtrl('trScSmooth', 0.2, 'trScSmoothVal', '0.2');
+      setCtrl('trRidgeSharp', 115, 'trRidgeSharpVal', '115%');
+      setCtrl('trGullySharp', 85, 'trGullySharpVal', '85%');
+      setCtrl('trFlankFlute', 70, 'trFlankFluteVal', '70%');
+      setCtrl('trCliffSharp', 90, 'trCliffSharpVal', '90%');
+      setCtrl('trCrag', 110, 'trCragVal', '110%');
+      setCtrl('trTerrace', 25, 'trTerraceVal', '25%');
+      setCtrl('trRockFacet', 75, 'trRockFacetVal', '75%');
       window.view3dControl?.terrain?.setRockFacet?.(0.75);
-      const gr = panel.querySelector('#trGridRes'); if (gr) gr.value = '240';
-      panel.querySelector('#trHydIters').value = '22'; panel.querySelector('#trHydItersVal').textContent = '22';
-      panel.querySelector('#trThIters').value = '16'; panel.querySelector('#trThItersVal').textContent = '16';
+      setCtrl('trGridRes', 240);
+      setCtrl('trHydIters', 22, 'trHydItersVal', '22');
+      setCtrl('trThIters', 16, 'trThItersVal', '16');
       runSculpt(false);
     };
   }
   panel.querySelector('#trResetSculpt').onclick = () => {
     if (sculptTimer) { clearTimeout(sculptTimer); sculptTimer = null; }
     sculptQueued = false;
-    panel.querySelector('#trScSmooth').value = '0'; panel.querySelector('#trScSmoothVal').textContent = '0.0';
-    panel.querySelector('#trRidgeSharp').value = '0'; panel.querySelector('#trRidgeSharpVal').textContent = '0%';
-    panel.querySelector('#trCrag').value = '0'; panel.querySelector('#trCragVal').textContent = '0%';
-    panel.querySelector('#trTerrace').value = '0'; panel.querySelector('#trTerraceVal').textContent = '0%';
-    const rf = panel.querySelector('#trRockFacet'); if (rf) rf.value = '0';
-    const rfv = panel.querySelector('#trRockFacetVal'); if (rfv) rfv.textContent = '0%';
+    setCtrl('trErosionStyle', 'classic');
+    setCtrl('trScSmooth', 0, 'trScSmoothVal', '0.0');
+    setCtrl('trRidgeSharp', 0, 'trRidgeSharpVal', '0%');
+    setCtrl('trGullySharp', 0, 'trGullySharpVal', '0%');
+    setCtrl('trFlankFlute', 0, 'trFlankFluteVal', '0%');
+    setCtrl('trCliffSharp', 0, 'trCliffSharpVal', '0%');
+    setCtrl('trCrag', 0, 'trCragVal', '0%');
+    setCtrl('trTerrace', 0, 'trTerraceVal', '0%');
+    setCtrl('trRockFacet', 0, 'trRockFacetVal', '0%');
     window.view3dControl?.terrain?.setRockFacet?.(0.0);
-    const gr = panel.querySelector('#trGridRes'); if (gr) gr.value = '160';
-    panel.querySelector('#trHydIters').value = '0'; panel.querySelector('#trHydItersVal').textContent = '0';
-    panel.querySelector('#trThIters').value = '0'; panel.querySelector('#trThItersVal').textContent = '0';
+    setCtrl('trGridRes', 160);
+    setCtrl('trHydIters', 0, 'trHydItersVal', '0');
+    setCtrl('trThIters', 0, 'trThItersVal', '0');
     runSculpt(true);
   };
 
