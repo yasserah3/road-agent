@@ -384,7 +384,7 @@ def apply_alpha_selection(
             "selected_island_ids": [int(i) for i in (selected_island_ids or [])],
         }
 
-    # Rasterize selected centerlines, tight per-class corridors, and unselected side-street centerlines
+    # Rasterize selected centerlines, per-class protected cores, tight corridors, and unselected side-streets
     mpp_val = float(mpp or 0.25)
     work_scale = min(1.0, 2000.0 / max(W, H))
     ww = max(64, int(round(W * work_scale)))
@@ -392,28 +392,45 @@ def apply_alpha_selection(
     mpp_work = max(0.05, mpp_val / max(1e-6, work_scale))
 
     sel_center_im = Image.new("L", (ww, wh), 0)
+    sel_core_im = Image.new("L", (ww, wh), 0)
     sel_corridor_im = Image.new("L", (ww, wh), 0)
     unsel_im = Image.new("L", (ww, wh), 0)
     sel_c_draw = ImageDraw.Draw(sel_center_im)
+    sel_core_draw = ImageDraw.Draw(sel_core_im)
     sel_cor_draw = ImageDraw.Draw(sel_corridor_im)
     unsel_draw = ImageDraw.Draw(unsel_im)
     sel_polylines_px: list[dict] = []
 
+    def _core_half_width_m(hw_s: str, cat_s: str) -> float:
+        h = str(hw_s or "").strip().lower()
+        if h in ("motorway", "trunk"):
+            return 10.0
+        if h in ("primary", "secondary"):
+            return 8.0
+        if h in ("motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary", "tertiary_link"):
+            return 6.5
+        return 6.5 if cat_s == "main" else 4.5
+
     for st in all_streets:
         is_sel = str(st.get("id")) in sel_set
         hw_str = str(st.get("highway") or "")
-        hw_m = _highway_half_width_m(hw_str, st.get("category", "local"))
-        cor_w = max(3, int(round((2.0 * hw_m) / mpp_work)))
+        cat_str = str(st.get("category") or "local")
+        hw_m = _highway_half_width_m(hw_str, cat_str)
+        # Allow a generous corridor (+3 m) to absorb Google-vs-OSM projection offsets on motorways/primaries
+        cor_w = max(5, int(round((2.0 * (hw_m + 3.0)) / mpp_work)))
         cor_r = max(1, cor_w // 2)
+        core_w = max(3, int(round((2.0 * _core_half_width_m(hw_str, cat_str)) / mpp_work)))
+        core_r = max(1, core_w // 2)
         for seg in st.get("segments") or []:
             if len(seg) < 2:
                 continue
             pts = [(float(p[0]) * (ww - 1), float(p[1]) * (wh - 1)) for p in seg]
             if is_sel:
                 sel_c_draw.line(pts, fill=255, width=2)
-                sel_cor_draw.line(pts, fill=255, width=cor_w)
-                # Round joints so sharp highway curves stay smooth
-                for px, py in pts:
+                sel_core_draw.line(pts, fill=255, width=core_w, joint="curve")
+                sel_cor_draw.line(pts, fill=255, width=cor_w, joint="curve")
+                for px, py in (pts[0], pts[-1]):
+                    sel_core_draw.ellipse((px - core_r, py - core_r, px + core_r, py + core_r), fill=255)
                     sel_cor_draw.ellipse((px - cor_r, py - cor_r, px + cor_r, py + cor_r), fill=255)
                 sel_polylines_px.append({
                     "highway": hw_str,
@@ -423,6 +440,7 @@ def apply_alpha_selection(
                 unsel_draw.line(pts, fill=255, width=2)
 
     sel_center = np.array(sel_center_im) > 0
+    sel_core = np.array(sel_core_im) > 0
     sel_corridor = np.array(sel_corridor_im) > 0
     unsel_mask = np.array(unsel_im) > 0
 
@@ -437,57 +455,72 @@ def apply_alpha_selection(
             "selected_island_ids": [int(i) for i in (selected_island_ids or [])],
         }
 
-    # Subtract unselected side-streets cleanly outside the selected road's core (no dangling side stubs!)
+    # Subtract unselected side-streets cleanly outside each selected road's per-class core
+    # (so unselected parallel frontage/service roads NEVER chop away a selected motorway!)
     dist_sel = ndi.distance_transform_edt(~sel_center)
-    core_px = max(1.5, 4.5 / mpp_work)
     if unsel_mask.any():
         dist_unsel = ndi.distance_transform_edt(~unsel_mask)
-        # Inside core_px of selected centerline, always keep (preserves junctions); outside core_px,
-        # require strictly closer to selected road than any unselected side street AND inside tight corridor.
-        keep_work = sel_corridor & ((dist_sel <= core_px) | (dist_sel < dist_unsel))
+        keep_work = sel_corridor & (sel_core | (dist_sel < dist_unsel))
     else:
         keep_work = sel_corridor
 
-    # Downsample road_orig to work grid to prune detached floating blobs & narrow side-stubs
+    # Upsample the smooth corridor/Voronoi mask (NOT the thin road mask!) to full native resolution
+    # so 3-5 px zoom-16 streets suffer ZERO downsampling thinning or breaks!
     if work_scale < 0.999:
-        road_work = np.array(Image.fromarray(gray).resize((ww, wh), Image.Resampling.BILINEAR)) > 127
+        keep_full = np.array(
+            Image.fromarray((keep_work.astype(np.uint8) * 255), mode="L").resize((W, H), Image.Resampling.BILINEAR)
+        ) > 127
     else:
-        road_work = road_orig
-
-    filt_work = road_work & keep_work
-
-    # Keep ONLY connected components that actually intersect a selected centerline (drops floating detached blobs!)
-    lab, n_comp = ndi.label(filt_work)
-    if n_comp > 0:
-        touching = np.unique(lab[sel_center & filt_work])
-        touching = touching[touching > 0]
-        if touching.size > 0:
-            filt_work = np.isin(lab, touching)
-        else:
-            filt_work = np.zeros_like(filt_work)
-
-    # Gently prune thin perpendicular stub spurs on high-res maps without eroding narrow zoom-16 carriageways
-    stub_r = min(3, int(round(1.8 / mpp_work)))
-    if stub_r >= 1:
-        yy, xx = np.ogrid[-stub_r:stub_r + 1, -stub_r:stub_r + 1]
-        disk = (xx * xx + yy * yy) <= (stub_r * stub_r)
-        opened = ndi.binary_opening(filt_work, structure=disk)
-        # Preserve thin selected roads near their centerline while trimming outer dangling stubs
-        filt_work = opened | (filt_work & (dist_sel <= max(2.0, 3.5 / mpp_work)))
-
-    if work_scale < 0.999:
-        keep_full = np.array(Image.fromarray((filt_work.astype(np.uint8) * 255)).resize((W, H), Image.Resampling.BILINEAR)) > 127
-    else:
-        keep_full = filt_work
+        keep_full = keep_work
 
     filtered = road_orig & keep_full
+
+    # Keep ONLY connected components that intersect a selected centerline band (tolerant to ~6 m OSM shift)
+    if filtered.any():
+        touch_im = Image.new("L", (W, H), 0)
+        t_dr = ImageDraw.Draw(touch_im)
+        touch_w = max(5, int(round(12.0 / max(0.05, mpp_val))))
+        for item in sel_polylines_px:
+            pts_f = item["pts"]
+            if len(pts_f) >= 2:
+                t_dr.line(pts_f, fill=255, width=touch_w)
+        touch_band = np.array(touch_im) > 0
+        lab, n_comp = ndi.label(filtered)
+        if n_comp > 0:
+            touching = np.unique(lab[touch_band & filtered])
+            touching = touching[touching > 0]
+            if touching.size > 0:
+                filtered = np.isin(lab, touching)
+            else:
+                filtered = np.zeros_like(filtered)
+
+    # On high-res maps (<= 1.2 m/px), gently prune thin outer stub spurs outside core
+    stub_r = min(3, int(round(1.8 / max(0.05, mpp_val))))
+    if stub_r >= 1 and mpp_val <= 1.2 and filtered.any():
+        yy, xx = np.ogrid[-stub_r:stub_r + 1, -stub_r:stub_r + 1]
+        disk = (xx * xx + yy * yy) <= (stub_r * stub_r)
+        core_full = (
+            np.array(Image.fromarray((sel_core.astype(np.uint8) * 255), mode="L").resize((W, H), Image.Resampling.BILINEAR)) > 127
+            if work_scale < 0.999
+            else sel_core
+        )
+        opened = ndi.binary_opening(filtered, structure=disk)
+        filtered = opened | (filtered & core_full)
+
     ai_rep = None
     if filtered.any():
         try:
             from app import alpha_enhancer as AE
-            med_mask = AE.build_dual_carriageway_median_mask(
+            guides = AE.build_dual_carriageway_guides(
                 sel_polylines_px, (H, W), mpp_val, road_mask=filtered
             )
+            med_mask = guides["median_mask"]
+            car_mask = guides["carriageway_mask"]
+            rep_mask = guides.get("replace_mask")
+            if rep_mask is not None and rep_mask.any() and car_mask.any():
+                filtered = (filtered & ~rep_mask) | car_mask
+            elif car_mask.any():
+                filtered = filtered | car_mask
             if med_mask.any():
                 filtered = filtered & ~med_mask
             filtered, ai_rep = AE.enhance_road_alpha(
@@ -498,6 +531,7 @@ def apply_alpha_selection(
                 straightness=0.85,
                 osm_polylines_px=sel_polylines_px,
                 median_mask=med_mask if med_mask.any() else None,
+                carriageway_mask=car_mask if car_mask.any() else None,
             )
         except Exception:
             pass
@@ -516,5 +550,7 @@ def apply_alpha_selection(
             "before": ai_rep.get("before", {}).get("quality_score"),
             "after": ai_rep.get("after", {}).get("quality_score"),
             "dual_carriageway_median_px": ai_rep.get("dual_carriageway_median_px", 0),
+            "dual_carriageway_reinforced_px": ai_rep.get("dual_carriageway_reinforced_px", 0),
+            "thin_native_mode": ai_rep.get("thin_native_mode", False),
         }
     return out_meta
