@@ -724,10 +724,18 @@
                 <input type="number" id="coBldMap" min="0" step="1" value="0"></label>
               <div class="note" id="coFilesNote">Paste each file's full path (in Explorer: Shift + right-click the file, Copy as path).</div>
             </details>
-            <div style="display:flex;flex-direction:column;gap:5px;margin-top:6px">
-              <button type="button" class="btn secondary" id="btnCoordsTerrain" style="margin-top:0" title="Generate only the 3D terrain elevation map for these coordinates (no road alpha)">Generate Terrain</button>
-              <button type="button" class="btn secondary" id="btnCoordsRoads" style="margin-top:0" title="Download maps, make the road alpha, and generate only roads &amp; islands (flat, no terrain)">Generate Roads &amp; Islands</button>
-              <button type="button" class="btn" id="btnCoords" style="margin-top:0" title="Download maps, make the road alpha, generate terrain above min height, and wrap roads &amp; islands over mountain curves">Generate Whole Map</button>
+            <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px">
+                <span style="font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)">Generate Options</span>
+                <span id="coActiveModeBadge" style="font-size:10px;color:var(--blue-ink);font-weight:600">Whole Map</span>
+              </div>
+              <button type="button" class="btn" id="btnCoords" style="margin-top:0;width:100%" title="Download maps, make the road alpha, generate terrain above min height, and wrap roads &amp; islands over mountain curves">Generate Whole Map</button>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:5px">
+                <button type="button" class="btn secondary" id="btnCoordsRoadsOnly" style="margin-top:0;padding:7px 6px;font-size:11.5px" title="Generate only the roads in the selected coordinates (no islands, no terrain)">Generate Roads</button>
+                <button type="button" class="btn secondary" id="btnCoordsIslandsOnly" style="margin-top:0;padding:7px 6px;font-size:11.5px" title="Detect &amp; generate only the city islands in the selected coordinates (no roads, no terrain)">Generate Islands</button>
+                <button type="button" class="btn secondary" id="btnCoordsRoads" style="margin-top:0;padding:7px 6px;font-size:11.5px" title="Download maps, make the road alpha, and generate both roads &amp; islands (flat, no terrain)">Roads &amp; Islands</button>
+                <button type="button" class="btn secondary" id="btnCoordsTerrain" style="margin-top:0;padding:7px 6px;font-size:11.5px" title="Generate only the 3D terrain elevation map for these coordinates (no road alpha)">Generate Terrain</button>
+              </div>
             </div>
             <button type="button" class="btn secondary" id="btnCoordsStop" hidden>Stop</button>
             <div class="co-bar" id="coBar" hidden><i></i><span></span></div>
@@ -735,7 +743,7 @@
               <figure data-k="satellite"><div class="thumb"></div><figcaption>Satellite</figcaption></figure>
               <figure data-k="street"><div class="thumb"></div><figcaption>Street map</figcaption></figure>
               <figure data-k="street_low" hidden><div class="thumb"></div><figcaption>Zoom 16</figcaption></figure>
-              <figure data-k="alpha"><div class="thumb"></div><figcaption>Alpha</figcaption></figure>
+              <figure data-k="alpha" title="Click to open interactive Roads &amp; Islands selector on this Alpha mask"><div class="thumb"></div><figcaption>Alpha ✎</figcaption></figure>
               <figure data-k="check"><div class="thumb"></div><figcaption>Check</figcaption></figure>
               <figure data-k="sea" hidden><div class="thumb"></div><figcaption>Sea</figcaption></figure>
               <figure data-k="terrain" hidden><div class="thumb"></div><figcaption>Terrain</figcaption></figure>
@@ -748,6 +756,7 @@
             <div><div class="imgrow-t">Street mask</div><div class="imgrow-s">White is road</div></div>
             <button class="load" type="button">Load</button>
           </div>
+          <button type="button" class="btn secondary" id="btnAlphaSelect" hidden style="margin-top:6px;width:100%" title="Open interactive map window to pick specific Main Roads, Local Roads, and/or Islands from this Alpha mask">Select Roads / Islands on Alpha…</button>
         </div>
       </section>
 
@@ -2139,6 +2148,7 @@
 <script type="module" src="data-center.js"></script>
 <script type="module" src="vfx-tab.js"></script>
 <script type="module" src="dynamic-material-studio.js"></script>
+<script type="module" src="alpha-selector-modal.js"></script>
 <script type="module" src="terrain-panel.js"></script>
 <script type="module" src="panel-resizer.js"></script>
 <!-- the look and the help (last: only styles and tooltips, no behaviour) -->
