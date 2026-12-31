@@ -188,11 +188,11 @@ def detect(gray: np.ndarray, divider_limit: float = DIVIDER_LIMIT_PX):
     # them), not every pair: the same groups, without millions of comparisons
     if len(cands) > 1:
         from scipy.spatial import cKDTree
-        reach = 1.6 * 2 * max(c["hw"] for c in cands)
+        reach = 1.35 * 2 * max(c["hw"] for c in cands)
         tree = cKDTree(np.array([[c["y"], c["x"]] for c in cands]))
         for i, j in sorted(tree.query_pairs(reach)):
             a, b = cands[i], cands[j]
-            if math.hypot(a["y"] - b["y"], a["x"] - b["x"]) < 1.6 * (a["hw"] + b["hw"]):
+            if math.hypot(a["y"] - b["y"], a["x"] - b["x"]) < 1.35 * (a["hw"] + b["hw"]):
                 parent[find(i)] = find(j)
     groups = {}
     for i in range(len(cands)):
@@ -204,8 +204,11 @@ def detect(gray: np.ndarray, divider_limit: float = DIVIDER_LIMIT_PX):
         cx = float(np.mean([m["x"] for m in members]))
         spread = max(math.hypot(m["y"] - cy, m["x"] - cx) for m in members)
         hw = max(m["hw"] for m in members)
+        # Keep junction disc tight to real kerb fillets so wide/dual-carriageway
+        # intersections don't erase 50-60 m of approaching lane lines.
+        r_tight = max(6.0, min(1.45 * hw + 0.9 * spread, 2.6 * hw + 0.5 * spread))
         junctions.append({"cy": cy, "cx": cx, "hw": hw, "n_cand": len(members),
-                          "r": max(6.0, 2.0 * hw + spread)})
+                          "r": r_tight})
 
     seg = sk.astype(bool).copy()
     for j in junctions:
@@ -256,7 +259,9 @@ def detect(gray: np.ndarray, divider_limit: float = DIVIDER_LIMIT_PX):
         gaps = [round(((arms[(i + 1) % k]["angle"] - arms[i]["angle"]) % 360), 1)
                 for i in range(k)] if k else []
         j["gaps"] = gaps
-        if j["n_cand"] >= 5 or k >= 7:
+        # Only flag truly massive multi-level highway interchanges, not standard
+        # 4-way dual-carriageway boulevards with a central island (5-12 cands, 6-8 arms).
+        if j["n_cand"] >= 14 or k >= 10:
             j["type"] = "interchange (flagged)"
         elif k <= 2:
             j["type"] = "not a junction"

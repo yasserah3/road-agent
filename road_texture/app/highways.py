@@ -178,14 +178,15 @@ def _refine(P, road, half_px, px):
     if len(P) < 5:
         return P, np.full(len(P), 2 * half_px * px)
     win = max(5, int(2.0 * half_px))
-    # measured from a smooth line, not the skeleton itself (it steps towards every side street's
-    # branch point, and a kerb measured from there looks moved)
-    P = _smooth(P, 4 * win + 1)
+    # Gentle smoothing keeps curves true to the road (a huge 4*win window pulls
+    # the centreline off curves and pushes yellow edge lines onto the grass).
+    init_win = min(25, max(5, win // 2)) | 1
+    P = _smooth(P, init_win)
     arc = np.arange(len(P), dtype=float)
     t = np.arange(0.0, 1.8 * half_px + 3.0, 0.5)
     wid = np.full(len(P), 2 * half_px)
     for _ in range(2):
-        T = np.gradient(_smooth(P, 2 * win + 1), axis=0)
+        T = np.gradient(_smooth(P, min(21, max(5, win // 2)) | 1), axis=0)
         T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-9)
         N = np.column_stack([-T[:, 1], T[:, 0]])
 
@@ -204,24 +205,44 @@ def _refine(P, road, half_px, px):
         ok = ha & hb
         if ok.sum() < 3:
             break
-        # the width against the road's own width here, its narrower readings nearby (a side
-        # street, a bay or a corner's rounding only ever widens it, where the road itself
-        # narrows or widens along its length the readings follow): the line being off the
-        # middle changes neither
         w = a + b
-        ref = _rolling(np.where(ok, w, np.nan), 3 * win, lambda v, axis: np.nanpercentile(v, 25, axis=axis))
-        ref = np.where(np.isfinite(ref), ref, np.nanmedian(w[ok]))
-        ok &= w <= ref + np.maximum(1.5, 0.04 * ref)
+        # Reject artificially narrow readings at diagonal road-end cuts so lanes
+        # never pinch inward into a funnel at the ends of a road.
+        global_med = float(np.nanmedian(w[ok]))
+        ok &= w >= 0.72 * global_med
         if ok.sum() < 3:
             break
-        # each kept reading steadied by its neighbours (a median keeps a change of width sharp),
-        # carried across the openings, then smoothed a little
+        ref = _rolling(np.where(ok, w, np.nan), min(45, 2 * win), lambda v, axis: np.nanpercentile(v, 35, axis=axis))
+        ref = np.where(np.isfinite(ref), ref, global_med)
+        ok &= w <= ref + np.maximum(1.5, 0.06 * ref)
+        if ok.sum() < 3:
+            break
         mid = np.interp(arc, arc[ok], ndi.median_filter(((a - b) / 2)[ok], size=9, mode="nearest"))
         wid = np.interp(arc, arc[ok], ndi.median_filter((a + b)[ok], size=9, mode="nearest"))
-        mid = _smooth(mid[:, None], max(5, win // 2))[:, 0]
-        wid = _smooth(wid[:, None], max(5, win // 2))[:, 0]
+        mid = _smooth(mid[:, None], min(15, max(5, win // 3)))[:, 0]
+        wid = _smooth(wid[:, None], min(15, max(5, win // 3)))[:, 0]
         P = P + N * mid[:, None]
-    return _smooth(P, 5), np.maximum(0.0, wid - 0.5) * px
+
+    P = _smooth(P, 5)
+    # Final strict kerb containment: clamp wid to the exact inscribed asphalt
+    # diameter 2 * dt(P) so edge lines NEVER float off the road onto grass.
+    dt_map = ndi.distance_transform_edt(road)
+    xi = np.clip(np.round(P[:, 0]).astype(int), 0, W - 1)
+    yi = np.clip(np.round(P[:, 1]).astype(int), 0, H - 1)
+    dt_p = dt_map[yi, xi]
+    end_pad = min(int(round(half_px)) + 2, max(2, len(P) // 10))
+    interior = np.zeros(len(P), bool)
+    if len(P) > 2 * end_pad:
+        interior[end_pad:-end_pad] = True
+    else:
+        interior[:] = True
+    safe_cap = np.where(interior, np.maximum(2.0, 2.0 * dt_p - 0.5), wid)
+    wid = np.minimum(wid, safe_cap)
+    # Keep road ends at the nearest interior width (prevents funnel pinching at diagonal end cuts)
+    if len(P) > 2 * end_pad and end_pad > 0:
+        wid[:end_pad] = wid[end_pad]
+        wid[-end_pad:] = wid[-end_pad - 1]
+    return P, np.maximum(0.0, wid - 0.5) * px
 
 
 def chains(det, mpp, hw, road=None):
@@ -246,6 +267,22 @@ def chains(det, mpp, hw, road=None):
     keep[np.unique(lab[strong])] = True
     keep[0] = False
     core = keep[lab]
+    # Break highway centrelines at real 4-way crossroads and complex/dual-carriageway
+    # intersections so lane lines stop cleanly at intersections instead of blasting straight through.
+    cross_jns = []
+    for j in (det.get("junctions") or ()):
+        if j.get("type") in ("crossroads", "skewed crossroads", "complex"):
+            real_arms = [a for a in (j.get("arms") or ()) if float(a.get("width_px", 0.0)) * px >= 4.0]
+            if len(real_arms) >= 4 or (j.get("type") == "complex" and len(real_arms) >= 3):
+                cross_jns.append(j)
+                H_m, W_m = core.shape
+                r_cut = max(4.0, min(float(j.get("r", 8.0)), 1.6 * float(j.get("hw", 6.0)) + 2.0))
+                cy_j, cx_j = float(j["cy"]), float(j["cx"])
+                y0, y1 = max(0, int(math.floor(cy_j - r_cut))), min(H_m, int(math.ceil(cy_j + r_cut)) + 1)
+                x0, x1 = max(0, int(math.floor(cx_j - r_cut))), min(W_m, int(math.ceil(cx_j + r_cut)) + 1)
+                if y1 > y0 and x1 > x0:
+                    yy, xx = np.ogrid[y0:y1, x0:x1]
+                    core[y0:y1, x0:x1][(yy - cy_j) ** 2 + (xx - cx_j) ** 2 <= r_cut ** 2] = False
     coords, nbr, deg = _graph(core)
     if not len(coords):
         return []
@@ -283,7 +320,7 @@ def chains(det, mpp, hw, road=None):
                         continue
                     vector = _direction(coords, branches[other]['px'], end == 'b', max(6, T * 2))
                     angle = float(direction @ vector)
-                    if angle <= -math.cos(math.radians(IN_LINE)) or len(candidates) == 2:
+                    if angle <= -math.cos(math.radians(IN_LINE)):
                         options.append((angle, other))
                 if options:
                     added.add(min(options)[1])
@@ -333,15 +370,20 @@ def chains(det, mpp, hw, road=None):
     links = {}                                               # (branch, side) -> (branch, side) it runs on into
     stops = set()                                            # (branch, side) ending at a crossing: cut back
     cos_in = math.cos(math.radians(IN_LINE))
+    cos_corner = math.cos(math.radians(48.0))
     for k, inc in ends_at.items():
-        if len(inc) == 2:
-            links[inc[0]], links[inc[1]] = inc[1], inc[0]
-            continue
         dirs = []
         for bi, side in inc:
             br = branches[bi]
             hw_px = float(np.median(dt[coords[br["px"], 0], coords[br["px"], 1]]))
             dirs.append(_direction(coords, br["px"], side == "b", max(6.0, hw_px)))
+        if len(inc) == 2:
+            # Never link two roads meeting at a sharp ~90-degree corner (would sweep lanes across the kerb!)
+            if float(dirs[0] @ dirs[1]) <= -cos_corner:
+                links[inc[0]], links[inc[1]] = inc[1], inc[0]
+            else:
+                stops.update(inc)
+            continue
         if len(inc) == 3:
             best = None
             for i in range(3):
@@ -366,6 +408,12 @@ def chains(det, mpp, hw, road=None):
     # chains: branches strung together through their links
     used = set()
     out = []
+    def _near_cross(pt_xy):
+        for j in cross_jns:
+            if math.hypot(pt_xy[0] - j["cx"], pt_xy[1] - j["cy"]) <= float(j["r"]) + 4.0:
+                return True
+        return False
+
     for bi in range(len(branches)):
         if bi in used:
             continue
@@ -393,26 +441,55 @@ def chains(det, mpp, hw, road=None):
             continue
         # cut back from a crossing to where the road is its own width again
         med = float(np.median(dt[pix[:, 0], pix[:, 1]]))
-        lo, hi = 0, len(pix)
-        if (seq[0][0], seq[0][2]) in stops:
-            while lo < hi - 1 and dt[pix[lo, 0], pix[lo, 1]] > 1.15 * med:
-                lo += 1
-            lo = min(hi - 1, lo + int(med))
-        if (seq[-1][0], seq[-1][3]) in stops:
-            while hi - 1 > lo and dt[pix[hi - 1, 0], pix[hi - 1, 1]] > 1.15 * med:
-                hi -= 1
-            hi = max(lo + 1, hi - int(med))
-        pix = pix[lo:hi]
-        P = pix[:, ::-1].astype(float)
-        if len(P) < 2 or float(np.hypot(*np.diff(P, axis=0).T).sum()) * px < MIN_M:
-            continue
-        Q, wid = _refine(_smooth(P, 5), road, med, px)
-        Qs = _resample(Q, STEP_PX)
-        arc_q = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(Q, axis=0).T))])
-        arc_s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(Qs, axis=0).T))])
-        ws = np.interp(arc_s, arc_q, wid)
-        out.append({"pts": [[round(float(x), 2), round(float(y), 2)] for x, y in Qs],
-                    "w": [round(float(v), 2) for v in ws], "length_m": round(float(arc_s[-1]) * px, 1),
-                    "stop_start": (seq[0][0], seq[0][2]) in stops,
-                    "stop_end": (seq[-1][0], seq[-1][3]) in stops})
+        st_start = (seq[0][0], seq[0][2]) in stops or _near_cross((float(pix[0, 1]), float(pix[0, 0])))
+        st_end = (seq[-1][0], seq[-1][3]) in stops or _near_cross((float(pix[-1, 1]), float(pix[-1, 0])))
+        # Split at any sharp internal corner (>60 deg turn over ~1.5*med px) so L-corners
+        # around islands/intersections never sweep lane lines across the kerb.
+        span = max(8, int(round(1.5 * med)))
+        cuts = []
+        if len(pix) > 2 * span + 4:
+            pf = pix[:, ::-1].astype(float)
+            v1 = pf[span:-span] - pf[:-2 * span]
+            v2 = pf[2 * span:] - pf[span:-span]
+            n1 = np.maximum(np.linalg.norm(v1, axis=1), 1e-6)
+            n2 = np.maximum(np.linalg.norm(v2, axis=1), 1e-6)
+            dots = (v1[:, 0] * v2[:, 0] + v1[:, 1] * v2[:, 1]) / (n1 * n2)
+            sharp = np.nonzero(dots < 0.50)[0] + span  # > 60 degree bend
+            if len(sharp):
+                # Group contiguous sharp indices and pick the sharpest point in each group
+                grp_starts = np.concatenate([[0], np.nonzero(np.diff(sharp) > span)[0] + 1, [len(sharp)]])
+                for gs, ge in zip(grp_starts[:-1], grp_starts[1:]):
+                    chunk = sharp[gs:ge]
+                    best_k = int(chunk[np.argmin(dots[chunk - span])])
+                    cuts.append(best_k)
+        bounds = [0] + cuts + [len(pix)]
+        for ci_idx in range(len(bounds) - 1):
+            a_i, b_i = bounds[ci_idx], bounds[ci_idx + 1]
+            sub = pix[a_i:b_i]
+            if len(sub) < 4:
+                continue
+            sub_st0 = st_start if ci_idx == 0 else True
+            sub_st1 = st_end if ci_idx == len(bounds) - 2 else True
+            lo, hi = 0, len(sub)
+            if sub_st0:
+                while lo < hi - 1 and dt[sub[lo, 0], sub[lo, 1]] > 1.15 * med:
+                    lo += 1
+                lo = min(hi - 1, lo + int(med))
+            if sub_st1:
+                while hi - 1 > lo and dt[sub[hi - 1, 0], sub[hi - 1, 1]] > 1.15 * med:
+                    hi -= 1
+                hi = max(lo + 1, hi - int(med))
+            sub = sub[lo:hi]
+            P = sub[:, ::-1].astype(float)
+            if len(P) < 2 or float(np.hypot(*np.diff(P, axis=0).T).sum()) * px < MIN_M:
+                continue
+            Q, wid = _refine(_smooth(P, 5), road, med, px)
+            Qs = _resample(Q, STEP_PX)
+            arc_q = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(Q, axis=0).T))])
+            arc_s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(Qs, axis=0).T))])
+            ws = np.interp(arc_s, arc_q, wid)
+            out.append({"pts": [[round(float(x), 2), round(float(y), 2)] for x, y in Qs],
+                        "w": [round(float(v), 2) for v in ws], "length_m": round(float(arc_s[-1]) * px, 1),
+                        "stop_start": sub_st0,
+                        "stop_end": sub_st1})
     return out
