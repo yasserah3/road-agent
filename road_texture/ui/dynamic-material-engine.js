@@ -740,6 +740,13 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
           else if (mode == 6) return top;
           return mix(base, clamp(res, 0.0, 1.0), clamp(op, 0.0, 1.0));
         }
+        vec4 dynSampleAtlas(sampler2D tex, vec2 uv, vec2 ddx, vec2 ddy) {
+          #if __VERSION__ >= 300
+            return textureGrad(tex, uv, ddx, ddy);
+          #else
+            return texture2D(tex, uv);
+          #endif
+        }
       `)
       .replace('#include <map_fragment>', `
         #include <map_fragment>
@@ -762,8 +769,8 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
         float dynMetSm    = max(0.03, dynExC.b);
         float dynAoRad    = max(0.5, dynExC.a * 4.0);
 
-        vec2 dynMinUv = dynRect.xy + vec2(1.5 / uDynAtlasSize);
-        vec2 dynMaxUv = max(dynMinUv, dynRect.zw - vec2(1.5 / uDynAtlasSize));
+        vec2 dynMinUv = dynRect.xy + vec2(2.0 / uDynAtlasSize);
+        vec2 dynMaxUv = max(dynMinUv, dynRect.zw - vec2(2.0 / uDynAtlasSize));
         vec2 dynTileSpan = max(vec2(1e-4), dynMaxUv - dynMinUv);
         float dynPx = 1.0 / max(256.0, uDynAtlasSize);
 
@@ -771,17 +778,22 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
         vec4 dynTileCfg = dynLut(vDynNodeId, 12.0);
         vec2 dynTileRep = (dynTileCfg.a > 0.5) ? max(vec2(0.05), dynTileCfg.rg * 32.0) : vec2(1.0);
         vec2 dynLocal0 = clamp((vMapUv - dynMinUv) / dynTileSpan, 0.0, 1.0);
+        vec2 dynContinuousUv = dynLocal0 * dynTileRep * dynTileSpan;
+        // Continuous unwrapped derivatives prevent GPU mipmap spikes (1px seam lines) at fract() wrap borders
+        vec2 dynMaxGrad = dynTileSpan * 0.25;
+        vec2 dynDdx = clamp(dFdx(dynContinuousUv), -dynMaxGrad, dynMaxGrad);
+        vec2 dynDdy = clamp(dFdy(dynContinuousUv), -dynMaxGrad, dynMaxGrad);
         vec2 dynTiledLocal = fract(dynLocal0 * dynTileRep);
         vec2 dynUv = dynMinUv + dynTiledLocal * dynTileSpan;
 
         // Resample modular atlas at tiled UV + wrapped neighborhood for seamless Normal/AO extraction
-        diffuseColor.rgb = texture2D(map, dynUv).rgb;
+        diffuseColor.rgb = dynSampleAtlas(map, dynUv, dynDdx, dynDdy).rgb;
         vec3 dynC0 = diffuseColor.rgb;
         vec2 dynStepLocal = vec2(dynPx * dynNorRad) / dynTileSpan;
-        vec3 dynCL = texture2D(map, dynMinUv + fract(dynTiledLocal + vec2(-dynStepLocal.x, 0.0)) * dynTileSpan).rgb;
-        vec3 dynCR = texture2D(map, dynMinUv + fract(dynTiledLocal + vec2( dynStepLocal.x, 0.0)) * dynTileSpan).rgb;
-        vec3 dynCD = texture2D(map, dynMinUv + fract(dynTiledLocal + vec2(0.0, -dynStepLocal.y)) * dynTileSpan).rgb;
-        vec3 dynCU = texture2D(map, dynMinUv + fract(dynTiledLocal + vec2(0.0,  dynStepLocal.y)) * dynTileSpan).rgb;
+        vec3 dynCL = dynSampleAtlas(map, dynMinUv + fract(dynTiledLocal + vec2(-dynStepLocal.x, 0.0)) * dynTileSpan, dynDdx, dynDdy).rgb;
+        vec3 dynCR = dynSampleAtlas(map, dynMinUv + fract(dynTiledLocal + vec2( dynStepLocal.x, 0.0)) * dynTileSpan, dynDdx, dynDdy).rgb;
+        vec3 dynCD = dynSampleAtlas(map, dynMinUv + fract(dynTiledLocal + vec2(0.0, -dynStepLocal.y)) * dynTileSpan, dynDdx, dynDdy).rgb;
+        vec3 dynCU = dynSampleAtlas(map, dynMinUv + fract(dynTiledLocal + vec2(0.0,  dynStepLocal.y)) * dynTileSpan, dynDdx, dynDdy).rgb;
 
         float l0 = dynLuma(dynC0);
         float lL = dynLuma(dynCL), lR = dynLuma(dynCR), lD = dynLuma(dynCD), lU = dynLuma(dynCU);
@@ -799,9 +811,10 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
         // 4) Ambient Occlusion extracted from wider neighborhood cavity darkening
         float dynAO = 1.0;
         if (dynAoStr > 0.01) {
+          vec2 dynAoStep = vec2(dynPx * dynAoRad * 2.0) / dynTileSpan;
           float lWide = (
-            dynLuma(texture2D(map, clamp(dynUv + vec2(-dynPx * dynAoRad * 2.0, -dynPx * dynAoRad * 2.0), dynMinUv, dynMaxUv)).rgb) +
-            dynLuma(texture2D(map, clamp(dynUv + vec2( dynPx * dynAoRad * 2.0,  dynPx * dynAoRad * 2.0), dynMinUv, dynMaxUv)).rgb) +
+            dynLuma(dynSampleAtlas(map, dynMinUv + fract(dynTiledLocal - dynAoStep) * dynTileSpan, dynDdx, dynDdy).rgb) +
+            dynLuma(dynSampleAtlas(map, dynMinUv + fract(dynTiledLocal + dynAoStep) * dynTileSpan, dynDdx, dynDdy).rgb) +
             lL + lR + lD + lU
           ) / 6.0;
           float cavity = clamp(1.0 - max(0.0, lWide - l0) * 2.8 - (1.0 - l0) * 0.22, 0.0, 1.0);
@@ -895,7 +908,7 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
       `);
   };
 
-  mat.customProgramCacheKey = () => 'rta_dynamic_modular_pbr_v2';
+  mat.customProgramCacheKey = () => 'rta_dynamic_modular_pbr_v3';
   return mat;
 }
 
