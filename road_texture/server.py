@@ -6387,24 +6387,40 @@ def enhance_alpha_endpoint(payload: dict):
         gray = np.array(im.convert("L"))
     H, W = gray.shape
 
-    # Optional street map RGB & water mask for map-guided gap/water checking
+    # Optional street map RGB, OSM road polylines (for dual-carriageway median preservation), & water mask
     street_rgb = None
+    osm_polys_px = None
     coords_meta = orig_meta.get("coords") or {}
     ckey = coords_meta.get("key")
     if ckey and re.fullmatch(r"[0-9a-f]{12}", str(ckey)):
-        st_p = COORDS / str(ckey) / "street.png"
+        area_dir = COORDS / str(ckey)
+        st_p = area_dir / "street.png"
         if st_p.is_file():
             try:
                 with Image.open(st_p) as sim:
                     street_rgb = np.array(sim.convert("RGB"))
             except Exception:
                 street_rgb = None
+        gj_p = area_dir / "roads.geojson"
+        if gj_p.is_file():
+            bounds_val = coords_meta.get("bounds")
+            if not bounds_val and (area_dir / "area.json").is_file():
+                try:
+                    bounds_val = json.loads((area_dir / "area.json").read_text(encoding="utf-8")).get("bounds")
+                except Exception:
+                    bounds_val = None
+            if bounds_val:
+                try:
+                    osm_polys_px = AE.osm_geojson_to_polylines_px(gj_p, bounds_val, (H, W))
+                except Exception:
+                    osm_polys_px = None
     wm_path = orig_meta.get("water_mask_path")
     water_mask = RB.load_water_mask_for_path(orig_path, (H, W), extra_paths=[wm_path] if wm_path else None)
 
     enhanced_bool, report = AE.enhance_road_alpha(
         gray, mpp, street_rgb=street_rgb, water_mask=water_mask,
         max_iters=max_iters, target_score=94.0, straightness=straightness,
+        osm_polylines_px=osm_polys_px,
     )
 
     image_id = uuid.uuid4().hex[:12]
