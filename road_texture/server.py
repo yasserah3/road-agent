@@ -2506,8 +2506,14 @@ async def terrain_sculpt(req: Request):
     ridge_sharpness = max(0.0, min(2.0, float(body.get("ridgeSharpness") or 0.0)))
     cragginess = max(0.0, min(2.0, float(body.get("cragginess") or 0.0)))
     terracing = max(0.0, min(1.0, float(body.get("terracing") or 0.0)))
+    erosion_style = str(body.get("erosionStyle") or "classic").strip().lower()
+    if erosion_style not in ("classic", "sharp", "badlands"):
+        erosion_style = "classic"
+    gully_sharpness = max(0.0, min(2.0, float(body.get("gullySharpness") or 0.0)))
+    flank_fluting = max(0.0, min(2.0, float(body.get("flankFluting") or 0.0)))
+    cliff_sharpness = max(0.0, min(2.0, float(body.get("cliffSharpness") or 0.0)))
     min_height_override = body.get("minHeightM")
-    grid_res = max(120, min(320, int(body.get("gridRes") or 160)))
+    grid_res = max(120, min(448, int(body.get("gridRes") or 160)))
     carve_roads = bool(body.get("carveRoads", True))
     road_mask = _latest_road_mask_path() if carve_roads else None
 
@@ -2530,6 +2536,10 @@ async def terrain_sculpt(req: Request):
             ridge_sharpness=ridge_sharpness,
             cragginess=cragginess,
             terracing=terracing,
+            erosion_style=erosion_style,
+            gully_sharpness=gully_sharpness,
+            flank_fluting=flank_fluting,
+            cliff_sharpness=cliff_sharpness,
             min_height_m=min_h_val,
             save_raw=False,
         )
