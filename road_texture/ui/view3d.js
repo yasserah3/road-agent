@@ -8547,13 +8547,22 @@ window.getSceneObjectLiveRoot=(objectId,copyId=null)=>{
 };
 window.applyDynamicCreationToSceneObject=async(objectId,dynamicConfig,copyId=null)=>{
  if(!dynamicConfig?.atlasDataUrl||!Array.isArray(dynamicConfig.uvNodes))return false;
+ if(objectId&&_dynRuntimeRegistry.has(objectId)){
+  const prev=_dynRuntimeRegistry.get(objectId);
+  try{prev?.material?.userData?.__rtaDynamicLut?.dispose?.();}catch{}
+  try{prev?.material?.dispose?.();}catch{}
+  try{prev?.atlasTex?.dispose?.();}catch{}
+  if(prev?.baseCanvas){prev.baseCanvas.width=1;prev.baseCanvas.height=1;}
+  if(prev?.liveCanvas){prev.liveCanvas.width=1;prev.liveCanvas.height=1;}
+  _dynRuntimeRegistry.delete(objectId);
+ }
  const img=await new Promise((res,rej)=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>res(im);im.onerror=rej;im.src=dynamicConfig.atlasDataUrl;});
  const baseCanvas=document.createElement('canvas');baseCanvas.width=img.naturalWidth||img.width||2048;baseCanvas.height=img.naturalHeight||img.height||2048;
  baseCanvas.getContext('2d').drawImage(img,0,0,baseCanvas.width,baseCanvas.height);
  const liveCanvas=document.createElement('canvas');liveCanvas.width=baseCanvas.width;liveCanvas.height=baseCanvas.height;
  liveCanvas.getContext('2d').drawImage(baseCanvas,0,0);
  const atlasTex=new THREE.CanvasTexture(liveCanvas);
- atlasTex.colorSpace=THREE.SRGBColorSpace;atlasTex.wrapS=THREE.ClampToEdgeWrapping;atlasTex.wrapT=THREE.ClampToEdgeWrapping;atlasTex.anisotropy=8;atlasTex.needsUpdate=true;
+ atlasTex.colorSpace=THREE.SRGBColorSpace;atlasTex.wrapS=THREE.ClampToEdgeWrapping;atlasTex.wrapT=THREE.ClampToEdgeWrapping;atlasTex.anisotropy=4;atlasTex.needsUpdate=true;
  const singleMat=createDynamicModularMaterial(THREE,atlasTex,dynamicConfig.uvNodes,{resolution:dynamicConfig.resolution||baseCanvas.width});
  await compositeCustomMapsOntoAtlas(baseCanvas,liveCanvas,atlasTex,dynamicConfig.uvNodes);
  updateDynamicMaterialLut(THREE,singleMat,dynamicConfig.uvNodes);
