@@ -625,6 +625,7 @@ const TERRAIN_3D = {
   tiling: 4.0,
   parallaxDepth: 0.0,
   normalStrength: 0.72,
+  tileRandom: 0.85,
   rockFacet: 0.0,
   layers: _defaultTerrainLayers(),
   uniforms: null,
@@ -661,6 +662,7 @@ function _syncTerrainUniforms(){
   // Keep PBR normal maps, and omit separate ORH samplers so total fragment texture units stay well under 16.
   u.uParallaxDepth.value = 0.0;
   u.uNormalStrength.value = Math.max(0, Math.min(3.0, Number(TERRAIN_3D.normalStrength) ?? 1.15));
+  if(u.uTileRandom) u.uTileRandom.value = Math.max(0, Math.min(1.0, Number(TERRAIN_3D.tileRandom ?? 0.85)));
   if(u.uRockFacet) u.uRockFacet.value = Math.max(0, Math.min(1.0, Number(TERRAIN_3D.rockFacet) || 0.0));
   for(let i = 0; i < 4; i++){
     const L = TERRAIN_3D.layers[i] || TERRAIN_3D.layers[0];
@@ -786,6 +788,7 @@ function rebuildTerrainMesh(){
     uUseMultiMat: { value: TERRAIN_3D.cliffShading ? 1.0 : 0.0 },
     uParallaxDepth: { value: TERRAIN_3D.parallaxDepth },
     uNormalStrength: { value: TERRAIN_3D.normalStrength },
+    uTileRandom: { value: TERRAIN_3D.tileRandom ?? 0.85 },
     uRockFacet: { value: TERRAIN_3D.rockFacet },
     uMaxFog: { value: 0.08 },
     uL0Col: { value: new THREE.Color() }, uL0Params: { value: new THREE.Vector4() }, uL0Extra: { value: new THREE.Vector4() }, uL0Tex: { value: _DUMMY_1X1_TEX }, uL0Nor: { value: _DUMMY_NOR_TEX },
@@ -798,7 +801,7 @@ function rebuildTerrainMesh(){
   applyWeatherFog();
 
   const mat = new THREE.MeshPhysicalMaterial({ vertexColors:true, roughness:0.95, metalness:0.0, ior:1.32, envMapIntensity:0.18, specularIntensity:0.04, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide, transparent:false, opacity:1.0, depthWrite:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
-  mat.customProgramCacheKey = () => 'rta-terrain-matte-v9';
+  mat.customProgramCacheKey = () => 'rta-terrain-matte-v10';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -810,6 +813,7 @@ function rebuildTerrainMesh(){
         uniform float uUseMultiMat;
         uniform float uParallaxDepth;
         uniform float uNormalStrength;
+        uniform float uTileRandom;
         uniform float uRockFacet;
         uniform float uMaxFog;
         uniform vec3 uL0Col; uniform vec4 uL0Params; uniform vec4 uL0Extra; uniform sampler2D uL0Tex; uniform sampler2D uL0Nor;
@@ -837,6 +841,40 @@ function rebuildTerrainMesh(){
           float n3 = 1.0 - abs(2.0 * rtaNoise(mat2(0.6, 0.8, -0.8, 0.6) * (p * 0.29) + 27.1) - 1.0);
           return n1 * n1 * 0.54 + n2 * n2 * 0.30 + n3 * n3 * 0.16;
         }
+        vec2 rtaTileXform(vec2 uv, float idx, float amt){
+          float ang = fract(sin(idx * 91.3 + 17.7) * 43758.5453) * 6.2831853 * amt;
+          float c = cos(ang), s = sin(ang);
+          vec2 off = vec2(
+            fract(sin(idx * 127.1 + 3.1) * 43758.5453),
+            fract(sin(idx * 269.5 + 11.7) * 43758.5453)
+          ) * amt;
+          float scJitter = mix(1.0, 0.82 + 0.36 * fract(sin(idx * 53.7 + 7.9) * 43758.5453), amt * 0.65);
+          return (mat2(c, -s, s, c) * uv) * scJitter + off;
+        }
+        vec3 rtaTexRand(sampler2D tex, vec2 uv, float amt){
+          if(amt <= 0.005) return texture2D(tex, uv).rgb;
+          vec2 warp = (vec2(rtaNoise(uv * 0.23 + 3.1), rtaNoise(uv * 0.23 + 19.7)) - 0.5) * (0.38 * amt);
+          vec2 p = uv + warp;
+          float k = rtaNoise(uv * 0.17 + 5.3) * 8.0;
+          float ia = floor(k);
+          float ib = ia + 1.0;
+          float w = smoothstep(0.14, 0.86, fract(k));
+          vec3 ca = texture2D(tex, rtaTileXform(p, ia, amt)).rgb;
+          vec3 cb = texture2D(tex, rtaTileXform(p, ib, amt)).rgb;
+          return mix(ca, cb, w);
+        }
+        vec3 rtaNorRand(sampler2D tex, vec2 uv, float amt){
+          if(amt <= 0.005) return texture2D(tex, uv).xyz * 2.0 - 1.0;
+          vec2 warp = (vec2(rtaNoise(uv * 0.23 + 3.1), rtaNoise(uv * 0.23 + 19.7)) - 0.5) * (0.38 * amt);
+          vec2 p = uv + warp;
+          float k = rtaNoise(uv * 0.17 + 5.3) * 8.0;
+          float ia = floor(k);
+          float ib = ia + 1.0;
+          float w = smoothstep(0.14, 0.86, fract(k));
+          vec3 na = texture2D(tex, rtaTileXform(p, ia, amt)).xyz * 2.0 - 1.0;
+          vec3 nb = texture2D(tex, rtaTileXform(p, ib, amt)).xyz * 2.0 - 1.0;
+          return normalize(mix(na, nb, w));
+        }
         RtaSample rtaSampleLayer(vec3 baseCol, float tile, float hasTex, float hasPbr, sampler2D tex, sampler2D norTex, float isCliff){
           RtaSample o;
           o.nor = vec3(0.0, 0.0, 1.0);
@@ -853,11 +891,11 @@ function rebuildTerrainMesh(){
           vec3 aw = abs(vRtaWorldNrm); aw /= (aw.x + aw.y + aw.z + 1e-5);
           if(hasTex > 0.5){
             vec2 uvXZ = vRtaWorldPos.xz * sc;
-            vec3 tyNear = texture2D(tex, uvXZ).rgb;
-            vec3 tyMacro = texture2D(tex, rtaMacroXZ).rgb;
+            vec3 tyNear = rtaTexRand(tex, uvXZ, uTileRandom);
+            vec3 tyMacro = rtaTexRand(tex, rtaMacroXZ, uTileRandom * 0.75);
             vec3 tyFar = texture2D(tex, rtaFarXZ).rgb;
             vec3 ty = mix(mix(tyNear, tyMacro, rtaDistBlend * 0.58), tyFar, rtaFarBlend * 0.55) * (0.90 + 0.20 * rtaMacro);
-            vec3 nyNear = (hasPbr > 0.5) ? (texture2D(norTex, uvXZ).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
+            vec3 nyNear = (hasPbr > 0.5) ? rtaNorRand(norTex, uvXZ, uTileRandom) : vec3(0.0, 0.0, 1.0);
             vec3 nyMacro = (hasPbr > 0.5) ? (texture2D(norTex, rtaMacroXZ).xyz * 2.0 - 1.0) : nyNear;
             vec3 ny = normalize(mix(nyNear, nyMacro, rtaDistBlend * 0.40));
             float tyLum = clamp(dot(ty, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
@@ -869,7 +907,7 @@ function rebuildTerrainMesh(){
               o.h = tyLum;
               return o;
             }
-            // Smooth triplanar side projection for steep cliffs (no aw.y step blotch or aw.x/aw.z diagonal seam)
+            // Smooth triplanar side projection for steep cliffs (stochastically anti-tiled)
             float xzW = smoothstep(0.25, 0.75, aw.x / max(aw.x + aw.z, 1e-4));
             vec2 uvSideX = vRtaWorldPos.zy * sc;
             vec2 uvSideZ = vRtaWorldPos.xy * sc;
@@ -877,14 +915,14 @@ function rebuildTerrainMesh(){
             vec2 uvSideZMacro = rtaMacroRot * uvSideZ * 0.16;
             vec2 uvSideXFar = mat2(0.61, 0.79, -0.79, 0.61) * uvSideX * 0.032;
             vec2 uvSideZFar = mat2(0.61, 0.79, -0.79, 0.61) * uvSideZ * 0.032;
-            vec3 tSideX = mix(mix(texture2D(tex, uvSideX).rgb, texture2D(tex, uvSideXMacro).rgb, rtaDistBlend * 0.58), texture2D(tex, uvSideXFar).rgb, rtaFarBlend * 0.55);
-            vec3 tSideZ = mix(mix(texture2D(tex, uvSideZ).rgb, texture2D(tex, uvSideZMacro).rgb, rtaDistBlend * 0.58), texture2D(tex, uvSideZFar).rgb, rtaFarBlend * 0.55);
+            vec3 tSideX = mix(mix(rtaTexRand(tex, uvSideX, uTileRandom), texture2D(tex, uvSideXMacro).rgb, rtaDistBlend * 0.58), texture2D(tex, uvSideXFar).rgb, rtaFarBlend * 0.55);
+            vec3 tSideZ = mix(mix(rtaTexRand(tex, uvSideZ, uTileRandom), texture2D(tex, uvSideZMacro).rgb, rtaDistBlend * 0.58), texture2D(tex, uvSideZFar).rgb, rtaFarBlend * 0.55);
             vec3 tSide = mix(tSideZ, tSideX, xzW) * (0.90 + 0.20 * rtaMacro);
             vec3 col = mix(ty, tSide, sideW);
             float colLum = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
             if(hasPbr > 0.5){
-              vec3 nSideX = normalize(mix(texture2D(norTex, uvSideX).xyz * 2.0 - 1.0, texture2D(norTex, uvSideXMacro).xyz * 2.0 - 1.0, rtaDistBlend * 0.40));
-              vec3 nSideZ = normalize(mix(texture2D(norTex, uvSideZ).xyz * 2.0 - 1.0, texture2D(norTex, uvSideZMacro).xyz * 2.0 - 1.0, rtaDistBlend * 0.40));
+              vec3 nSideX = normalize(mix(rtaNorRand(norTex, uvSideX, uTileRandom), texture2D(norTex, uvSideXMacro).xyz * 2.0 - 1.0, rtaDistBlend * 0.40));
+              vec3 nSideZ = normalize(mix(rtaNorRand(norTex, uvSideZ, uTileRandom), texture2D(norTex, uvSideZMacro).xyz * 2.0 - 1.0, rtaDistBlend * 0.40));
               vec3 nSide = normalize(mix(nSideZ, nSideX, xzW));
               o.nor = normalize(mix(ny, nSide, sideW));
               o.rgh = clamp(0.95 - colLum * 0.08, 0.85, 0.98);
@@ -7243,6 +7281,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       if(cfg.tiling != null) TERRAIN_3D.tiling = Math.max(0.2, Math.min(30, Number(cfg.tiling) || 4.0));
       if(cfg.parallaxDepth != null) TERRAIN_3D.parallaxDepth = Math.max(0, Math.min(0.2, Number(cfg.parallaxDepth) || 0));
       if(cfg.normalStrength != null) TERRAIN_3D.normalStrength = Math.max(0, Math.min(3.0, Number(cfg.normalStrength) || 0));
+      if(cfg.tileRandom != null) TERRAIN_3D.tileRandom = Math.max(0, Math.min(1.0, Number(cfg.tileRandom) || 0));
       if(cfg.rockFacet != null) TERRAIN_3D.rockFacet = Math.max(0, Math.min(1.0, Number(cfg.rockFacet) || 0));
       let needPacks = false;
       if(Array.isArray(cfg.layers)){
@@ -7312,6 +7351,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       TERRAIN_3D.tiling = 4.0;
       TERRAIN_3D.parallaxDepth = 0.0;
       TERRAIN_3D.normalStrength = 0.72;
+      TERRAIN_3D.tileRandom = 0.85;
       TERRAIN_3D.layers = _defaultTerrainLayers();
       _syncTerrainUniforms();
       accDirty = true;
@@ -7323,6 +7363,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
       tiling: TERRAIN_3D.tiling,
       parallaxDepth: TERRAIN_3D.parallaxDepth,
       normalStrength: TERRAIN_3D.normalStrength,
+      tileRandom: TERRAIN_3D.tileRandom ?? 0.85,
       layers: TERRAIN_3D.layers.map(({ tex, norTex, orhTex, ...rest }) => ({ ...rest })),
     }),
     snapObjects: (enable) => { const n = snapObjectsToTerrain(enable); try{ window.dispatchEvent(new CustomEvent('rta:terrain-3d-changed', { detail: { active: !!TERRAIN_3D.mesh, visible: TERRAIN_3D.visible, snapped: TERRAIN_3D.snapped } })); }catch(_){} return n; },
