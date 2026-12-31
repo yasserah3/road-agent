@@ -1673,16 +1673,36 @@ def build_area(est, settings, root, register, job=None):
                 (folder / fn).unlink(missing_ok=True)
             except OSError:
                 pass
-    # AI Iterative Road Alpha Enhancement: eliminates swiss-cheese slits, knobby side-stubs,
-    # wavy caterpillar edges, and pinched necks while preserving true road widths & junctions.
+    # AI Iterative Road Alpha Enhancement: eliminates compact map-label holes, knobby side-stubs,
+    # wavy caterpillar edges, and pinched necks while preserving true road widths, junctions,
+    # and parallel dual-carriageway medians.
     if road.any() and settings.get("ai_enhance_alpha", True):
         t_ai = time.perf_counter()
         try:
             from app import alpha_enhancer as AE
+            osm_polys_px = None
+            if roads:
+                from app.osm import core as OSM_CORE
+                ox0, oy0, ox1, oy1 = OSM_CORE.extent(tuple(bounds))
+                osx = size[0] / max(1e-6, ox1 - ox0)
+                osy = size[1] / max(1e-6, oy1 - oy0)
+                osm_polys_px = []
+                for rd in roads:
+                    hw_r = str(rd.get("highway") or "").strip().lower()
+                    if hw_r in AE.NON_CARRIAGEWAY_HW:
+                        continue
+                    for seg in rd.get("segments") or []:
+                        if len(seg) < 2:
+                            continue
+                        osm_polys_px.append({
+                            "highway": hw_r,
+                            "pts": [((p[0] - ox0) * osx - 0.5, (oy1 - p[1]) * osy - 0.5) for p in seg],
+                        })
             road, ai_rep = AE.enhance_road_alpha(
                 road, mpp, street_rgb=street_arr, osm_lines=osm_lines,
                 water_mask=water_mask if water_mask.any() else None,
                 max_iters=3, target_score=93.0, straightness=0.85,
+                osm_polylines_px=osm_polys_px,
             )
             notes["ai_enhance"] = {
                 "passes": ai_rep.get("passes_run", 0),
@@ -1691,6 +1711,7 @@ def build_area(est, settings, root, register, job=None):
                 "score_delta": ai_rep.get("score_delta", 0.0),
                 "slits_fixed": (ai_rep.get("before", {}).get("slit_holes", 0) - ai_rep.get("after", {}).get("slit_holes", 0)),
                 "stubs_fixed": (ai_rep.get("before", {}).get("stub_count", 0) - ai_rep.get("after", {}).get("stub_count", 0)),
+                "dual_carriageway_median_px": ai_rep.get("dual_carriageway_median_px", 0),
             }
             notes["road_px"] = int(road.sum())
             say(f"AI Alpha Enhancer: {notes['ai_enhance']['before']} -> {notes['ai_enhance']['after']}/100 "

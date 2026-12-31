@@ -29,6 +29,401 @@ from skimage.morphology import skeletonize
 from app import road_brain as RB
 
 N8 = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
+NON_CARRIAGEWAY_HW = {
+    "footway", "path", "cycleway", "steps", "pedestrian",
+    "track", "bridleway", "corridor", "proposed", "construction",
+}
+
+
+def _is_slit_defect(area_m2: float, thick_m: float, span_m: float) -> bool:
+    """Return True only for compact map-label cutouts or short narrow glitches — NEVER long highway medians."""
+    # Real divided-highway medians are long elongated strips (span >= 28 m); never weld them shut!
+    if span_m >= 28.0:
+        return False
+    if area_m2 < 45.0 and span_m < 24.0:
+        return True
+    if thick_m <= 3.2 and area_m2 < 120.0 and span_m < 28.0:
+        return True
+    return False
+
+
+def _stitch_osm_polylines(
+    osm_polylines_px: list[dict | np.ndarray],
+    snap_px: float = 1.5,
+) -> list[np.ndarray]:
+    """
+    Stitch consecutive 2-point (or multi-point) OSM road chords sharing endpoints into continuous
+    carriageway polylines (stopping at degree >= 3 junctions or sharp turns > 55 deg).
+    """
+    # Collect valid (hw, pts) chunks
+    chunks: list[tuple[str, list[tuple[float, float]]]] = []
+    for item in osm_polylines_px:
+        if isinstance(item, dict):
+            hw = str(item.get("highway") or "").strip().lower()
+            if hw in NON_CARRIAGEWAY_HW:
+                continue
+            raw = item.get("pts")
+        else:
+            hw = ""
+            raw = item
+        if raw is None or len(raw) < 2:
+            continue
+        pts = [(float(p[0]), float(p[1])) for p in raw]
+        # Skip zero-length degenerate chords
+        if math.hypot(pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1]) < 1e-3 and len(pts) == 2:
+            continue
+        chunks.append((hw, pts))
+    if not chunks:
+        return []
+
+    inv_snap = 1.0 / max(0.5, float(snap_px))
+
+    def _qkey(p: tuple[float, float]) -> tuple[int, int]:
+        return (int(round(p[0] * inv_snap)), int(round(p[1] * inv_snap)))
+
+    # Group by highway class so motorway ways stitch seamlessly without jumping onto local side streets
+    by_hw: dict[str, list[list[tuple[float, float]]]] = {}
+    for hw, pts in chunks:
+        by_hw.setdefault(hw, []).append(pts)
+
+    stitched: list[np.ndarray] = []
+    for _hw, segs in by_hw.items():
+        # Endpoint adjacency: qkey -> list of (seg_idx, is_end: 0 for start, 1 for end)
+        adj: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        for idx, pts in enumerate(segs):
+            adj.setdefault(_qkey(pts[0]), []).append((idx, 0))
+            adj.setdefault(_qkey(pts[-1]), []).append((idx, 1))
+
+        used = [False] * len(segs)
+
+        def _dir_at(pts: list[tuple[float, float]], at_end: int) -> tuple[float, float]:
+            # Direction pointing OUT of the polyline at start (0) or end (1)
+            if at_end == 0:
+                dx, dy = pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]
+            else:
+                dx, dy = pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]
+            n = math.hypot(dx, dy)
+            return (dx / n, dy / n) if n > 1e-6 else (0.0, 0.0)
+
+        def _extend(chain: list[tuple[float, float]], at_tail: bool) -> None:
+            while True:
+                tip = chain[-1] if at_tail else chain[0]
+                prev_pt = chain[-2] if at_tail else chain[1]
+                vx, vy = tip[0] - prev_pt[0], tip[1] - prev_pt[1]
+                vn = math.hypot(vx, vy)
+                if vn < 1e-6:
+                    break
+                ux, uy = vx / vn, vy / vn
+                cands = adj.get(_qkey(tip)) or []
+                best_j = None
+                best_dot = 0.55  # <= ~56 deg turn continues same carriageway
+                for j_idx, j_end in cands:
+                    if used[j_idx]:
+                        continue
+                    # Direction entering segment j from j_end is -_dir_at(segs[j], j_end)
+                    ox, oy = _dir_at(segs[j_idx], j_end)
+                    d_in = -(ux * ox + uy * oy)
+                    if d_in > best_dot:
+                        best_dot = d_in
+                        best_j = (j_idx, j_end)
+                if best_j is None:
+                    break
+                j_idx, j_end = best_j
+                used[j_idx] = True
+                add_pts = segs[j_idx] if j_end == 0 else list(reversed(segs[j_idx]))
+                if at_tail:
+                    chain.extend(add_pts[1:])
+                else:
+                    chain[:0] = list(reversed(add_pts[1:]))
+
+        for i in range(len(segs)):
+            if used[i]:
+                continue
+            used[i] = True
+            chain = list(segs[i])
+            _extend(chain, at_tail=True)
+            _extend(chain, at_tail=False)
+            stitched.append(np.asarray(chain, dtype=np.float64))
+    return stitched
+
+
+def build_dual_carriageway_median_mask(
+    osm_polylines_px: Optional[list[dict | np.ndarray]],
+    shape: tuple[int, int],
+    mpp: float,
+    road_mask: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Detect parallel dual-carriageway street pairs from OSM polylines and rasterize a crisp,
+    smooth median-divider mask right along the exact midline between every parallel pair.
+
+    Why: at zoom 16 (~2.2 m/px), Google Street Map strokes often exaggerate highway width
+    so two parallel carriageways touch or leave only a 1-2 px seam. OSM explicitly stores
+    each carriageway as its own polyline; carving the smooth midline between parallel pairs
+    (while pausing cleanly at intersections, crossing roads, and merge/split gore points)
+    guarantees 2 streets on the map stay 2 distinct parallel streets in the alpha mask.
+    """
+    H, W = int(shape[0]), int(shape[1])
+    out = np.zeros((H, W), dtype=bool)
+    if not osm_polylines_px:
+        return out
+    px = max(float(mpp), 1e-4)
+
+    from scipy.spatial import cKDTree
+
+    stitched_polys = _stitch_osm_polylines(osm_polylines_px, snap_px=1.5)
+    if len(stitched_polys) < 2:
+        return out
+
+    ds_m = max(4.0, min(8.0, 2.0 * px))
+    ds_px = max(1.5, ds_m / px)
+
+    pts_list: list[np.ndarray] = []
+    tg_list: list[np.ndarray] = []
+    seg_ids: list[np.ndarray] = []
+    seg_ends: list[tuple[np.ndarray, np.ndarray]] = []
+    seg_pts_all: list[np.ndarray] = []
+
+    sid = 0
+    for raw in stitched_polys:
+        if raw.ndim != 2 or raw.shape[1] != 2 or len(raw) < 2:
+            continue
+        # Quick bounding-box reject outside canvas
+        if raw[:, 0].max() < -10 or raw[:, 0].min() > W + 10 or raw[:, 1].max() < -10 or raw[:, 1].min() > H + 10:
+            continue
+        d = np.hypot(np.diff(raw[:, 0]), np.diff(raw[:, 1]))
+        arc = np.concatenate([[0.0], np.cumsum(d)])
+        total = float(arc[-1])
+        if total < max(2.0, 8.0 / px):
+            continue
+        n_samp = max(3, int(round(total / ds_px)) + 1)
+        t = np.linspace(0.0, total, n_samp)
+        P = np.column_stack([np.interp(t, arc, raw[:, 0]), np.interp(t, arc, raw[:, 1])])
+        tg = np.gradient(P, axis=0)
+        tn = np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
+        tg = tg / tn
+
+        pts_list.append(P)
+        tg_list.append(tg)
+        seg_ids.append(np.full(len(P), sid, dtype=np.int32))
+        seg_ends.append((P[0].copy(), P[-1].copy()))
+        seg_pts_all.append(P)
+        sid += 1
+
+    if sid < 2:
+        return out
+
+    all_P = np.vstack(pts_list)
+    all_T = np.vstack(tg_list)
+    all_S = np.concatenate(seg_ids)
+    N = len(all_P)
+    if N < 4:
+        return out
+
+    # Optional check: only pair points that actually lie on (or within 3 px of) white road pixels
+    on_road = np.ones(N, dtype=bool)
+    road_dil = None
+    if road_mask is not None and road_mask.shape == (H, W):
+        road_b = np.asarray(road_mask, dtype=bool)
+        r_chk = max(1, min(3, int(round(4.0 / px))))
+        road_dil = ndi.binary_dilation(road_b, iterations=r_chk)
+        xi = np.clip(np.round(all_P[:, 0]).astype(int), 0, W - 1)
+        yi = np.clip(np.round(all_P[:, 1]).astype(int), 0, H - 1)
+        in_b = (all_P[:, 0] >= 0) & (all_P[:, 0] < W) & (all_P[:, 1] >= 0) & (all_P[:, 1] < H)
+        on_road = in_b & road_dil[yi, xi]
+
+    tree = cKDTree(all_P)
+    min_sep_m = 7.0
+    max_sep_m = 38.0
+    max_sep_px = max_sep_m / px
+    along_max_m = max(6.5, 1.6 * ds_m)
+    gore_r_px = 14.0 / px
+
+    # Precompute segment index slices so we can walk each segment in order and form smooth chains
+    seg_offsets = np.cumsum([0] + [len(p) for p in pts_list])
+
+    # Precompute shared-endpoint adjacency (segments meeting within 6 m are connected at a gore/node)
+    end_pts = np.vstack([np.vstack([a, b]) for a, b in seg_ends])
+    end_tree = cKDTree(end_pts)
+    shared_pairs: dict[tuple[int, int], list[np.ndarray]] = {}
+    for pair in end_tree.query_pairs(r=max(2.0, 6.0 / px)):
+        s_a, s_b = pair[0] // 2, pair[1] // 2
+        if s_a != s_b:
+            key = (min(s_a, s_b), max(s_a, s_b))
+            shared_pairs.setdefault(key, []).append(0.5 * (end_pts[pair[0]] + end_pts[pair[1]]))
+
+    im_cut = Image.new("L", (W, H), 0)
+    dr_cut = ImageDraw.Draw(im_cut)
+    im_core = Image.new("L", (W, H), 0)
+    dr_core = ImageDraw.Draw(im_core)
+
+    # Protect a thin 1-px core directly on each active OSM centerline so median carving never cuts a street
+    for s_idx, P in enumerate(seg_pts_all):
+        off0, off1 = int(seg_offsets[s_idx]), int(seg_offsets[s_idx + 1])
+        if on_road[off0:off1].any():
+            dr_core.line([(float(p[0]), float(p[1])) for p in P], fill=255, width=max(1, int(round(min(2.0, 2.2 / px)))))
+
+    step_break_px = max(4.0, 2.6 * ds_px)
+
+    for s_idx in range(sid):
+        off0, off1 = int(seg_offsets[s_idx]), int(seg_offsets[s_idx + 1])
+        if not on_road[off0:off1].any():
+            continue
+
+        # Track chains independently on +N side (side=+1) and -N side (side=-1)
+        # so multi-carriageway corridors (e.g. service + main + main + service) carve EVERY divider!
+        side_samples: dict[int, list[tuple[np.ndarray, float] | None]] = {1: [], -1: []}
+
+        for idx in range(off0, off1):
+            if not on_road[idx]:
+                side_samples[1].append(None)
+                side_samples[-1].append(None)
+                continue
+            p_i = all_P[idx]
+            t_i = all_T[idx]
+            n_i = np.array([-t_i[1], t_i[0]])
+            nbrs = tree.query_ball_point(p_i, r=max_sep_px)
+
+            best = {1: None, -1: None}  # (lat_m, j_idx)
+            for j in nbrs:
+                if not on_road[j]:
+                    continue
+                s_j = int(all_S[j])
+                if s_j == s_idx:
+                    continue
+                if abs(float(t_i[0] * all_T[j, 0] + t_i[1] * all_T[j, 1])) < 0.88:
+                    continue
+                dv = all_P[j] - p_i
+                along_m = abs(float(dv[0] * t_i[0] + dv[1] * t_i[1])) * px
+                if along_m > along_max_m:
+                    continue
+                signed_lat_m = float(dv[0] * n_i[0] + dv[1] * n_i[1]) * px
+                lat_m = abs(signed_lat_m)
+                if lat_m < min_sep_m or lat_m > max_sep_m:
+                    continue
+                # Skip near a shared merge/split gore point between s_idx and s_j
+                key = (min(s_idx, s_j), max(s_idx, s_j))
+                if key in shared_pairs:
+                    if any(float(np.hypot(p_i[0] - gp[0], p_i[1] - gp[1])) < gore_r_px for gp in shared_pairs[key]):
+                        continue
+                side = 1 if signed_lat_m > 0.0 else -1
+                if best[side] is None or lat_m < best[side][0]:
+                    best[side] = (lat_m, j)
+
+            for side in (1, -1):
+                hit = best[side]
+                if hit is None:
+                    side_samples[side].append(None)
+                    continue
+                lat_m, j = hit
+                mid = 0.5 * (p_i + all_P[j])
+                # Pause median carving if a crossing OSM road passes directly through mid
+                cross_r_px = min(10.0, max(5.5, 0.36 * lat_m)) / px
+                c_nbrs = tree.query_ball_point(mid, r=cross_r_px)
+                crossed = False
+                for c in c_nbrs:
+                    if not on_road[c]:
+                        continue
+                    if abs(float(t_i[0] * all_T[c, 0] + t_i[1] * all_T[c, 1])) < 0.72:
+                        crossed = True
+                        break
+                if crossed:
+                    side_samples[side].append(None)
+                else:
+                    side_samples[side].append((mid, lat_m))
+
+        # Group valid samples per side into smooth continuous median polylines and draw them
+        for side in (1, -1):
+            chain_pts: list[np.ndarray] = []
+            chain_seps: list[float] = []
+
+            def _flush_chain():
+                if len(chain_pts) < 2:
+                    return
+                arr = np.vstack(chain_pts)
+                arc_len = float(np.sum(np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1])))) * px
+                if arc_len < 12.0:
+                    return
+                if len(arr) >= 5:
+                    arr = RB._smooth_curve_zero_shrink(arr, sigma_samples=2.0)
+                med_sep_m = float(np.median(chain_seps))
+                med_sep_px = med_sep_m / px
+                # Crisp median width proportional to separation, guaranteed >= 2 px and never eating either road
+                min_car_px = max(1.8, 2.8 / px)
+                max_cut_px = max(2.0, med_sep_px - 2.0 * min_car_px)
+                want_w_px = max(2.0, float(np.clip(0.22 * med_sep_m, 2.6, 7.5)) / px)
+                cut_w = max(2, int(round(min(want_w_px, max_cut_px))))
+                dr_cut.line([(float(p[0]), float(p[1])) for p in arr], fill=255, width=cut_w, joint="curve")
+
+            for entry in side_samples[side]:
+                if entry is None:
+                    _flush_chain()
+                    chain_pts = []
+                    chain_seps = []
+                    continue
+                mid, lat_m = entry
+                if chain_pts and float(np.hypot(mid[0] - chain_pts[-1][0], mid[1] - chain_pts[-1][1])) > step_break_px:
+                    _flush_chain()
+                    chain_pts = []
+                    chain_seps = []
+                chain_pts.append(mid)
+                chain_seps.append(lat_m)
+            _flush_chain()
+
+    cut_mask = np.array(im_cut) > 127
+    core_mask = np.array(im_core) > 127
+    return cut_mask & ~core_mask
+
+
+def osm_geojson_to_polylines_px(
+    geojson_path: Path,
+    bounds: dict | list | tuple | None,
+    shape: tuple[int, int],
+) -> list[dict]:
+    """Load roads.geojson and project all road ways into pixel coordinates (x, y) for shape (H, W)."""
+    if not bounds or not geojson_path or not geojson_path.is_file():
+        return []
+    import json
+    from app.osm import core as OSM
+
+    try:
+        gj = json.loads(geojson_path.read_text(encoding="utf-8"))
+        feats = gj.get("features") or []
+    except Exception:
+        return []
+    if not feats:
+        return []
+    if isinstance(bounds, dict):
+        bt = (float(bounds["left"]), float(bounds["right"]), float(bounds["top"]), float(bounds["bottom"]))
+    else:
+        bt = tuple(float(v) for v in bounds[:4])
+    x0, y0, x1, y1 = OSM.extent(bt)
+    dx = max(1e-6, x1 - x0)
+    dy = max(1e-6, y1 - y0)
+    H, W = int(shape[0]), int(shape[1])
+
+    out: list[dict] = []
+    for feat in feats:
+        props = feat.get("properties") or {}
+        hw = str(props.get("highway") or "").strip().lower()
+        if hw in NON_CARRIAGEWAY_HW:
+            continue
+        geom = feat.get("geometry") or {}
+        gtype = geom.get("type")
+        lines = geom.get("coordinates") or []
+        if gtype == "LineString":
+            lines = [lines]
+        for line in lines:
+            if not line or len(line) < 2:
+                continue
+            pts = []
+            for p in line:
+                mx, my = OSM.project(float(p[0]), float(p[1]))
+                u = (mx - x0) / dx
+                v = (y1 - my) / dy
+                pts.append((u * (W - 1), v * (H - 1)))
+            out.append({"highway": hw, "pts": pts})
+    return out
 
 
 # ------------------------------------------------------------------ Quality Auditor
@@ -52,6 +447,7 @@ def audit_alpha_quality(
     road: np.ndarray,
     mpp: float,
     osm_lines: Optional[np.ndarray] = None,
+    median_mask: Optional[np.ndarray] = None,
 ) -> dict[str, Any]:
     """Compute quantitative quality metrics (0..100) for a binary road alpha mask."""
     road_b = np.asarray(road, dtype=bool)
@@ -74,22 +470,25 @@ def audit_alpha_quality(
             "road_px": road_px,
         }
 
-    # 1. Swiss-cheese / slit hole audit
+    # 1. Swiss-cheese / slit hole audit (real elongated highway medians are NEVER counted as defects)
     inv = ~road_b
     hlab, hn = ndi.label(inv)
     slit_holes = 0
     if hn:
         border = set(np.unique(np.concatenate([hlab[0], hlab[-1], hlab[:, 0], hlab[:, -1]])))
+        med_holes = set(np.unique(hlab[median_mask])) if (median_mask is not None and median_mask.shape == (H, W)) else set()
         dt_inv = ndi.distance_transform_edt(inv)
         idx = np.arange(1, hn + 1)
         sizes = np.bincount(hlab.ravel(), minlength=hn + 1)[1:]
         max_dt = ndi.maximum(dt_inv, hlab, index=idx)
-        for i, (sz, mdt) in enumerate(zip(sizes, max_dt), start=1):
-            if i in border:
+        objs = ndi.find_objects(hlab)
+        for i, (sz, mdt, sl) in enumerate(zip(sizes, max_dt, objs), start=1):
+            if i in border or i in med_holes or sl is None:
                 continue
             area_m2 = float(sz) * px * px
             thick_m = 2.0 * float(mdt) * px
-            if area_m2 < 45.0 or thick_m <= 4.8:
+            span_m = math.hypot(float(sl[0].stop - sl[0].start), float(sl[1].stop - sl[1].start)) * px
+            if _is_slit_defect(area_m2, thick_m, span_m):
                 slit_holes += 1
     hole_score = max(0.0, 100.0 - slit_holes * 14.0)
 
@@ -246,8 +645,13 @@ def audit_alpha_quality(
 
 # ------------------------------------------------------------------ Stage 1: Slit & Hole Filling
 
-def _fill_slits_and_holes(road: np.ndarray, mpp: float, water_mask: Optional[np.ndarray] = None) -> tuple[np.ndarray, int]:
-    """Fill narrow swiss-cheese slits and small map-label cutouts while keeping real city blocks/islands."""
+def _fill_slits_and_holes(
+    road: np.ndarray,
+    mpp: float,
+    water_mask: Optional[np.ndarray] = None,
+    median_mask: Optional[np.ndarray] = None,
+) -> tuple[np.ndarray, int]:
+    """Fill compact map-label cutouts and short swiss-cheese glitches while preserving real highway medians & islands."""
     px = max(float(mpp), 1e-4)
     out = road.copy()
     inv = ~out
@@ -255,28 +659,35 @@ def _fill_slits_and_holes(road: np.ndarray, mpp: float, water_mask: Optional[np.
     filled = 0
     if n:
         border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])))
+        med_holes = set(np.unique(lab[median_mask])) if (median_mask is not None and median_mask.shape == out.shape) else set()
         dt_inv = ndi.distance_transform_edt(inv)
         idx = np.arange(1, n + 1)
         sizes = np.bincount(lab.ravel(), minlength=n + 1)[1:]
         max_dt = ndi.maximum(dt_inv, lab, index=idx)
+        objs = ndi.find_objects(lab)
         fill = np.zeros(n + 1, dtype=bool)
-        for i, (sz, mdt) in enumerate(zip(sizes, max_dt), start=1):
-            if i in border:
+        for i, (sz, mdt, sl) in enumerate(zip(sizes, max_dt, objs), start=1):
+            if i in border or i in med_holes or sl is None:
                 continue
             area_m2 = float(sz) * px * px
             thick_m = 2.0 * float(mdt) * px
-            # Fill narrow slits (<= 4.8 m thick) OR small label/arrow holes (< 45 m2)
-            if area_m2 < 45.0 or thick_m <= 4.8:
+            span_m = math.hypot(float(sl[0].stop - sl[0].start), float(sl[1].stop - sl[1].start)) * px
+            if _is_slit_defect(area_m2, thick_m, span_m):
                 fill[i] = True
                 filled += 1
         if fill.any():
             out |= fill[lab]
 
-    # Gentle micro-gap closing (radius ~0.9 m) to weld 1-2px fractures
-    r = max(1, min(3, int(round(0.9 / px))))
-    yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
-    disk = (xx * xx + yy * yy) <= (r * r)
-    out = ndi.binary_closing(out, structure=disk)
+    # Micro-gap closing ONLY on high-resolution maps (<= 1.2 m/px) where 1 px <= 1.2 m;
+    # NEVER force r=1 on zoom-16 (~2.2-4.5 m/px) maps where a 1 px closing welds 5-9 m highway medians shut!
+    r = int(round(0.9 / px))
+    if r >= 1:
+        r = min(3, r)
+        yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
+        disk = (xx * xx + yy * yy) <= (r * r)
+        out = ndi.binary_closing(out, structure=disk)
+    if median_mask is not None and median_mask.shape == out.shape:
+        out &= ~median_mask
     if water_mask is not None and water_mask.shape == out.shape:
         out &= ~water_mask
     return out, filled
@@ -501,18 +912,23 @@ def _reconstruct_smooth_ribbons(
     road: np.ndarray,
     mpp: float,
     straightness: float = 0.85,
+    median_mask: Optional[np.ndarray] = None,
 ) -> tuple[np.ndarray, int]:
     """
     Reconstruct every non-junction road stretch as a mathematically crisp, constant-width
-    architectural ribbon (straight PCA lines on straight roads, Taubin-smoothed curves on
+    architectural ribbon (straight PCA lines on straight roads, zero-shrink splines on
     curves, zero caterpillar waves, zero pinched label-bites) while preserving smooth
-    rounded intersection patches.
+    rounded intersection patches and dual-carriageway median dividers.
     """
     from app import junctions as J
 
     H, W = road.shape
     px = max(float(mpp), 1e-4)
-    gray = (road.astype(np.uint8) * 255)
+    has_med = median_mask is not None and median_mask.shape == (H, W) and bool(np.any(median_mask))
+    road_in = (road & ~median_mask) if has_med else road
+    dt_med = ndi.distance_transform_edt(~median_mask) if has_med else None
+
+    gray = (road_in.astype(np.uint8) * 255)
     det = J.detect(gray)
     dt = det["dt"]
     seg_lab = det["segments"]
@@ -556,6 +972,11 @@ def _reconstruct_smooth_ribbons(
         if (q75 - q25) / max(hw_ref, 1.0) < 0.30:
             hw_stab = 0.85 * hw_ref + 0.15 * hw_stab
 
+        # Never let a ribbon expand across a dual-carriageway median divider into the opposite carriageway
+        if dt_med is not None:
+            med_lim = np.maximum(1.0, dt_med[yi, xi] - 0.5)
+            hw_stab = np.minimum(hw_stab, med_lim)
+
         # Architectural centerline straightening (snaps noisy straight roads to exact lines!)
         pts_clean, _ = RB.straighten_centerline_architectural(
             pts, hw_ref, px, straightness=straightness, is_ramp=False,
@@ -582,7 +1003,7 @@ def _reconstruct_smooth_ribbons(
                     for step_s in range(1, max_r):
                         qx = int(round(ex_p + ux * step_s))
                         qy = int(round(ey_p + uy * step_s))
-                        if 0 <= qx < W and 0 <= qy < H and road[qy, qx]:
+                        if 0 <= qx < W and 0 <= qy < H and road_in[qy, qx]:
                             reach = float(step_s)
                         else:
                             break
@@ -609,8 +1030,9 @@ def _reconstruct_smooth_ribbons(
             # Round endcaps cleanly so bends and junction entries stay smooth
             for (ex_p, ey_p), hr in ((pts_clean[0], hw_stab[0]), (pts_clean[-1], hw_stab[-1])):
                 dr.ellipse((ex_p - hr, ey_p - hr, ex_p + hr, ey_p + hr), fill=255)
-            # Mark wide replacement corridor (with round caps) so wavy caterpillar fringe is completely replaced
-            cor_w = max(9, int(round(hw_ref * 4.6)))
+            # Mark replacement corridor (narrower when adjacent to a median so opposite carriageway isn't erased)
+            cor_mult = 2.6 if has_med else 4.6
+            cor_w = max(5, int(round(hw_ref * cor_mult)))
             cor_r = cor_w // 2
             rm_dr.line([(float(p[0]), float(p[1])) for p in pts_clean], fill=255, width=cor_w)
             for (ex_p, ey_p) in (pts_clean[0], pts_clean[-1]):
@@ -629,14 +1051,19 @@ def _reconstruct_smooth_ribbons(
             continue
         yy, xx = np.ogrid[y0:y1, x0:x1]
         in_jn = ((xx - cx) ** 2 + (yy - cy) ** 2) <= ((r + 1.5) ** 2)
-        sub = road[y0:y1, x0:x1] & in_jn
+        sub = road_in[y0:y1, x0:x1] & in_jn
         if sub.any():
-            # Gentle morphological open+close smooths jagged intersection fillet pixels
-            sr = max(1, min(3, int(round(0.8 / px))))
-            sy, sx = np.ogrid[-sr:sr + 1, -sr:sr + 1]
-            sdisk = (sx * sx + sy * sy) <= (sr * sr)
-            sub_sm = ndi.binary_closing(ndi.binary_opening(sub, structure=sdisk), structure=sdisk)
-            sub_sm |= (sub & (((xx - cx) ** 2 + (yy - cy) ** 2) <= (hw * hw)))
+            sr = int(round(0.8 / px))
+            if sr >= 1:
+                sr = min(3, sr)
+                sy, sx = np.ogrid[-sr:sr + 1, -sr:sr + 1]
+                sdisk = (sx * sx + sy * sy) <= (sr * sr)
+                sub_sm = ndi.binary_closing(ndi.binary_opening(sub, structure=sdisk), structure=sdisk)
+                sub_sm |= (sub & (((xx - cx) ** 2 + (yy - cy) ** 2) <= (hw * hw)))
+            else:
+                sub_sm = sub
+            if has_med:
+                sub_sm = sub_sm & ~median_mask[y0:y1, x0:x1]
             out_arr_sub = np.array(out_im.crop((x0, y0, x1, y1)))
             out_arr_sub[sub_sm] = 255
             out_im.paste(Image.fromarray(out_arr_sub, mode="L"), (x0, y0))
@@ -646,7 +1073,7 @@ def _reconstruct_smooth_ribbons(
 
     # Keep genuine un-rebuilt streets (e.g. roundabouts/alleys) outside replaced_zone,
     # dropping tiny fringe slivers left from wavy caterpillar bumps (< 24 m2).
-    unrebuilt = road & ~replaced_zone
+    unrebuilt = road_in & ~replaced_zone
     if unrebuilt.any():
         ulab, un = ndi.label(unrebuilt)
         if un:
@@ -656,6 +1083,8 @@ def _reconstruct_smooth_ribbons(
             ukeep[0] = False
             unrebuilt = ukeep[ulab]
     combined = ribbons | unrebuilt
+    if has_med:
+        combined &= ~median_mask
     return combined, rebuilt
 
 
@@ -667,8 +1096,8 @@ def _polish_contours_fullres(
     mpp_work: float,
 ) -> np.ndarray:
     """
-    Trace contours on the working mask, preserve real corners (> 40 deg), snap straight
-    stretches to exact mathematical line segments, Taubin-smooth curves, and scan-fill
+    Trace contours on the working mask, preserve real corners (> 52 deg), snap straight
+    stretches to exact mathematical line segments, zero-shrink smooth curves, and scan-fill
     at FULL native target_shape so edges are razor-sharp with zero upscaling pixelation!
     """
     wH, wW = road_work.shape
@@ -770,18 +1199,22 @@ def enhance_road_alpha(
     target_score: float = 93.0,
     straightness: float = 0.85,
     capture_cb: Optional[Callable[[int, np.ndarray, dict], None]] = None,
+    osm_polylines_px: Optional[list[dict | np.ndarray]] = None,
+    median_mask: Optional[np.ndarray] = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """
     AI Iterative Road Alpha Enhancement Loop.
 
     Takes a raw road alpha mask (H, W) uint8/bool and iteratively:
-      1. Audits road quality (holes, stubs, width wobble, edge roughness, connectivity).
-      2. Fills elongated swiss-cheese slits & map-label holes.
-      3. Bridges broken road connections.
-      4. Slices off knobby side-street stub warts.
-      5. Reconstructs crisp constant-width road ribbons & filleted junctions.
-      6. Polishes full-resolution architectural contours (straight lines + zero-shrink curves).
-      7. Re-audits and loops until target_score or convergence, keeping the best pass.
+      1. Separates & protects dual-carriageway medians from parallel OSM ways so 2 streets
+         on the map never fuse into 1 solid bar in the alpha.
+      2. Audits road quality (holes, stubs, width wobble, edge roughness, connectivity).
+      3. Fills compact map-label holes & short glitches (never long highway medians).
+      4. Bridges broken road connections (never bridging across a median).
+      5. Slices off knobby side-street stub warts.
+      6. Reconstructs crisp constant-width road ribbons & filleted junctions.
+      7. Polishes full-resolution architectural contours (straight lines + zero-shrink curves).
+      8. Re-audits and loops until target_score or convergence, keeping the best pass.
 
     Returns (enhanced_bool_mask_fullres, report_dict).
     """
@@ -799,15 +1232,31 @@ def enhance_road_alpha(
             "after": audit_alpha_quality(road_orig, px_orig),
         }
 
-    # Adaptive working resolution (<= 2000 px) preserves crisp detail even on 4K street maps
-    work_scale = min(1.0, 2000.0 / max(H, W))
+    # Build or adopt full-resolution dual-carriageway median divider mask from parallel OSM ways
+    med_full: Optional[np.ndarray] = None
+    if median_mask is not None and median_mask.shape == (H, W):
+        med_full = np.asarray(median_mask, dtype=bool)
+    elif osm_polylines_px:
+        try:
+            det_med = build_dual_carriageway_median_mask(osm_polylines_px, (H, W), px_orig, road_mask=road_orig)
+            if det_med.any():
+                med_full = det_med
+        except Exception:
+            med_full = None
+
+    road_sep = (road_orig & ~med_full) if med_full is not None else road_orig
+
+    # Preserve crisp working resolution on dual-carriageway maps while staying fast on 4K images;
+    # med_full is max-pooled onto the working grid AND re-applied at full native resolution.
+    max_work_dim = 2200.0 if (px_orig >= 1.4 or med_full is not None) else 2000.0
+    work_scale = min(1.0, max_work_dim / max(H, W))
     wW = max(64, int(round(W * work_scale)))
     wH = max(64, int(round(H * work_scale)))
     px_work = px_orig / max(work_scale, 1e-6)
 
     if work_scale < 0.999:
         cur = np.array(
-            Image.fromarray((road_orig.astype(np.uint8) * 255), mode="L").resize((wW, wH), Image.Resampling.BILINEAR)
+            Image.fromarray((road_sep.astype(np.uint8) * 255), mode="L").resize((wW, wH), Image.Resampling.BILINEAR)
         ) > 127
         wm_work = (
             np.array(Image.fromarray((water_mask.astype(np.uint8) * 255), mode="L").resize((wW, wH), Image.Resampling.NEAREST)) > 127
@@ -819,10 +1268,19 @@ def enhance_road_alpha(
             if osm_lines is not None and osm_lines.shape == (H, W)
             else None
         )
+        if med_full is not None:
+            # BOX > 0 acts as max-pool so even a 2 px full-res median remains >= 1 px black on work grid
+            med_work = np.array(
+                Image.fromarray((med_full.astype(np.uint8) * 255), mode="L").resize((wW, wH), Image.Resampling.BOX)
+            ) > 0
+            cur &= ~med_work
+        else:
+            med_work = None
     else:
-        cur = road_orig.copy()
+        cur = road_sep.copy()
         wm_work = water_mask.copy() if (water_mask is not None and water_mask.shape == (H, W)) else None
         osm_work = osm_lines.copy() if (osm_lines is not None and osm_lines.shape == (H, W)) else None
+        med_work = med_full.copy() if med_full is not None else None
 
     if wm_work is None and street_rgb is not None and street_rgb.ndim == 3:
         try:
@@ -835,7 +1293,12 @@ def enhance_road_alpha(
         except Exception:
             pass
 
-    before_audit = audit_alpha_quality(cur, px_work, osm_lines=osm_work)
+    # Combine water + median into no-bridge exclusion mask so broken-gap bridging never welds a median shut
+    block_work = wm_work
+    if med_work is not None:
+        block_work = med_work if block_work is None else (block_work | med_work)
+
+    before_audit = audit_alpha_quality(cur, px_work, osm_lines=osm_work, median_mask=med_work)
     if capture_cb is not None:
         capture_cb(0, cur.copy(), dict(before_audit, stage="before"))
 
@@ -847,15 +1310,15 @@ def enhance_road_alpha(
         actions = []
         cand = cur.copy()
 
-        # Pass action 1: fill swiss-cheese slits & map-label holes
+        # Pass action 1: fill compact map-label holes & short glitches (preserving elongated medians)
         if best_audit["slit_holes"] > 0 or it == 1:
-            cand, n_fill = _fill_slits_and_holes(cand, px_work, water_mask=wm_work)
+            cand, n_fill = _fill_slits_and_holes(cand, px_work, water_mask=wm_work, median_mask=med_work)
             if n_fill > 0:
                 actions.append(f"filled_{n_fill}_slits")
 
-        # Pass action 2: bridge broken road connections
+        # Pass action 2: bridge broken road connections (never across water or dual-carriageway medians)
         if best_audit["broken_gaps"] > 0 or it == 1:
-            cand, n_br = _bridge_broken_gaps(cand, px_work, water_mask=wm_work, osm_lines=osm_work)
+            cand, n_br = _bridge_broken_gaps(cand, px_work, water_mask=block_work, osm_lines=osm_work)
             if n_br > 0:
                 actions.append(f"bridged_{n_br}_gaps")
 
@@ -867,7 +1330,7 @@ def enhance_road_alpha(
 
         # Pass action 4: architectural ribbon width stabilization & edge straightening
         if best_audit["width_score"] < 92.0 or best_audit["edge_score"] < 90.0 or it == 1:
-            cand, n_rib = _reconstruct_smooth_ribbons(cand, px_work, straightness=straightness)
+            cand, n_rib = _reconstruct_smooth_ribbons(cand, px_work, straightness=straightness, median_mask=med_work)
             if n_rib > 0:
                 actions.append(f"rebuilt_{n_rib}_ribbons")
 
@@ -875,10 +1338,12 @@ def enhance_road_alpha(
         cand = _polish_contours_fullres(cand, (wH, wW), px_work)
         actions.append("contour_polish")
 
+        if med_work is not None:
+            cand &= ~med_work
         if wm_work is not None:
             cand &= ~wm_work
 
-        audit = audit_alpha_quality(cand, px_work, osm_lines=osm_work)
+        audit = audit_alpha_quality(cand, px_work, osm_lines=osm_work, median_mask=med_work)
         history.append(dict(audit, iteration=it, actions=actions))
         if capture_cb is not None:
             capture_cb(it, cand.copy(), dict(audit, stage=f"iter_{it}", actions=actions))
@@ -898,6 +1363,8 @@ def enhance_road_alpha(
 
     # Final full-resolution crisp vector contour scan-fill (zero upscaling jaggedness!)
     final_full = _polish_contours_fullres(best_mask, (H, W), px_work)
+    if med_full is not None:
+        final_full &= ~med_full
     if water_mask is not None and water_mask.shape == (H, W):
         final_full &= ~water_mask
 
@@ -911,5 +1378,6 @@ def enhance_road_alpha(
         "width": W,
         "height": H,
         "road_px": int(final_full.sum()),
+        "dual_carriageway_median_px": int(med_full.sum()) if med_full is not None else 0,
     }
     return final_full, report

@@ -385,10 +385,11 @@ def apply_alpha_selection(
         }
 
     # Rasterize selected centerlines, tight per-class corridors, and unselected side-street centerlines
+    mpp_val = float(mpp or 0.25)
     work_scale = min(1.0, 2000.0 / max(W, H))
     ww = max(64, int(round(W * work_scale)))
     wh = max(64, int(round(H * work_scale)))
-    mpp_work = max(0.05, float(mpp or 0.25) / max(1e-6, work_scale))
+    mpp_work = max(0.05, mpp_val / max(1e-6, work_scale))
 
     sel_center_im = Image.new("L", (ww, wh), 0)
     sel_corridor_im = Image.new("L", (ww, wh), 0)
@@ -396,10 +397,12 @@ def apply_alpha_selection(
     sel_c_draw = ImageDraw.Draw(sel_center_im)
     sel_cor_draw = ImageDraw.Draw(sel_corridor_im)
     unsel_draw = ImageDraw.Draw(unsel_im)
+    sel_polylines_px: list[dict] = []
 
     for st in all_streets:
         is_sel = str(st.get("id")) in sel_set
-        hw_m = _highway_half_width_m(st.get("highway", ""), st.get("category", "local"))
+        hw_str = str(st.get("highway") or "")
+        hw_m = _highway_half_width_m(hw_str, st.get("category", "local"))
         cor_w = max(3, int(round((2.0 * hw_m) / mpp_work)))
         cor_r = max(1, cor_w // 2)
         for seg in st.get("segments") or []:
@@ -412,6 +415,10 @@ def apply_alpha_selection(
                 # Round joints so sharp highway curves stay smooth
                 for px, py in pts:
                     sel_cor_draw.ellipse((px - cor_r, py - cor_r, px + cor_r, py + cor_r), fill=255)
+                sel_polylines_px.append({
+                    "highway": hw_str,
+                    "pts": [(float(p[0]) * (W - 1), float(p[1]) * (H - 1)) for p in seg],
+                })
             else:
                 unsel_draw.line(pts, fill=255, width=2)
 
@@ -459,8 +466,8 @@ def apply_alpha_selection(
         else:
             filt_work = np.zeros_like(filt_work)
 
-    # Gently prune thin 1-2px perpendicular stub spurs while keeping the selected road core untouched
-    stub_r = max(1, min(3, int(round(1.8 / mpp_work))))
+    # Gently prune thin perpendicular stub spurs on high-res maps without eroding narrow zoom-16 carriageways
+    stub_r = min(3, int(round(1.8 / mpp_work)))
     if stub_r >= 1:
         yy, xx = np.ogrid[-stub_r:stub_r + 1, -stub_r:stub_r + 1]
         disk = (xx * xx + yy * yy) <= (stub_r * stub_r)
@@ -478,8 +485,19 @@ def apply_alpha_selection(
     if filtered.any():
         try:
             from app import alpha_enhancer as AE
+            med_mask = AE.build_dual_carriageway_median_mask(
+                sel_polylines_px, (H, W), mpp_val, road_mask=filtered
+            )
+            if med_mask.any():
+                filtered = filtered & ~med_mask
             filtered, ai_rep = AE.enhance_road_alpha(
-                filtered, float(mpp or 0.25), max_iters=2, target_score=93.0, straightness=0.85
+                filtered,
+                mpp_val,
+                max_iters=2,
+                target_score=93.0,
+                straightness=0.85,
+                osm_polylines_px=sel_polylines_px,
+                median_mask=med_mask if med_mask.any() else None,
             )
         except Exception:
             pass
@@ -497,5 +515,6 @@ def apply_alpha_selection(
             "passes": ai_rep.get("passes_run", 0),
             "before": ai_rep.get("before", {}).get("quality_score"),
             "after": ai_rep.get("after", {}).get("quality_score"),
+            "dual_carriageway_median_px": ai_rep.get("dual_carriageway_median_px", 0),
         }
     return out_meta
