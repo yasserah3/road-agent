@@ -664,7 +664,7 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
                           variation=1.0, seed=7, dash_cfg=None, paint_rgb=(235, 232, 222),
                           sidewalk=None, bridges=None, bridge_cfg=None, markings="strips",
                           optimise=False, blocks=None, scatter=None, inner=None, surface="scan", islands=None,
-                          decals=None, shared=None, window=None, keep=None, water_mask_path=None):
+                          decals=None, shared=None, window=None, keep=None, water_mask_path=None, include_roads=True):
     """
     The road with repeating material tiles laid along each street, a large
     variation layer as vertex colours, and dashes as their own strips.
@@ -1263,8 +1263,16 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
 
     def assemble(names=None):
         """The whole model (names None), or those parts alone (for a view that has the rest)."""
-        chosen = [(n, built[n][0]) for n, _ in parts if names is None or n in names]
-        scene = _assemble(base if names is None else ([], [], []), chosen)
+        if not include_roads:
+            chosen = [(n, built[n][0]) for n, _ in parts if n in ("paving", "objects") and (names is None or n in names)]
+            scene = _assemble(([], [], []), chosen)
+            # Keep only Blocks (islands) and placed objects (strip Sidewalk/Kerb/Median/Road meshes)
+            _road_only_names = {"Roads", "Road", "Sidewalk", "Kerb", "Median islands", "BridgeDeck", "Dashes", "Markings"}
+            kept_m = [m for m in scene[0] if m.get("name") not in _road_only_names]
+            scene = (kept_m, scene[1], scene[2])
+        else:
+            chosen = [(n, built[n][0]) for n, _ in parts if names is None or n in names]
+            scene = _assemble(base if names is None else ([], [], []), chosen)
         if keep_world is not None:
             from app import patches as PT
             scene = PT.clip_scene(scene, keep_world)       # a patch: exactly its square

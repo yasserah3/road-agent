@@ -5248,7 +5248,8 @@ def _tiled_kwargs(payload, gid, art, result, rec, dash_cfg, inner, tileset):
                     "ramp_m": float(payload.get("bridge_ramp_m", 120.0)),
                     "deck_m": float(payload.get("bridge_deck_m", 1.0))},
         inner=inner, surface=_surface_choice(payload.get("surface_detail", "scan")), islands=islands,
-        decals=decals, water_mask_path=_water_mask_path_for_rec(rec)), islands
+        decals=decals, water_mask_path=_water_mask_path_for_rec(rec),
+        include_roads=bool(payload.get("roads", True))), islands
 
 
 def _export3d(payload):
@@ -6159,7 +6160,7 @@ def coords_start(payload: dict):
     if payload.get("method") in ("original", "fast"):
         s["method"] = payload["method"]
     mode = str(payload.get("mode") or "whole_map").strip().lower()
-    if mode == "roads_islands":
+    if mode in ("roads_only", "islands_only", "roads_islands"):
         s["skip_active_terrain"] = True
         terrain_clear_active()
     else:

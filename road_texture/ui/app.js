@@ -988,8 +988,35 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   const coBounds = () => ({ left: +$('#coLeft').value, right: +$('#coRight').value, top: +$('#coTop').value, bottom: +$('#coBottom').value });
   const coFilled = () => CO_FIELDS.every(k => $('#' + k).value.trim() !== '');
   const coMinTerrainH = () => Math.max(0, Number($('#coMinTerrainH')?.value) || 0);
+  const CO_MODE_LABELS = {
+    whole_map: 'Whole Map',
+    roads_only: 'Roads Only',
+    islands_only: 'Islands Only',
+    roads_islands: 'Roads & Islands',
+    terrain_only: 'Terrain Only',
+  };
+  const setCoActiveMode = (mode) => {
+    const m = CO_MODE_LABELS[mode] ? mode : 'whole_map';
+    S.gen.mapMode = m;
+    const badge = $('#coActiveModeBadge');
+    if(badge) badge.textContent = CO_MODE_LABELS[m];
+    const blocksEl = $('#blocksOn');
+    const swEl = $('#swOn');
+    if(m === 'roads_only'){
+      if(blocksEl) blocksEl.checked = false;
+      if(swEl) swEl.checked = true;
+    } else if(m === 'islands_only'){
+      if(blocksEl) blocksEl.checked = true;
+      if(swEl) swEl.checked = false;
+    } else if(m === 'roads_islands' || m === 'whole_map'){
+      if(blocksEl) blocksEl.checked = true;
+      if(swEl) swEl.checked = true;
+    }
+  };
   const setCoBtnsDisabled = (disabled, terrainDisabled = disabled) => {
     if($('#btnCoords')) $('#btnCoords').disabled = disabled;
+    if($('#btnCoordsRoadsOnly')) $('#btnCoordsRoadsOnly').disabled = disabled;
+    if($('#btnCoordsIslandsOnly')) $('#btnCoordsIslandsOnly').disabled = disabled;
     if($('#btnCoordsRoads')) $('#btnCoordsRoads').disabled = disabled;
     if($('#btnCoordsTerrain')) $('#btnCoordsTerrain').disabled = terrainDisabled;
   };
@@ -1106,6 +1133,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const b = coBounds();
     const minHeightM = coMinTerrainH();
     const job = trackJob('Coordinates: generating terrain only (no road alpha)');
+    setCoActiveMode('terrain_only');
     CO.running = true; setCoBtnsDisabled(true, true);
     coBar(0.2, 'fetching terrain elevation map…');
     const end = (ok, extra) => { job.done(ok, extra); CO.running = false; coEstimate(); };
@@ -1154,20 +1182,25 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
 
   async function coStart(mode = 'whole_map'){
     if(CO.running) return;
-    const isRoadsOnly = mode === 'roads_islands';
-    const minHeightM = isRoadsOnly ? 0 : coMinTerrainH();
+    setCoActiveMode(mode);
+    const isFlatMode = mode === 'roads_only' || mode === 'islands_only' || mode === 'roads_islands';
+    const minHeightM = isFlatMode ? 0 : coMinTerrainH();
     const s = await coSettings(true);
     const method = $('#coMethod') ? $('#coMethod').value : (s?.method || 'original');
     const estimate=await api('/api/coords/estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bounds:coBounds(),zoom:+$('#coZoom').value})});
     if(window.LargeRoadAreas && (!estimate.ok||window.LargeRoadAreas.activeRequested()))return window.LargeRoadAreas.coordinates(coBounds(),+$('#coZoom').value,method);
     if(!s || !s.downloader){ log('Coordinates: set the path of Universal Maps Downloader\'s downloader.exe first (Downloader and PBF).', 'bad'); $('#coFiles').open = true; return; }
-    const jobLabel = isRoadsOnly
+    const jobLabel = mode === 'roads_only'
+      ? 'Coordinates: generating roads only (alpha, no islands, no terrain)'
+      : mode === 'islands_only'
+      ? 'Coordinates: detecting & generating islands only (no roads, no terrain)'
+      : mode === 'roads_islands'
       ? 'Coordinates: generating roads & islands (alpha, no terrain)'
       : `Coordinates: generating whole map (roads, islands & terrain ≥ ${minHeightM} m)`;
     const job = trackJob(jobLabel);
     CO.running = true; setCoBtnsDisabled(true, true); $('#btnCoordsStop').hidden = false;
     coBar(0, 'starting…');
-    if(isRoadsOnly){
+    if(isFlatMode){
       window.view3dControl?.terrain?.clear?.();
     } else {
       const autoChk = document.getElementById('trAutoApply');
@@ -1208,15 +1241,20 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         coBar(1, 'done');
         mask.img = await loadImage(API + mask.url);
         await coShowArea(area);
-        if(isRoadsOnly){
+        if(isFlatMode){
           window.view3dControl?.terrain?.clear?.();
           window.dispatchEvent(new CustomEvent('rta:terrain-updated', { detail: null }));
         }
+        setCoActiveMode(mode);
         $('#scale').value = +area.mpp.toFixed(4);
         $('#scale').dispatchEvent(new Event('change', { bubbles: true }));
         await useGenMask(mask);
         S.gen.coords = area;
-        log(isRoadsOnly
+        log(mode === 'roads_only'
+          ? `Roads Only ready (${fmt(area.width)} × ${fmt(area.height)} px, no islands / no terrain): press Generate texture.`
+          : mode === 'islands_only'
+          ? `Islands Only ready (${fmt(area.width)} × ${fmt(area.height)} px, islands detected, no roads / no terrain): press Generate texture.`
+          : mode === 'roads_islands'
           ? `Roads & Islands ready (${fmt(area.width)} × ${fmt(area.height)} px, flat / no terrain): press Generate texture.`
           : `Whole Map ready (${fmt(area.width)} × ${fmt(area.height)} px, terrain min height ${minHeightM} m, auto-drape ON): press Generate texture.`, 'ok');
         end(true, `${fmt(area.width)} × ${fmt(area.height)} px`);
@@ -1634,6 +1672,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     catch(e){ log('Placed decals: ' + e.message, 'bad'); }
   });
   $('#btnCoordsTerrain')?.addEventListener('click', coStartTerrain);
+  $('#btnCoordsRoadsOnly')?.addEventListener('click', () => coStart('roads_only'));
+  $('#btnCoordsIslandsOnly')?.addEventListener('click', () => coStart('islands_only'));
   $('#btnCoordsRoads')?.addEventListener('click', () => coStart('roads_islands'));
   $('#btnCoords').addEventListener('click', () => coStart('whole_map'));
   $('#btnCoordsStop').addEventListener('click', () => { if(CO.job) api('/api/coords/cancel/' + CO.job, { method:'POST' }).catch(() => {}); });
@@ -1952,6 +1992,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
           sw_skip_interchanges: $('#swSkip').checked,
           markings: $('#markMode').value,
           mesh_detail: $('#meshDetail').value,
+          roads: S.gen.mapMode !== 'islands_only',
           blocks: $('#blocksOn').checked,
           surface_detail: $('#surfDetail').value,
           materials: { street: $('#matStreet').value, sidewalk: $('#matSidewalk').value, kerb: $('#matKerb').value,
@@ -1982,12 +2023,14 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         islandTex: S.gen.islandTex || null,
         decals: S.gen.decals || null,
         layer: S.gen.layer || 'result',
+        mapMode: S.gen.mapMode || 'whole_map',
         has3dRoadScene: !!(window.view3dControl?.world?.() && S.gen.result),
       };
     },
     importState: async (st) => {
       if (!st || typeof st !== 'object') return { ok: false, hasResult: false, has3dRoadScene: false };
       try {
+        if (st.mapMode) setCoActiveMode(st.mapMode);
         if (st.coords) {
           S.gen.coords = st.coords;
           try { await coShowArea(st.coords); } catch {}

@@ -1436,6 +1436,8 @@ function _syncBlocksVisibilityForTerrain(root){
 function _drapePatchFlatToTerrain(){
   if(world) _syncBlocksVisibilityForTerrain(world);
   if(!PATCHES?.flat) return 0;
+  PATCHES.flat.visible = window.exportSettings?.()?.roads !== false;
+  if(!PATCHES.flat.visible) return 0;
   const useTerrain = !!(TERRAIN_3D.mesh && TERRAIN_3D.visible && TERRAIN_3D.grid);
   let count = 0;
   for(const sq of PATCHES.flat.children){
