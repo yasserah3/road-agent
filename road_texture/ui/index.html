@@ -422,6 +422,51 @@
   .vp-enlarged{ position:absolute; bottom:10px; right:12px; font-size:12px; color:var(--amber);
                 background:rgba(26,30,34,.85); border:1px solid rgba(217,164,65,.4);
                 padding:4px 9px; border-radius:4px; pointer-events:none; }
+  .viewport.alpha-rect-drawing, .viewport.alpha-rect-drawing .stage{ cursor:crosshair !important; }
+  .alpha-rect-banner{
+    position:absolute; top:10px; left:50%; transform:translateX(-50%);
+    background:rgba(15,28,38,.92); border:1px solid rgba(56,189,248,.65); color:#bae6fd;
+    font-size:12px; padding:4px 12px; border-radius:999px; pointer-events:none; z-index:22;
+    box-shadow:0 4px 14px rgba(0,0,0,.45); white-space:nowrap;
+  }
+  .alpha-rect-ovl{
+    position:absolute; pointer-events:none; z-index:20;
+    border:2px dashed #38bdf8; background:rgba(56,189,248,.12);
+    box-shadow:0 0 0 1px rgba(0,0,0,.65), inset 0 0 0 1px rgba(0,0,0,.45);
+    border-radius:2px;
+  }
+  .alpha-rect-ovl.fixed{
+    border-color:#34d399; background:rgba(52,211,153,.10);
+  }
+  .alpha-rect-ovl .alpha-rect-tag{
+    position:absolute; left:-2px; bottom:calc(100% + 5px);
+    background:rgba(15,23,34,.92); border:1px solid rgba(56,189,248,.7); color:#e0f2fe;
+    font-size:11px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    padding:2px 7px; border-radius:4px; white-space:nowrap;
+    box-shadow:0 2px 8px rgba(0,0,0,.5);
+  }
+  .alpha-rect-ovl.fixed .alpha-rect-tag{
+    border-color:rgba(52,211,153,.75); color:#d1fae5;
+  }
+  .alpha-region-box{
+    margin-top:8px; padding:8px; border:1px solid var(--line); border-radius:6px;
+    background:rgba(255,255,255,.025);
+  }
+  .alpha-region-box .ar-title{
+    font-size:11.5px; font-weight:600; color:var(--ink); margin-bottom:6px;
+    display:flex; justify-content:space-between; align-items:center;
+  }
+  .alpha-region-box select{
+    width:100%; background:var(--field); border:1px solid var(--line); color:var(--ink);
+    border-radius:5px; padding:5px 7px; font:inherit; font-size:12px; margin-top:6px;
+  }
+  .alpha-region-box .ar-actions{ display:flex; gap:6px; margin-top:6px; }
+  .alpha-region-box .ar-actions .btn{ flex:1; margin-top:0; padding:6px 8px; font-size:12px; }
+  .alpha-region-box .ar-actions .btn.ar-clr{ flex:0 0 auto; width:auto; padding:6px 10px; }
+  .alpha-region-box .btn.active-draw{
+    background:rgba(56,189,248,.22); border-color:#38bdf8; color:#e0f2fe;
+  }
+
 
   .preview{ aspect-ratio:4/3; background:var(--view-2); border:1px solid var(--line); border-radius:4px; overflow:hidden; display:grid; place-items:center; position:relative; cursor:pointer; }
   .preview canvas{ max-width:100%; max-height:100%; display:block; }
@@ -758,6 +803,26 @@
           </div>
           <button type="button" class="btn secondary" id="btnAlphaSelect" hidden style="margin-top:6px;width:100%" title="Open interactive map window to pick specific Main Roads, Local Roads, and/or Islands from this Alpha mask">Select Roads / Islands on Alpha…</button>
           <button type="button" class="btn secondary" id="btnAlphaEnhance" hidden style="margin-top:6px;width:100%" title="Iteratively audit and enhance road widths, connections, holes, stubs, and pixelated/wavy edges until fine architectural detail is reached">✨ AI Enhance Alpha Quality</button>
+          <div class="alpha-region-box" id="alphaRegionBox" hidden>
+            <div class="ar-title">
+              <span>Targeted Area Regenerate</span>
+              <small style="color:var(--faint)" id="alphaRegionSize"></small>
+            </div>
+            <button type="button" class="btn secondary" id="btnAlphaDrawRect" aria-pressed="false" style="width:100%;margin-top:0;padding:6px 8px;font-size:12px" title="Draw a rectangle around a problem area on the alpha map, then regenerate it using an alternative technique">⬜ Draw Fix Rectangle on Alpha</button>
+            <select id="alphaRegionTech" title="Choose how the drawn region should be diagnosed and regenerated">
+              <option value="auto" selected>Auto — diagnose &amp; try all techniques</option>
+              <option value="dual_separate">Strict Dual-Carriageway &amp; Junction Split</option>
+              <option value="osm_vector">OSM Vector Carriageway Rebuild</option>
+              <option value="street_reextract">Street Map Tight Re-Extraction</option>
+              <option value="satellite_asphalt">Satellite Asphalt Guided</option>
+              <option value="ribbon_smooth">Architectural Ribbon &amp; Spline Smooth</option>
+            </select>
+            <div class="ar-actions">
+              <button type="button" class="btn" id="btnAlphaRegenRect" disabled title="Diagnose defects inside the drawn rectangle and regenerate its alpha using alternative techniques">↻ Regenerate Area</button>
+              <button type="button" class="btn secondary ar-clr" id="btnAlphaClearRect" disabled title="Clear the drawn rectangle">Clear</button>
+            </div>
+            <div class="note" id="alphaRegionNote" style="margin-top:6px">Draw a rectangle around any merged or flawed area on the alpha map, then hit Regenerate.</div>
+          </div>
         </div>
       </section>
 
@@ -1165,6 +1230,8 @@
 
     <div class="viewport inspect" id="genVp">
       <div class="stage"><canvas></canvas><svg id="bridgeLayer" class="bridge-layer"></svg></div>
+      <div class="alpha-rect-ovl" id="alphaRectOvl" hidden><span class="alpha-rect-tag" id="alphaRectTag"></span></div>
+      <div class="alpha-rect-banner" id="alphaRectBanner" hidden>Drag a rectangle around the area to fix · Scroll to zoom · Esc to cancel</div>
       <div class="vp-empty">Your generated texture appears here.<br>Click any spot on it to review that route.</div>
       <div class="vp-label" hidden>Result</div>
       <div class="vp-tools">

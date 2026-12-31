@@ -6489,6 +6489,163 @@ def enhance_alpha_endpoint(payload: dict):
     return {"ok": True, "mask": mask_obj, "report": report}
 
 
+@app.post("/api/alpha/regenerate-region")
+def alpha_regenerate_region(payload: dict):
+    """
+    Diagnose and regenerate road alpha inside a user-drawn rectangle using alternative
+    techniques (auto, dual_separate, osm_vector, street_reextract, satellite_asphalt,
+    ribbon_smooth), seamlessly stitched back into the full alpha mask.
+    """
+    from app import alpha_enhancer as AE
+    from app import road_brain as RB
+
+    mask_id = str(payload.get("mask_id") or "").strip()
+    if not mask_id:
+        raise HTTPException(400, "mask_id is required")
+    orig_rec = mem.image(mask_id)
+    if not orig_rec:
+        raise HTTPException(404, "Alpha mask not found")
+    orig_path = Path(orig_rec["path"])
+    if not orig_path.is_file():
+        raise HTTPException(404, "Alpha mask file missing on disk")
+
+    rect_in = payload.get("rect")
+    if isinstance(rect_in, dict):
+        rect = (
+            int(round(float(rect_in.get("x0", 0)))),
+            int(round(float(rect_in.get("y0", 0)))),
+            int(round(float(rect_in.get("x1", 0)))),
+            int(round(float(rect_in.get("y1", 0)))),
+        )
+    elif isinstance(rect_in, (list, tuple)) and len(rect_in) >= 4:
+        rect = tuple(int(round(float(v))) for v in rect_in[:4])
+    else:
+        raise HTTPException(400, "rect (x0, y0, x1, y1) is required")
+
+    orig_meta = orig_rec.get("meta") or {}
+    mpp = float(payload.get("mpp") or (orig_meta.get("coords") or {}).get("mpp") or 0.25)
+    technique = str(payload.get("technique") or "auto").strip().lower()
+
+    with Image.open(orig_path) as im:
+        gray = np.array(im.convert("L"))
+    H, W = gray.shape
+
+    street_rgb = None
+    sat_rgb = None
+    osm_polys_px = None
+    coords_meta = orig_meta.get("coords") or {}
+    ckey = coords_meta.get("key")
+    if ckey and re.fullmatch(r"[0-9a-f]{12}", str(ckey)):
+        area_dir = COORDS / str(ckey)
+        for fname, target_name in (("street.png", "street"), ("satellite.png", "sat")):
+            p = area_dir / fname
+            if p.is_file():
+                try:
+                    with Image.open(p) as sim:
+                        arr_rgb = np.array(sim.convert("RGB"))
+                    if arr_rgb.shape[:2] != (H, W):
+                        arr_rgb = np.array(Image.fromarray(arr_rgb).resize((W, H), Image.Resampling.BILINEAR))
+                    if target_name == "street":
+                        street_rgb = arr_rgb
+                    else:
+                        sat_rgb = arr_rgb
+                except Exception:
+                    pass
+        sel_ids = orig_meta.get("selected_street_ids")
+        src_mid = str(orig_meta.get("source_mask_id") or mask_id)
+        if sel_ids is not None:
+            sel_set = set(str(s) for s in sel_ids)
+            cached_st = (_ALPHA_SEL_CACHE.get(src_mid) or {}).get("streets")
+            if not cached_st and (area_dir / "roads.geojson").is_file():
+                bounds_val = coords_meta.get("bounds")
+                if not bounds_val and (area_dir / "area.json").is_file():
+                    try:
+                        bounds_val = json.loads((area_dir / "area.json").read_text(encoding="utf-8")).get("bounds")
+                    except Exception:
+                        bounds_val = None
+                if bounds_val:
+                    try:
+                        from app import alpha_selector as ASEL
+                        cached_st = ASEL._load_osm_streets(area_dir, bounds_val)
+                    except Exception:
+                        cached_st = None
+            if cached_st:
+                osm_polys_px = [
+                    {
+                        "highway": str(st.get("highway") or ""),
+                        "pts": [(float(p[0]) * (W - 1), float(p[1]) * (H - 1)) for p in seg],
+                    }
+                    for st in cached_st
+                    if str(st.get("id")) in sel_set
+                    for seg in (st.get("segments") or [])
+                    if len(seg) >= 2
+                ]
+        if osm_polys_px is None:
+            gj_p = area_dir / "roads.geojson"
+            if gj_p.is_file():
+                bounds_val = coords_meta.get("bounds")
+                if not bounds_val and (area_dir / "area.json").is_file():
+                    try:
+                        bounds_val = json.loads((area_dir / "area.json").read_text(encoding="utf-8")).get("bounds")
+                    except Exception:
+                        bounds_val = None
+                if bounds_val:
+                    try:
+                        osm_polys_px = AE.osm_geojson_to_polylines_px(gj_p, bounds_val, (H, W))
+                    except Exception:
+                        osm_polys_px = None
+
+    wm_path = orig_meta.get("water_mask_path")
+    water_mask = RB.load_water_mask_for_path(orig_path, (H, W), extra_paths=[wm_path] if wm_path else None)
+
+    updated_bool, report = AE.regenerate_alpha_region(
+        gray,
+        rect,
+        mpp,
+        technique=technique,
+        street_rgb=street_rgb,
+        sat_rgb=sat_rgb,
+        osm_polylines_px=osm_polys_px,
+        water_mask=water_mask,
+    )
+
+    image_id = uuid.uuid4().hex[:12]
+    out_path = UPLOADS / f"{image_id}.png"
+    Image.fromarray((updated_bool.astype(np.uint8) * 255), mode="L").save(out_path)
+
+    wm_dst = None
+    if wm_path and Path(wm_path).is_file():
+        wm_dst = UPLOADS / f"{image_id}_water_mask.png"
+        shutil.copyfile(wm_path, wm_dst)
+
+    new_meta = {
+        **orig_meta,
+        "source_mask_id": orig_meta.get("source_mask_id") or mask_id,
+        "road_px": int(updated_bool.sum()),
+        "last_region_regen": report,
+    }
+    if wm_dst is not None:
+        new_meta["water_mask_path"] = str(wm_dst)
+    raw_stem = Path(orig_rec.get("name") or "alpha.png").stem
+    base_name = raw_stem[:-6] if raw_stem.endswith("_fixed") else raw_stem
+    name = f"{base_name}_fixed.png"
+    mem.add_image(image_id, "gen_mask", name, out_path, W, H, I.sha256_file(out_path), new_meta)
+    mask_obj = {
+        "id": image_id,
+        "role": "gen_mask",
+        "name": name,
+        "width": W,
+        "height": H,
+        "url": f"/api/image/{image_id}",
+        "road_px": int(updated_bool.sum()),
+        "coords": new_meta.get("coords"),
+        "source_mask_id": new_meta.get("source_mask_id"),
+        "selected_street_ids": new_meta.get("selected_street_ids"),
+        "selected_island_ids": new_meta.get("selected_island_ids"),
+    }
+    return {"ok": True, "mask": mask_obj, "report": report}
+
+
 @app.post("/api/coords/cancel/{jid}")
 def coords_cancel(jid: str):
     from app import coords as CO
