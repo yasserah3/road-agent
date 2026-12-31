@@ -411,6 +411,8 @@ function initProjectMenus() {
       vfx: window.rtaVfxTab?.getState?.() || null,
       vfx3d: window.rtaGetVfxExportData?.() || null,
       dynamicObjects: window.__rtaDynamicObjects || null,
+      roadProject: window.rtaRoadProject?.exportState?.() || null,
+      terrain: window.rtaTerrain?.exportState?.() || null,
       tabs,
       storage: captureLocalStorageSubset(),
       preferences: { graphicsQuality: prefs.graphicsQuality, theme: prefs.theme },
@@ -433,6 +435,30 @@ function initProjectMenus() {
   const saveProject = async ({ saveAs = false, customName = null, silent = false } = {}) => {
     if (window.rtaSceneAPI?.whenSaved) {
       try { await window.rtaSceneAPI.whenSaved(); } catch {}
+    }
+    ensureCurrentSceneTracked();
+    // Always ensure the project has a real scene record (e.g. when saving generated roads/terrain without importing a GLB)
+    const hasExistingScene = !!(window.rtaSceneAPI?.current?.id || activeProject.active_scene_id || (activeProject.scenes && activeProject.scenes.length));
+    if (!hasExistingScene) {
+      try {
+        const rp = window.rtaRoadProject?.exportState?.();
+        const isRoadScene = !!(rp && (rp.has3dRoadScene || rp.result));
+        const scName = (customName || activeProject.name || 'Main Scene').trim() || 'Main Scene';
+        const sr = await fetch('/api/imported-scenes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: scName, attach: isRoadScene ? 'road' : '' }),
+        });
+        if (sr.ok) {
+          const doc = await sr.json();
+          if (doc?.id) {
+            const entry = { id: doc.id, name: doc.name || scName, attach: doc.attach || '', updated_at: new Date().toISOString() };
+            activeProject.scenes = [entry];
+            activeProject.active_scene_id = doc.id;
+            try { window.rtaSceneAPI?.syncRoadDoc?.(doc); } catch {}
+          }
+        }
+      } catch {}
     }
     const newId = saveAs ? ('proj_' + Math.random().toString(36).slice(2, 10)) : (activeProject.id || ('proj_' + Math.random().toString(36).slice(2, 10)));
     const payload = captureFullProject(customName || activeProject.name, newId);
@@ -474,9 +500,73 @@ function initProjectMenus() {
     if (proj.tabs && typeof proj.tabs === 'object') {
       for (const pid of TAB_PANES) restorePaneControls(pid, proj.tabs[pid]);
     }
+    // 1. Restore project terrain snapshot on disk before loading roads / 3D scene
+    let terrainRestored = false;
+    if (proj.id && (proj.has_terrain_snapshot || proj.terrain?.active)) {
+      try {
+        const trRes = await fetch(`/api/projects/${encodeURIComponent(proj.id)}/restore-terrain`, { method: 'POST' });
+        if (trRes.ok) {
+          const trData = await trRes.json();
+          terrainRestored = !!trData.restored;
+        }
+      } catch {}
+    }
+    // 2. Restore generated road mask, texture, coordinates & islands
+    let roadRes = { ok: false, hasResult: false, has3dRoadScene: false };
+    if (proj.roadProject && window.rtaRoadProject?.importState) {
+      try { roadRes = await window.rtaRoadProject.importState(proj.roadProject); } catch {}
+    }
     const targetSceneId = activeProject.active_scene_id || proj.imported_scene_id || activeProject.scenes[0]?.id || '';
-    if (targetSceneId && window.rtaSceneAPI?.open) {
-      try { await window.rtaSceneAPI.open(targetSceneId); } catch {}
+    const wantsRoad3d = !!(roadRes.hasResult && (roadRes.has3dRoadScene || proj.active_tab === 'view3d'));
+
+    if (wantsRoad3d) {
+      // 3a. Generated road 3D scene: switch to 3D, restore terrain params, build road 3D scene, then apply terrain & road overlay scene
+      const tab3d = document.querySelector('.topbar .tab[data-tab="view3d"]');
+      if (tab3d) tab3d.click();
+      if (proj.terrain && window.rtaTerrain?.restoreState) {
+        try { await window.rtaTerrain.restoreState(proj.terrain, false); } catch {}
+      }
+      const btn3d = document.getElementById('btnScene3d');
+      if (btn3d && !btn3d.disabled) {
+        const waitForScene3d = new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            window.removeEventListener('scene3d', onBuilt);
+            resolve();
+          };
+          const onBuilt = () => finish();
+          window.addEventListener('scene3d', onBuilt, { once: true });
+          setTimeout(finish, 15000);
+        });
+        btn3d.click();
+        await waitForScene3d;
+        if (proj.terrain && window.rtaTerrain?.restoreState) {
+          try { await window.rtaTerrain.restoreState(proj.terrain, true); } catch {}
+        }
+        if (targetSceneId) {
+          try {
+            const sr = await fetch(`/api/imported-scenes/${encodeURIComponent(targetSceneId)}`, { cache: 'no-store' });
+            if (sr.ok) {
+              const doc = await sr.json();
+              if (doc?.attach === 'road' && window.rtaSceneAPI?.open) {
+                await window.rtaSceneAPI.open(targetSceneId);
+              } else if (doc?.id) {
+                window.rtaSceneAPI?.syncRoadDoc?.(doc);
+              }
+            }
+          } catch {}
+        }
+      }
+    } else {
+      // 3b. Non-road 3D scene (imported GLB scene and/or terrain-only)
+      if (targetSceneId && window.rtaSceneAPI?.open) {
+        try { await window.rtaSceneAPI.open(targetSceneId); } catch {}
+      }
+      if ((terrainRestored || proj.terrain?.meshActive || proj.terrain?.active) && window.rtaTerrain?.restoreState) {
+        try { await window.rtaTerrain.restoreState(proj.terrain || { active: true, meshActive: true }, true); } catch {}
+      }
     }
     if (proj.camera?.pos && proj.camera?.target && window.view3dControl?.view) {
       try { window.view3dControl.view(proj.camera.pos, proj.camera.target); } catch {}

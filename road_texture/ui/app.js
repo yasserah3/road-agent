@@ -1967,6 +1967,55 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   window.exportSettings = exportSettings;
   window.textureRevision = () => S.gen.updateRevision || 0;
   window.lastGeneration = () => S.gen.result ? S.gen.result.id : null;
+  window.rtaRoadProject = {
+    exportState: () => {
+      const m = S.gen.mask;
+      const cleanMask = m ? {
+        id: m.id, role: m.role, name: m.name, width: m.width, height: m.height,
+        url: m.url, coords: m.coords || null, pair: m.pair || '', road_px: m.road_px,
+        water_mask_path: m.water_mask_path || null,
+      } : null;
+      return {
+        mask: cleanMask,
+        result: S.gen.result || null,
+        coords: S.gen.coords || CO.area || null,
+        islandTex: S.gen.islandTex || null,
+        decals: S.gen.decals || null,
+        layer: S.gen.layer || 'result',
+        has3dRoadScene: !!(window.view3dControl?.world?.() && S.gen.result),
+      };
+    },
+    importState: async (st) => {
+      if (!st || typeof st !== 'object') return { ok: false, hasResult: false, has3dRoadScene: false };
+      try {
+        if (st.coords) {
+          S.gen.coords = st.coords;
+          try { await coShowArea(st.coords); } catch {}
+        }
+        if (st.mask && st.mask.url) {
+          const m = { ...st.mask };
+          m.img = await loadImage(API + m.url);
+          await useGenMask(m);
+        }
+        if (st.result && st.result.id) {
+          S.gen.result = st.result;
+          S.gen.islandTex = st.islandTex || null;
+          S.gen.decals = st.decals || null;
+          $('#btnUpdate2d').disabled = false;
+          try { await loadIslands(st.result); } catch {}
+          try { await loadStreets(st.result); } catch {}
+          try { await renderLayerThumbs(); } catch {}
+          try { await showLayer(st.layer || 'result'); } catch {}
+          if (typeof updateGen === 'function') updateGen();
+          if (typeof setReviewButtons === 'function') setReviewButtons(true);
+        }
+        return { ok: true, hasResult: !!S.gen.result, has3dRoadScene: !!st.has3dRoadScene };
+      } catch (e) {
+        console.warn('[RoadProject] importState failed:', e);
+        return { ok: false, hasResult: !!S.gen.result, has3dRoadScene: false };
+      }
+    },
+  };
 
   // Download 3D model: a window in the middle of the screen for the format (GLB, FBX,
   // OBJ) and what is combined; the choices are kept in this browser

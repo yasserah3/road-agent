@@ -1664,8 +1664,16 @@ def get_full_project(pid: str):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+_TERRAIN_SNAPSHOT_FILES = (
+    "summary.json", "grid.json", "heightmap.png", "slope_cliffs.png",
+    "erosion_flow.png", "elevation.npy", "slope_deg.npy",
+    "flow_mask.npy", "sediment_mask.npy", "raw_height.npy", "raw_meta.json",
+)
+
+
 @app.post("/api/projects")
 async def save_full_project(req: Request):
+    import shutil
     body = await req.json()
     if not isinstance(body, dict):
         raise HTTPException(400, "Invalid project payload")
@@ -1676,16 +1684,58 @@ async def save_full_project(req: Request):
     body["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     folder = WORK / "projects"
     folder.mkdir(parents=True, exist_ok=True)
+    # Snapshot active terrain files alongside the project so reloading restores the exact terrain
+    t_snap_dir = folder / f"{pid}_terrain"
+    active_tr = _terrain_active_dir()
+    wants_terrain = bool((body.get("terrain") or {}).get("active"))
+    if wants_terrain and (active_tr / "summary.json").is_file():
+        t_snap_dir.mkdir(parents=True, exist_ok=True)
+        for fn in _TERRAIN_SNAPSHOT_FILES:
+            src = active_tr / fn
+            dst = t_snap_dir / fn
+            if src.is_file():
+                shutil.copy2(src, dst)
+            else:
+                dst.unlink(missing_ok=True)
+        body["has_terrain_snapshot"] = True
+    else:
+        body["has_terrain_snapshot"] = (t_snap_dir / "summary.json").is_file()
     (folder / f"{pid}.json").write_text(json.dumps(body, indent=2), encoding="utf-8")
-    return {"ok": True, "id": pid, "name": body["name"], "updated_at": body["updated_at"]}
+    return {"ok": True, "id": pid, "name": body["name"], "updated_at": body["updated_at"], "has_terrain_snapshot": body["has_terrain_snapshot"]}
+
+
+@app.post("/api/projects/{pid}/restore-terrain")
+def restore_project_terrain(pid: str):
+    import shutil
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(pid))[:64]
+    t_snap_dir = WORK / "projects" / f"{safe}_terrain"
+    if not (t_snap_dir / "summary.json").is_file():
+        return {"ok": True, "restored": False}
+    active_tr = _terrain_active_dir()
+    for fn in _TERRAIN_SNAPSHOT_FILES:
+        src = t_snap_dir / fn
+        dst = active_tr / fn
+        if src.is_file():
+            shutil.copy2(src, dst)
+        else:
+            dst.unlink(missing_ok=True)
+    try:
+        summary = json.loads((active_tr / "summary.json").read_text(encoding="utf-8"))
+    except Exception:
+        summary = None
+    return {"ok": True, "restored": True, "terrain": summary}
 
 
 @app.delete("/api/projects/{pid}")
 def delete_full_project(pid: str):
+    import shutil
     safe = re.sub(r"[^a-zA-Z0-9_-]", "_", str(pid))[:64]
     path = WORK / "projects" / f"{safe}.json"
     if path.is_file():
         path.unlink()
+    t_snap_dir = WORK / "projects" / f"{safe}_terrain"
+    if t_snap_dir.is_dir():
+        shutil.rmtree(t_snap_dir, ignore_errors=True)
     return {"ok": True, "id": safe}
 
 
