@@ -796,20 +796,20 @@ function initTerrainPanel() {
   if (wcPresetBtn) {
     wcPresetBtn.onclick = () => {
       setCtrl('trErosionStyle', 'sharp');
-      setCtrl('trScSmooth', 0.2, 'trScSmoothVal', '0.2');
-      setCtrl('trRidgeSharp', 130, 'trRidgeSharpVal', '130%');
-      setCtrl('trGullySharp', 145, 'trGullySharpVal', '145%');
-      setCtrl('trFlankFlute', 135, 'trFlankFluteVal', '135%');
-      setCtrl('trCliffSharp', 115, 'trCliffSharpVal', '115%');
-      setCtrl('trCrag', 85, 'trCragVal', '85%');
+      setCtrl('trScSmooth', 0.6, 'trScSmoothVal', '0.6');
+      setCtrl('trRidgeSharp', 65, 'trRidgeSharpVal', '65%');
+      setCtrl('trGullySharp', 85, 'trGullySharpVal', '85%');
+      setCtrl('trFlankFlute', 80, 'trFlankFluteVal', '80%');
+      setCtrl('trCliffSharp', 55, 'trCliffSharpVal', '55%');
+      setCtrl('trCrag', 30, 'trCragVal', '30%');
       setCtrl('trTerrace', 0, 'trTerraceVal', '0%');
-      setCtrl('trRockFacet', 65, 'trRockFacetVal', '65%');
-      window.view3dControl?.terrain?.setRockFacet?.(0.65);
+      setCtrl('trRockFacet', 55, 'trRockFacetVal', '55%');
+      window.view3dControl?.terrain?.setRockFacet?.(0.55);
       setCtrl('trGridRes', 384);
-      setCtrl('trHydIters', 24, 'trHydItersVal', '24');
-      setCtrl('trHydStr', 65, 'trHydStrVal', '65%');
+      setCtrl('trHydIters', 22, 'trHydItersVal', '22');
+      setCtrl('trHydStr', 55, 'trHydStrVal', '55%');
       setCtrl('trThIters', 10, 'trThItersVal', '10');
-      setCtrl('trThStr', 45, 'trThStrVal', '45%');
+      setCtrl('trThStr', 40, 'trThStrVal', '40%');
       runSculpt(false);
     };
   }
@@ -817,18 +817,18 @@ function initTerrainPanel() {
   if (sharpPresetBtn) {
     sharpPresetBtn.onclick = () => {
       setCtrl('trErosionStyle', 'sharp');
-      setCtrl('trScSmooth', 0.2, 'trScSmoothVal', '0.2');
-      setCtrl('trRidgeSharp', 115, 'trRidgeSharpVal', '115%');
-      setCtrl('trGullySharp', 85, 'trGullySharpVal', '85%');
-      setCtrl('trFlankFlute', 70, 'trFlankFluteVal', '70%');
-      setCtrl('trCliffSharp', 90, 'trCliffSharpVal', '90%');
-      setCtrl('trCrag', 110, 'trCragVal', '110%');
-      setCtrl('trTerrace', 25, 'trTerraceVal', '25%');
-      setCtrl('trRockFacet', 75, 'trRockFacetVal', '75%');
-      window.view3dControl?.terrain?.setRockFacet?.(0.75);
-      setCtrl('trGridRes', 240);
-      setCtrl('trHydIters', 22, 'trHydItersVal', '22');
-      setCtrl('trThIters', 16, 'trThItersVal', '16');
+      setCtrl('trScSmooth', 0.6, 'trScSmoothVal', '0.6');
+      setCtrl('trRidgeSharp', 60, 'trRidgeSharpVal', '60%');
+      setCtrl('trGullySharp', 60, 'trGullySharpVal', '60%');
+      setCtrl('trFlankFlute', 50, 'trFlankFluteVal', '50%');
+      setCtrl('trCliffSharp', 55, 'trCliffSharpVal', '55%');
+      setCtrl('trCrag', 45, 'trCragVal', '45%');
+      setCtrl('trTerrace', 20, 'trTerraceVal', '20%');
+      setCtrl('trRockFacet', 50, 'trRockFacetVal', '50%');
+      window.view3dControl?.terrain?.setRockFacet?.(0.50);
+      setCtrl('trGridRes', 320);
+      setCtrl('trHydIters', 20, 'trHydItersVal', '20');
+      setCtrl('trThIters', 14, 'trThItersVal', '14');
       runSculpt(false);
     };
   }
