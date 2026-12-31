@@ -1787,10 +1787,22 @@ def _wkt():
 def _geojson(roads, path):
     feats = []
     for rd in roads:
+        tags = rd.get("tags") or {}
+        name = (tags.get("name") or tags.get("name:en") or tags.get("name:ar") or tags.get("ref") or "").strip()
         coords = [[list(unproject(*p)) for p in s] for s in rd["segments"]]
-        feats.append({"type": "Feature", "properties": {"osm_id": rd["id"], "highway": rd["highway"]},
-                      "geometry": {"type": "MultiLineString", "coordinates": coords}})
-    Path(path).write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
+        feats.append({
+            "type": "Feature",
+            "properties": {
+                "osm_id": rd["id"],
+                "highway": rd["highway"],
+                "name": name,
+                "name_en": (tags.get("name:en") or "").strip(),
+                "name_ar": (tags.get("name:ar") or "").strip(),
+                "ref": (tags.get("ref") or "").strip(),
+            },
+            "geometry": {"type": "MultiLineString", "coordinates": coords},
+        })
+    Path(path).write_text(json.dumps({"type": "FeatureCollection", "features": feats}), encoding="utf-8")
 
 
 def _low_preview(path, folder):

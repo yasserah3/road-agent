@@ -1108,7 +1108,7 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
                                         height_m=float(blocks.get("height_m", 0.10)),
                                         with_sidewalks=bool(mesh.sw_quads),
                                         cell_m=16.0 if optimise else 8.0, surface=surface, frames=frames,
-                                        window=window)
+                                        window=window, selected_island_ids=blocks.get("selected_island_ids"))
         return (ms, mats, imgs), {"sidewalk": sw_info, "blocks": blocks_info}
 
     def objects_part(scatter_now):
@@ -2046,7 +2046,8 @@ SLIVER_M = 0.06               # block pieces thinner than this along the kerb ar
 
 
 def _block_meshes(mesh, shape_mask, scale, mpp_out, W, H, fac, tiles, tile_m, images, materials, meshes,
-                  height_m=0.10, with_sidewalks=True, cell_m=8.0, surface="scan", frames=None, window=None):
+                  height_m=0.10, with_sidewalks=True, cell_m=8.0, surface="scan", frames=None, window=None,
+                  selected_island_ids=None):
     """
     The blocks and islands between roads as flat planes with the sidewalk's
     paving. With sidewalks, each block reaches all the way to the kerb line
@@ -2056,6 +2057,21 @@ def _block_meshes(mesh, shape_mask, scale, mpp_out, W, H, fac, tiles, tile_m, im
     """
     from scipy.ndimage import map_coordinates
     polys = QM.block_polygons(mesh, shape_mask, scale, mpp_out * scale, window=window)
+    if selected_island_ids is not None:
+        keep_ids = {int(i) for i in selected_island_ids}
+        if not keep_ids:
+            return {"blocks": 0}
+        if frames is not None and getattr(frames, "labels", None) is not None:
+            lab = frames.labels
+            lh, lw = lab.shape
+            kept = []
+            for g in polys:
+                pt = g.representative_point()
+                ix = max(0, min(lw - 1, int(round(pt.x / max(1e-6, scale)))))
+                iy = max(0, min(lh - 1, int(round(pt.y / max(1e-6, scale)))))
+                if int(lab[iy, ix]) in keep_ids:
+                    kept.append(g)
+            polys = kept
     if not polys or not tiles.get("sidewalk"):
         return {"blocks": 0}
     fx0, fy0, fx1, fy1 = 0, 0, W, H                     # the frame, texture pixels: the image, or the window

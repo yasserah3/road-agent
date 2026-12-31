@@ -5241,7 +5241,9 @@ def _tiled_kwargs(payload, gid, art, result, rec, dash_cfg, inner, tileset):
         bridges=_bridge_list(payload.get("bridges")),
         markings="painted" if payload.get("markings") == "painted" else "strips",
         optimise=payload.get("mesh_detail") == "optimised",
-        blocks=({"height_m": float(payload.get("sw_height_cm", 10)) / 100.0}
+        blocks=({"height_m": float(payload.get("sw_height_cm", 10)) / 100.0,
+                 **({"selected_island_ids": [int(i) for i in payload["selected_island_ids"]]}
+                    if payload.get("selected_island_ids") is not None else {})}
                 if payload.get("blocks", True) else None),
         scatter=_scatter_for_export(payload.get("scatter")),
         bridge_cfg={"height_m": float(payload.get("bridge_height_m", 5.0)),
@@ -6182,6 +6184,138 @@ def coords_job(jid: str):
     if not st:
         raise HTTPException(404, "unknown job")
     return st
+
+
+_ALPHA_SEL_CACHE: dict[str, dict] = {}
+
+
+@app.post("/api/alpha-selector/inspect")
+def alpha_selector_inspect(payload: dict):
+    """Inspect active alpha mask and return mode-specific Streets (Main / Local with OSM names) and/or Islands."""
+    from app import alpha_selector as ASEL
+    from app import coords as CO
+    mask_id = str(payload.get("mask_id") or "").strip()
+    if not mask_id:
+        raise HTTPException(400, "mask_id is required")
+    rec = mem.image(mask_id)
+    if not rec:
+        raise HTTPException(404, "Mask not found")
+    mask_path = Path(rec["path"])
+    if not mask_path.is_file():
+        raise HTTPException(404, "Mask image file missing on disk")
+    meta = rec.get("meta") or {}
+    # Always inspect the original unfiltered source mask if this mask was already filtered once
+    orig_id = str(meta.get("source_mask_id") or mask_id)
+    orig_rec = mem.image(orig_id) or rec
+    orig_path = Path(orig_rec["path"]) if Path(orig_rec["path"]).is_file() else mask_path
+    orig_meta = orig_rec.get("meta") or meta
+
+    coords_info = payload.get("coords") or orig_meta.get("coords") or meta.get("coords") or {}
+    area_key = coords_info.get("key") if isinstance(coords_info, dict) else None
+    area_folder = (COORDS / str(area_key)) if area_key and (COORDS / str(area_key)).is_dir() else None
+    bounds = coords_info.get("bounds") if isinstance(coords_info, dict) else None
+    mpp = float(payload.get("mpp") or (coords_info.get("mpp") if isinstance(coords_info, dict) else 0) or 0.25)
+    mode = str(payload.get("mode") or "whole_map").strip().lower()
+    settings = CO.load_settings(COORDS)
+    wm_path = Path(orig_meta["water_mask_path"]) if orig_meta.get("water_mask_path") else None
+
+    data = ASEL.inspect_alpha_features(
+        orig_path,
+        area_folder=area_folder,
+        bounds=bounds,
+        mpp=mpp,
+        mode=mode,
+        pbf_path=settings.get("pbf") or None,
+        coords_root=COORDS,
+        water_mask_path=wm_path,
+    )
+    _ALPHA_SEL_CACHE[orig_id] = {
+        "streets": data["streets"],
+        "islands": data["islands"],
+        "mpp": mpp,
+        "coords": coords_info,
+    }
+    sat_url = None
+    if area_folder and data.get("hasSatellite") and area_key:
+        sat_url = f"/api/coords/area/{area_key}/satellite"
+    return {
+        "ok": True,
+        "mask_id": mask_id,
+        "source_mask_id": orig_id,
+        "alpha_url": f"/api/image/{orig_id}",
+        "satellite_url": sat_url,
+        "selected_street_ids": meta.get("selected_street_ids"),
+        "selected_island_ids": meta.get("selected_island_ids"),
+        **data,
+    }
+
+
+@app.post("/api/alpha-selector/apply")
+def alpha_selector_apply(payload: dict):
+    """Build and register a filtered alpha mask containing only the selected roads and/or selected island IDs."""
+    import shutil
+    from app import alpha_selector as ASEL
+    source_mask_id = str(payload.get("source_mask_id") or payload.get("mask_id") or "").strip()
+    if not source_mask_id:
+        raise HTTPException(400, "source_mask_id is required")
+    orig_rec = mem.image(source_mask_id)
+    if not orig_rec:
+        raise HTTPException(404, "Source mask not found")
+    orig_path = Path(orig_rec["path"])
+    if not orig_path.is_file():
+        raise HTTPException(404, "Source mask file missing on disk")
+    orig_meta = orig_rec.get("meta") or {}
+
+    mode = str(payload.get("mode") or "whole_map").strip().lower()
+    sel_streets = payload.get("selected_street_ids")
+    sel_islands = payload.get("selected_island_ids")
+    cached = _ALPHA_SEL_CACHE.get(source_mask_id) or {}
+    all_streets = cached.get("streets")
+    mpp = float(payload.get("mpp") or cached.get("mpp") or (orig_meta.get("coords") or {}).get("mpp") or 0.25)
+
+    image_id = uuid.uuid4().hex[:12]
+    out_path = UPLOADS / f"{image_id}.png"
+    res = ASEL.apply_alpha_selection(
+        orig_path,
+        out_path,
+        mode=mode,
+        all_streets=all_streets,
+        selected_street_ids=sel_streets,
+        selected_island_ids=sel_islands,
+        mpp=mpp,
+    )
+    wm_dst = None
+    if orig_meta.get("water_mask_path") and Path(orig_meta["water_mask_path"]).is_file():
+        wm_dst = UPLOADS / f"{image_id}_water_mask.png"
+        shutil.copyfile(orig_meta["water_mask_path"], wm_dst)
+
+    new_meta = {
+        **orig_meta,
+        "source_mask_id": source_mask_id,
+        "road_px": res["road_px"],
+        "selection_mode": mode,
+        "selected_street_ids": sel_streets,
+        "selected_island_ids": sel_islands,
+    }
+    if wm_dst is not None:
+        new_meta["water_mask_path"] = str(wm_dst)
+    base_name = Path(orig_rec.get("name") or "alpha.png").stem
+    name = f"{base_name}_selected.png"
+    mem.add_image(image_id, "gen_mask", name, out_path, res["width"], res["height"], I.sha256_file(out_path), new_meta)
+    mask_obj = {
+        "id": image_id,
+        "role": "gen_mask",
+        "name": name,
+        "width": res["width"],
+        "height": res["height"],
+        "url": f"/api/image/{image_id}",
+        "road_px": res["road_px"],
+        "coords": new_meta.get("coords"),
+        "source_mask_id": source_mask_id,
+        "selected_street_ids": sel_streets,
+        "selected_island_ids": sel_islands,
+    }
+    return {"ok": True, "mask": mask_obj, **res}
 
 
 @app.post("/api/coords/cancel/{jid}")

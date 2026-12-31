@@ -743,7 +743,7 @@
               <figure data-k="satellite"><div class="thumb"></div><figcaption>Satellite</figcaption></figure>
               <figure data-k="street"><div class="thumb"></div><figcaption>Street map</figcaption></figure>
               <figure data-k="street_low" hidden><div class="thumb"></div><figcaption>Zoom 16</figcaption></figure>
-              <figure data-k="alpha"><div class="thumb"></div><figcaption>Alpha</figcaption></figure>
+              <figure data-k="alpha" title="Click to open interactive Roads &amp; Islands selector on this Alpha mask"><div class="thumb"></div><figcaption>Alpha ✎</figcaption></figure>
               <figure data-k="check"><div class="thumb"></div><figcaption>Check</figcaption></figure>
               <figure data-k="sea" hidden><div class="thumb"></div><figcaption>Sea</figcaption></figure>
               <figure data-k="terrain" hidden><div class="thumb"></div><figcaption>Terrain</figcaption></figure>
@@ -756,6 +756,7 @@
             <div><div class="imgrow-t">Street mask</div><div class="imgrow-s">White is road</div></div>
             <button class="load" type="button">Load</button>
           </div>
+          <button type="button" class="btn secondary" id="btnAlphaSelect" hidden style="margin-top:6px;width:100%" title="Open interactive map window to pick specific Main Roads, Local Roads, and/or Islands from this Alpha mask">Select Roads / Islands on Alpha…</button>
         </div>
       </section>
 
@@ -2147,6 +2148,7 @@
 <script type="module" src="data-center.js"></script>
 <script type="module" src="vfx-tab.js"></script>
 <script type="module" src="dynamic-material-studio.js"></script>
+<script type="module" src="alpha-selector-modal.js"></script>
 <script type="module" src="terrain-panel.js"></script>
 <script type="module" src="panel-resizer.js"></script>
 <!-- the look and the help (last: only styles and tooltips, no behaviour) -->

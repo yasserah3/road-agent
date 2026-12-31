@@ -1,0 +1,431 @@
+"""Alpha Map Selector: inspect streets (Main / Local with OSM names) and islands from an alpha mask,
+and filter the alpha mask + island selection so only chosen features are textured and built in 3D.
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy import ndimage as ndi
+
+from app import islands as ISL
+from app.osm import core as OSM
+
+MAIN_HIGHWAYS = {
+    "motorway", "motorway_link",
+    "trunk", "trunk_link",
+    "primary", "primary_link",
+    "secondary", "secondary_link",
+    "tertiary", "tertiary_link",
+}
+
+
+def _lonlat_to_norm(lon: float, lat: float, x0: float, y0: float, x1: float, y1: float) -> tuple[float, float]:
+    mx, my = OSM.project(lon, lat)
+    u = (mx - x0) / max(1e-6, x1 - x0)
+    v = (y1 - my) / max(1e-6, y1 - y0)
+    return (round(float(u), 5), round(float(v), 5))
+
+
+def _load_osm_streets(
+    area_folder: Path | None,
+    bounds: dict | list | tuple | None,
+    pbf_path: str | None = None,
+    coords_root: Path | None = None,
+) -> list[dict]:
+    """Load OSM streets for the coordinate area, grouped by exact map name into Main Roads & Local Roads."""
+    if not bounds:
+        return []
+    if isinstance(bounds, dict):
+        bt = (float(bounds["left"]), float(bounds["right"]), float(bounds["top"]), float(bounds["bottom"]))
+    else:
+        bt = tuple(float(v) for v in bounds[:4])
+    x0, y0, x1, y1 = OSM.extent(bt)
+
+    raw_feats = []
+    gj_path = (area_folder / "roads.geojson") if area_folder else None
+    if gj_path and gj_path.is_file():
+        try:
+            gj = json.loads(gj_path.read_text(encoding="utf-8"))
+            raw_feats = gj.get("features") or []
+        except Exception:
+            raw_feats = []
+
+    # Check if names are missing in an older cached roads.geojson; if PBF index exists, enrich from SQLite index
+    has_any_name = any((f.get("properties") or {}).get("name") for f in raw_feats)
+    if (not raw_feats or not has_any_name) and pbf_path and Path(pbf_path).is_file():
+        try:
+            from app import coords as CO
+            idx = CO.road_index(pbf_path, coords_root or (area_folder.parent if area_folder else Path(".")))
+            osm_roads = OSM.query_roads(idx, bt, include_minor=True)
+            if osm_roads:
+                raw_feats = []
+                for rd in osm_roads:
+                    tags = rd.get("tags") or {}
+                    nm = (tags.get("name") or tags.get("name:en") or tags.get("name:ar") or tags.get("ref") or "").strip()
+                    coords_ll = [[list(OSM.unproject(*p)) for p in s] for s in rd["segments"]]
+                    raw_feats.append({
+                        "type": "Feature",
+                        "properties": {
+                            "osm_id": rd["id"],
+                            "highway": rd["highway"],
+                            "name": nm,
+                            "name_en": (tags.get("name:en") or "").strip(),
+                            "name_ar": (tags.get("name:ar") or "").strip(),
+                            "ref": (tags.get("ref") or "").strip(),
+                        },
+                        "geometry": {"type": "MultiLineString", "coordinates": coords_ll},
+                    })
+                if gj_path:
+                    try:
+                        gj_path.write_text(json.dumps({"type": "FeatureCollection", "features": raw_feats}), encoding="utf-8")
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    if not raw_feats:
+        return []
+
+    # Group ways with the exact same name & category into single selectable street items
+    grouped: dict[str, dict] = {}
+    unnamed_main = 0
+    unnamed_local = 0
+
+    for feat in raw_feats:
+        props = feat.get("properties") or {}
+        hw = str(props.get("highway") or "road").strip().lower()
+        cat = "main" if hw in MAIN_HIGHWAYS else "local"
+        nm = str(props.get("name") or props.get("name_en") or props.get("name_ar") or props.get("ref") or "").strip()
+        osm_id = props.get("osm_id")
+        geom = feat.get("geometry") or {}
+        gtype = geom.get("type")
+        lines_ll = geom.get("coordinates") or []
+        if gtype == "LineString":
+            lines_ll = [lines_ll]
+
+        segs = []
+        for line in lines_ll:
+            if not line or len(line) < 2:
+                continue
+            pts = [_lonlat_to_norm(float(p[0]), float(p[1]), x0, y0, x1, y1) for p in line]
+            # Keep only segments that intersect [0, 1] box
+            if any(-0.05 <= u <= 1.05 and -0.05 <= v <= 1.05 for u, v in pts):
+                segs.append(pts)
+        if not segs:
+            continue
+
+        if nm:
+            key = f"{cat}:{nm.lower()}"
+            display_name = nm
+        else:
+            if cat == "main":
+                unnamed_main += 1
+                display_name = f"Unnamed {hw.replace('_', ' ').title()} #{unnamed_main}"
+            else:
+                unnamed_local += 1
+                display_name = f"Unnamed Local Street #{unnamed_local}"
+            key = f"id:{osm_id}" if osm_id is not None else f"anon:{cat}:{unnamed_main}:{unnamed_local}"
+
+        if key not in grouped:
+            grouped[key] = {
+                "id": f"st_{len(grouped) + 1}",
+                "name": display_name,
+                "category": cat,
+                "highway": hw,
+                "named": bool(nm),
+                "segments": [],
+                "lengthNorm": 0.0,
+            }
+        entry = grouped[key]
+        for pts in segs:
+            entry["segments"].append(pts)
+            for a, b in zip(pts, pts[1:]):
+                entry["lengthNorm"] += math.hypot(b[0] - a[0], b[1] - a[1])
+
+    # Sort: Main roads first (named first, then longest), then Local roads (named first, then longest)
+    streets = list(grouped.values())
+    streets.sort(key=lambda s: (0 if s["category"] == "main" else 1, 0 if s["named"] else 1, -s["lengthNorm"], s["name"]))
+    # Cap at 600 streets so UI stays snappy on huge metropolitan areas
+    for idx, s in enumerate(streets[:600], 1):
+        s["id"] = f"st_{idx}"
+        s["lengthNorm"] = round(float(s["lengthNorm"]), 4)
+    return streets[:600]
+
+
+def _fallback_mask_streets(gray: np.ndarray) -> list[dict]:
+    """Fallback when no OSM PBF / coordinates are available: extract connected road components from the alpha mask."""
+    H, W = gray.shape
+    scale = min(1.0, 512.0 / max(W, H))
+    sw, sh = max(16, int(round(W * scale))), max(16, int(round(H * scale)))
+    small = np.array(Image.fromarray(gray).resize((sw, sh), Image.Resampling.BILINEAR)) > 127
+    lab, n = ndi.label(small)
+    if n == 0:
+        return []
+    counts = np.bincount(lab.ravel())
+    streets = []
+    # Sort largest components first
+    order = np.argsort(-counts[1:]) + 1
+    for rank, cid in enumerate(order[:120], 1):
+        if counts[cid] < 12:
+            continue
+        ys, xs = np.where(lab == cid)
+        # Approximate polyline through binned centroid spine
+        x0, x1 = int(xs.min()), int(xs.max())
+        y0, y1 = int(ys.min()), int(ys.max())
+        pts = []
+        if (x1 - x0) >= (y1 - y0):
+            bins = np.linspace(x0, x1, min(14, max(3, (x1 - x0) // 6 + 2)))
+            for a, b in zip(bins[:-1], bins[1:]):
+                m = (xs >= a) & (xs <= b)
+                if m.any():
+                    pts.append((round(float(xs[m].mean()) / sw, 5), round(float(ys[m].mean()) / sh, 5)))
+        else:
+            bins = np.linspace(y0, y1, min(14, max(3, (y1 - y0) // 6 + 2)))
+            for a, b in zip(bins[:-1], bins[1:]):
+                m = (ys >= a) & (ys <= b)
+                if m.any():
+                    pts.append((round(float(xs[m].mean()) / sw, 5), round(float(ys[m].mean()) / sh, 5)))
+        if len(pts) < 2:
+            pts = [(round(float(x0) / sw, 5), round(float(y0) / sh, 5)),
+                   (round(float(x1) / sw, 5), round(float(y1) / sh, 5))]
+        is_main = counts[cid] >= max(120, int(sw * sh * 0.008))
+        streets.append({
+            "id": f"st_{rank}",
+            "name": f"{'Main Road' if is_main else 'Local Street'} #{rank}",
+            "category": "main" if is_main else "local",
+            "highway": "primary" if is_main else "residential",
+            "named": False,
+            "segments": [pts],
+            "lengthNorm": round(float(counts[cid]) / (sw * sh), 5),
+        })
+    return streets
+
+
+def _extract_islands_preview(gray: np.ndarray, mpp: float, water_mask: np.ndarray | None = None) -> list[dict]:
+    """Detect islands from the alpha mask and return simplified normalized polygons for fast interactive picking."""
+    H, W = gray.shape
+    scale = min(1.0, 900.0 / max(W, H))
+    if scale < 0.999:
+        sw, sh = max(32, int(round(W * scale))), max(32, int(round(H * scale)))
+        g_work = np.array(Image.fromarray(gray).resize((sw, sh), Image.Resampling.NEAREST))
+        w_work = (np.array(Image.fromarray((water_mask.astype(np.uint8) * 255)).resize((sw, sh), Image.Resampling.NEAREST)) > 127) if water_mask is not None else None
+        mpp_work = float(mpp) / scale
+    else:
+        g_work, w_work, mpp_work = gray, water_mask, float(mpp)
+        sh, sw = H, W
+
+    lab, raw_islands = ISL.find(g_work, mpp_work, water_mask=w_work)
+    if not raw_islands:
+        return []
+
+    out = []
+    # Trace simple convex/boundary polygon per island (sorted largest first, up to 400)
+    raw_sorted = sorted(raw_islands, key=lambda it: -float(it.get("area_m2", 0.0)))[:400]
+    for it in raw_sorted:
+        iid = int(it["id"])
+        mask = lab == iid
+        ys, xs = np.where(mask)
+        if xs.size < 4:
+            continue
+        # Extract boundary pixels & sort around centroid in 24 angular bins for a clean fast polygon
+        eroded = ndi.binary_erosion(mask)
+        edge = mask & ~eroded
+        eys, exs = np.where(edge)
+        if exs.size < 3:
+            eys, exs = ys, xs
+        cx = float(xs.mean())
+        cy = float(ys.mean())
+        ang = np.arctan2(eys - cy, exs - cx)
+        dist = np.hypot(exs - cx, eys - cy)
+        bins = 28
+        poly = []
+        edges_b = np.linspace(-math.pi, math.pi, bins + 1)
+        for bi in range(bins):
+            m = (ang >= edges_b[bi]) & (ang < edges_b[bi + 1])
+            if m.any():
+                k = int(np.argmax(dist[m]))
+                px = float(exs[m][k]) / max(1, sw - 1)
+                py = float(eys[m][k]) / max(1, sh - 1)
+                poly.append([round(px, 4), round(py, 4)])
+        if len(poly) < 3:
+            x0, x1 = float(xs.min()) / max(1, sw - 1), float(xs.max()) / max(1, sw - 1)
+            y0, y1 = float(ys.min()) / max(1, sh - 1), float(ys.max()) / max(1, sh - 1)
+            poly = [[round(x0, 4), round(y0, 4)], [round(x1, 4), round(y0, 4)],
+                    [round(x1, 4), round(y1, 4)], [round(x0, 4), round(y1, 4)]]
+        out.append({
+            "id": iid,
+            "name": f"Island #{iid}",
+            "areaM2": round(float(it.get("area_m2", 0.0)), 1),
+            "cx": round(cx / max(1, sw - 1), 4),
+            "cy": round(cy / max(1, sh - 1), 4),
+            "bbox": [
+                round(float(xs.min()) / max(1, sw - 1), 4),
+                round(float(ys.min()) / max(1, sh - 1), 4),
+                round(float(xs.max()) / max(1, sw - 1), 4),
+                round(float(ys.max()) / max(1, sh - 1), 4),
+            ],
+            "polygon": poly,
+        })
+    return out
+
+
+def inspect_alpha_features(
+    mask_path: Path,
+    area_folder: Path | None = None,
+    bounds: dict | list | tuple | None = None,
+    mpp: float = 0.25,
+    mode: str = "whole_map",
+    pbf_path: str | None = None,
+    coords_root: Path | None = None,
+    water_mask_path: Path | None = None,
+) -> dict:
+    """Inspect an alpha mask and return mode-appropriate Streets (Main / Local) and/or Islands."""
+    with Image.open(mask_path) as im:
+        gray = np.array(im.convert("L"))
+    H, W = gray.shape
+    water_mask = None
+    if water_mask_path and water_mask_path.is_file():
+        try:
+            with Image.open(water_mask_path) as wim:
+                water_mask = np.array(wim.convert("L").resize((W, H), Image.Resampling.NEAREST)) > 127
+        except Exception:
+            water_mask = None
+
+    m = str(mode or "whole_map").strip().lower()
+    want_streets = m in ("roads_only", "roads_islands", "whole_map")
+    want_islands = m in ("islands_only", "roads_islands", "whole_map")
+
+    streets: list[dict] = []
+    if want_streets:
+        streets = _load_osm_streets(area_folder, bounds, pbf_path=pbf_path, coords_root=coords_root)
+        if not streets:
+            streets = _fallback_mask_streets(gray)
+
+    islands: list[dict] = []
+    if want_islands:
+        islands = _extract_islands_preview(gray, float(mpp or 0.25), water_mask=water_mask)
+
+    has_sat = bool(area_folder and ((area_folder / "satellite_preview.png").is_file() or (area_folder / "satellite.png").is_file()))
+    return {
+        "width": W,
+        "height": H,
+        "mode": m,
+        "hasSatellite": has_sat,
+        "streets": streets,
+        "islands": islands,
+    }
+
+
+def apply_alpha_selection(
+    mask_path: Path,
+    out_mask_path: Path,
+    mode: str = "whole_map",
+    all_streets: list[dict] | None = None,
+    selected_street_ids: list[str] | None = None,
+    selected_island_ids: list[int] | None = None,
+    mpp: float = 0.25,
+) -> dict:
+    """Filter the alpha mask so only selected roads remain (preserving exact asphalt widths via Voronoi EDT)."""
+    with Image.open(mask_path) as im:
+        gray = np.array(im.convert("L"))
+    H, W = gray.shape
+    m = str(mode or "whole_map").strip().lower()
+    road_orig = gray > 127
+
+    # In islands_only mode, keep the original alpha mask intact so exact island boundaries are preserved
+    # (3D & 2D generation will filter to selected_island_ids).
+    if m == "islands_only" or all_streets is None or selected_street_ids is None:
+        Image.fromarray(gray, mode="L").save(out_mask_path)
+        return {
+            "width": W,
+            "height": H,
+            "road_px": int(road_orig.sum()),
+            "selected_street_count": len(selected_street_ids or []),
+            "selected_island_ids": [int(i) for i in (selected_island_ids or [])],
+        }
+
+    sel_set = set(str(sid) for sid in selected_street_ids)
+    if not sel_set:
+        # No roads selected -> empty black road mask
+        out_arr = np.zeros((H, W), dtype=np.uint8)
+        Image.fromarray(out_arr, mode="L").save(out_mask_path)
+        return {
+            "width": W,
+            "height": H,
+            "road_px": 0,
+            "selected_street_count": 0,
+            "selected_island_ids": [int(i) for i in (selected_island_ids or [])],
+        }
+
+    # If ALL streets are selected, keep original mask unchanged (lossless fast path)
+    if all_streets and len(sel_set) >= len(all_streets):
+        Image.fromarray(gray, mode="L").save(out_mask_path)
+        return {
+            "width": W,
+            "height": H,
+            "road_px": int(road_orig.sum()),
+            "selected_street_count": len(all_streets),
+            "selected_island_ids": [int(i) for i in (selected_island_ids or [])],
+        }
+
+    # Rasterize selected vs unselected centerlines at working resolution (<= 1600px for fast EDT)
+    work_scale = min(1.0, 1600.0 / max(W, H))
+    ww = max(64, int(round(W * work_scale)))
+    wh = max(64, int(round(H * work_scale)))
+
+    sel_im = Image.new("L", (ww, wh), 0)
+    unsel_im = Image.new("L", (ww, wh), 0)
+    sel_draw = ImageDraw.Draw(sel_im)
+    unsel_draw = ImageDraw.Draw(unsel_im)
+
+    for st in all_streets:
+        draw = sel_draw if str(st.get("id")) in sel_set else unsel_draw
+        lw = 3 if st.get("category") == "main" else 2
+        for seg in st.get("segments") or []:
+            if len(seg) < 2:
+                continue
+            pts = [(float(p[0]) * (ww - 1), float(p[1]) * (wh - 1)) for p in seg]
+            draw.line(pts, fill=255, width=lw)
+
+    sel_mask = np.array(sel_im) > 0
+    unsel_mask = np.array(unsel_im) > 0
+
+    if not sel_mask.any():
+        out_arr = np.zeros((H, W), dtype=np.uint8)
+        Image.fromarray(out_arr, mode="L").save(out_mask_path)
+        return {
+            "width": W,
+            "height": H,
+            "road_px": 0,
+            "selected_street_count": 0,
+            "selected_island_ids": [int(i) for i in (selected_island_ids or [])],
+        }
+
+    dist_sel = ndi.distance_transform_edt(~sel_mask)
+    max_corridor_px = max(18.0, (28.0 / max(0.05, float(mpp or 0.25))) * work_scale)
+    if unsel_mask.any():
+        dist_unsel = ndi.distance_transform_edt(~unsel_mask)
+        # Keep road pixels that are closer to a selected road (with slight 1.5px bias at junctions so intersections stay connected)
+        keep_work = (dist_sel <= (dist_unsel + 1.5)) & (dist_sel <= max_corridor_px)
+    else:
+        keep_work = dist_sel <= max_corridor_px
+
+    if work_scale < 0.999:
+        keep_full = np.array(Image.fromarray((keep_work.astype(np.uint8) * 255)).resize((W, H), Image.Resampling.BILINEAR)) > 127
+    else:
+        keep_full = keep_work
+
+    filtered = road_orig & keep_full
+    out_arr = (filtered.astype(np.uint8) * 255)
+    Image.fromarray(out_arr, mode="L").save(out_mask_path)
+    return {
+        "width": W,
+        "height": H,
+        "road_px": int(filtered.sum()),
+        "selected_street_count": len(sel_set),
+        "selected_island_ids": [int(i) for i in (selected_island_ids or [])],
+    }
