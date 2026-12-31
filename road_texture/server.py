@@ -6362,6 +6362,87 @@ def alpha_selector_apply(payload: dict):
     return {"ok": True, "mask": mask_obj, **res}
 
 
+@app.post("/api/alpha/enhance")
+def enhance_alpha_endpoint(payload: dict):
+    """Run iterative AI Road Alpha Enhancement on an existing mask and register the refined high-detail mask."""
+    import shutil
+    from app import alpha_enhancer as AE
+    from app import road_brain as RB
+
+    mask_id = str(payload.get("mask_id") or payload.get("source_mask_id") or "").strip()
+    if not mask_id:
+        raise HTTPException(400, "mask_id is required")
+    orig_rec = mem.image(mask_id)
+    if not orig_rec:
+        raise HTTPException(404, "Alpha mask not found")
+    orig_path = Path(orig_rec["path"])
+    if not orig_path.is_file():
+        raise HTTPException(404, "Alpha mask file missing on disk")
+    orig_meta = orig_rec.get("meta") or {}
+    mpp = float(payload.get("mpp") or (orig_meta.get("coords") or {}).get("mpp") or 0.25)
+    max_iters = max(1, min(5, int(payload.get("max_iters") or 4)))
+    straightness = max(0.0, min(1.0, float(payload.get("straightness", 0.85))))
+
+    with Image.open(orig_path) as im:
+        gray = np.array(im.convert("L"))
+    H, W = gray.shape
+
+    # Optional street map RGB & water mask for map-guided gap/water checking
+    street_rgb = None
+    coords_meta = orig_meta.get("coords") or {}
+    ckey = coords_meta.get("key")
+    if ckey and re.fullmatch(r"[0-9a-f]{12}", str(ckey)):
+        st_p = COORDS / str(ckey) / "street.png"
+        if st_p.is_file():
+            try:
+                with Image.open(st_p) as sim:
+                    street_rgb = np.array(sim.convert("RGB"))
+            except Exception:
+                street_rgb = None
+    wm_path = orig_meta.get("water_mask_path")
+    water_mask = RB.load_water_mask_for_path(orig_path, (H, W), extra_paths=[wm_path] if wm_path else None)
+
+    enhanced_bool, report = AE.enhance_road_alpha(
+        gray, mpp, street_rgb=street_rgb, water_mask=water_mask,
+        max_iters=max_iters, target_score=94.0, straightness=straightness,
+    )
+
+    image_id = uuid.uuid4().hex[:12]
+    out_path = UPLOADS / f"{image_id}.png"
+    Image.fromarray((enhanced_bool.astype(np.uint8) * 255), mode="L").save(out_path)
+
+    wm_dst = None
+    if wm_path and Path(wm_path).is_file():
+        wm_dst = UPLOADS / f"{image_id}_water_mask.png"
+        shutil.copyfile(wm_path, wm_dst)
+
+    new_meta = {
+        **orig_meta,
+        "source_mask_id": orig_meta.get("source_mask_id") or mask_id,
+        "road_px": int(enhanced_bool.sum()),
+        "ai_enhance": report,
+    }
+    if wm_dst is not None:
+        new_meta["water_mask_path"] = str(wm_dst)
+    base_name = Path(orig_rec.get("name") or "alpha.png").stem
+    name = f"{base_name}_enhanced.png"
+    mem.add_image(image_id, "gen_mask", name, out_path, W, H, I.sha256_file(out_path), new_meta)
+    mask_obj = {
+        "id": image_id,
+        "role": "gen_mask",
+        "name": name,
+        "width": W,
+        "height": H,
+        "url": f"/api/image/{image_id}",
+        "road_px": int(enhanced_bool.sum()),
+        "coords": new_meta.get("coords"),
+        "source_mask_id": new_meta.get("source_mask_id"),
+        "selected_street_ids": new_meta.get("selected_street_ids"),
+        "selected_island_ids": new_meta.get("selected_island_ids"),
+    }
+    return {"ok": True, "mask": mask_obj, "report": report}
+
+
 @app.post("/api/coords/cancel/{jid}")
 def coords_cancel(jid: str):
     from app import coords as CO

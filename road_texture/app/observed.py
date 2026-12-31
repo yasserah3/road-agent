@@ -264,6 +264,9 @@ def merge(placements, ends, layers, analysis, mpp, shape, cfg, colours, threshol
         rep["observed"][preset] = rep["observed"].get(preset, 0) + 1
 
     # ---- the rules' markings: kept below the threshold (and, with fill, where the satellite saw none of their kind)
+    # If satellite analysis detected ZERO markings across the entire map, do not wipe out
+    # all rule-based crosswalks, stop lines, and arrows — fall back to rule placements cleanly.
+    effective_fill = bool(fill) or (len(laid) == 0)
     kept = []
     for p in placements:
         preset = preset_of.get(p["layer"]) if p.get("rm") else None
@@ -282,11 +285,11 @@ def merge(placements, ends, layers, analysis, mpp, shape, cfg, colours, threshol
         if seen(conf):
             if preset == "stopword":
                 ok = any(q["_preset"] == "stop" and math.hypot(q["x"] - p["x"], q["y"] - p["y"]) * px <= WORD_M
-                         for q in cells.near(p["x"], p["y"], WORD_M / px))
+                         for q in cells.near(p["x"], p["y"], WORD_M / px)) or (len(laid) == 0)
             else:
-                ok = fill and not any(q["_preset"] == preset and math.hypot(q["x"] - p["x"], q["y"] - p["y"]) * px
-                                      <= NEAR_M + max(p["w_m"], p["h_m"]) / 2
-                                      for q in cells.near(p["x"], p["y"], (NEAR_M + max(p["w_m"], p["h_m"])) / px))
+                ok = effective_fill and not any(q["_preset"] == preset and math.hypot(q["x"] - p["x"], q["y"] - p["y"]) * px
+                                                <= NEAR_M + max(p["w_m"], p["h_m"]) / 2
+                                                for q in cells.near(p["x"], p["y"], (NEAR_M + max(p["w_m"], p["h_m"])) / px))
             if not ok:
                 rep["rules_dropped"] += 1
                 continue
@@ -326,12 +329,12 @@ def merge(placements, ends, layers, analysis, mpp, shape, cfg, colours, threshol
                 break
             far = max(far, far_)
         if far <= 0:
-            if fill:
+            if effective_fill:
                 out_ends += [r, end]                           # the rules' markings stay there
             else:
                 dropped += 1                                   # none seen: the lines run to the junction's edge
             continue
-        if fill:
+        if effective_fill:
             far = max(far, float(end["m"]))
         moved += 1
         cx, cy = end["x"] + ox * far / 2 / px, end["y"] + oy * far / 2 / px

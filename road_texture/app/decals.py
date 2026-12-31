@@ -347,7 +347,9 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None, decal_names=None, brai
             return 1.0, 0.0
         yi, xi = int(min(H - 1, max(0, round(y)))), int(min(W - 1, max(0, round(x))))
         sy, sx = near_sk[0][yi, xi], near_sk[1][yi, xi]
-        win = sk[max(0, sy - 6):sy + 7, max(0, sx - 6):sx + 7]
+        # Macro ~20 m window eliminates pixel-level skeleton wobble so decals align cleanly with lanes
+        r_win = max(10, min(42, int(round(10.0 / mpp))))
+        win = sk[max(0, sy - r_win):sy + r_win + 1, max(0, sx - r_win):sx + r_win + 1]
         pts = np.argwhere(win)
         if len(pts) < 3:
             return 1.0, 0.0
@@ -355,7 +357,7 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None, decal_names=None, brai
         ev = np.linalg.eigh(c.T @ c)[1][:, -1]
         return float(ev[1]), float(ev[0])
 
-    road_distance = ndi.distance_transform_edt(road) if any(L.get("relative_fit") for L in layers) else None
+    road_distance = det["dt"]
 
     def road_frame(x, y, ux, uy):
         """Width and kerb direction near this sample, without moving its centre."""
@@ -364,7 +366,7 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None, decal_names=None, brai
             return ux, uy, 0.0
         sy, sx = near_sk[:, yi, xi]
         half = float(road_distance[sy, sx])
-        frame = kerb_frame(road, float(sx), float(sy), ux, uy, half, max(8.0, 2 * half))
+        frame = kerb_frame(road, float(sx), float(sy), ux, uy, half, max(10.0, 3 * half))
         if frame is not None:
             ux, uy, half = frame[2], frame[3], frame[4]
         return ux, uy, 2 * half * mpp
@@ -569,14 +571,40 @@ def place(gray, mpp, layers, sizes, seed=7, bridges=None, decal_names=None, brai
     for li, (L, aspect, rng) in enumerate(ctx):
         if not L["streets"] or not len(ys):
             continue
+        rule = layer_rules[li]
+        lane_snap = brain_on and bool(rule.get("right_lane_align"))
         w, h = L["width_m"], L["width_m"] * aspect
         n = int(rng.poisson(len(ys) * mpp * mpp / STREET_M2 * L["streets_w"] / 50.0))
         laid = 0
-        for k in rng.integers(0, len(ys), size=min(4 * n, 200000)) if n else []:
+        for k in rng.integers(0, len(ys), size=min(6 * n, 200000)) if n else []:
             if laid >= n:
                 break
             cx, cy = xs[k] + rng.random() - 0.5, ys[k] + rng.random() - 0.5
             ux, uy = lying(li, L, rng, cx, cy)
+            if lane_snap and near_sk is not None:
+                # Snap directional markings (lane arrows / speed text) dead-center into the right-hand lane
+                # along the true kerb axis (never straddling the centreline or edge line).
+                yi_s = int(np.clip(round(cy), 0, H - 1))
+                xi_s = int(np.clip(round(cx), 0, W - 1))
+                sy, sx = int(near_sk[0][yi_s, xi_s]), int(near_sk[1][yi_s, xi_s])
+                half_px = float(road_distance[sy, sx])
+                # Skip inside junction centres (only place lane arrows/text on open road stretches)
+                if any(math.hypot(sx - j["cx"], sy - j["cy"]) < j["r"] + 4.0 / mpp for j in junctions):
+                    continue
+                fr = kerb_frame(road, float(sx), float(sy), ux, uy, half_px, max(10.0, 3 * half_px))
+                if fr is not None:
+                    fx, fy, ux, uy, half_px = fr
+                else:
+                    fx, fy = float(sx), float(sy)
+                road_m = 2.0 * half_px * mpp
+                if road_m < float(rule.get("min_road_w_m", 4.5)) or road_m > float(rule.get("max_road_w_m", 32.0)):
+                    continue
+                # Travel direction is (ux, uy); right-hand side in image coords (y-down) is (-uy, ux)
+                rx, ry = -uy, ux
+                lane_off_px = max(0.0, min(half_px - (w * 0.5 + kerb_margin_m) / mpp, half_px * 0.50))
+                if lane_off_px < 0.25:
+                    continue
+                cx, cy = fx + rx * lane_off_px, fy + ry * lane_off_px
             if L.get("relative_fit"):
                 ux, uy, road_m = road_frame(cx, cy, ux, uy)
                 size = relative_size(L["width_m"], aspect, road_m)

@@ -576,7 +576,8 @@ def lay_lanes(shape, found, chosen, metres_per_pixel, cfg, align=False, origin=(
             cap = min(half_w, dash_len * 0.45) if cfg.get("exact") else 0.0
             for a, k in zip(starts, keep):
                 if k and LN.clear_runs(a, a + dash_len, blocked) == [(a, a + dash_len)]:
-                    _stroke(tgt, along(off, a + cap, a + dash_len - cap), half_w, strength)
+                    off_d = float(np.interp(a + dash_len * 0.5, dist, off)) if np.ndim(off) else off
+                    _stroke(tgt, along(off_d, a + cap, a + dash_len - cap), half_w, strength)
                     placed += 1
         if lay["island"] and run.any():
             x0, x1 = lay["island"]

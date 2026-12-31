@@ -474,12 +474,28 @@ def apply_alpha_selection(
         keep_full = filt_work
 
     filtered = road_orig & keep_full
+    ai_rep = None
+    if filtered.any():
+        try:
+            from app import alpha_enhancer as AE
+            filtered, ai_rep = AE.enhance_road_alpha(
+                filtered, float(mpp or 0.25), max_iters=2, target_score=93.0, straightness=0.85
+            )
+        except Exception:
+            pass
     out_arr = (filtered.astype(np.uint8) * 255)
     Image.fromarray(out_arr, mode="L").save(out_mask_path)
-    return {
+    out_meta = {
         "width": W,
         "height": H,
         "road_px": int(filtered.sum()),
         "selected_street_count": len(sel_set),
         "selected_island_ids": [int(i) for i in (selected_island_ids or [])],
     }
+    if ai_rep:
+        out_meta["ai_enhance"] = {
+            "passes": ai_rep.get("passes_run", 0),
+            "before": ai_rep.get("before", {}).get("quality_score"),
+            "after": ai_rep.get("after", {}).get("quality_score"),
+        }
+    return out_meta

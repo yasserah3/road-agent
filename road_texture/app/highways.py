@@ -224,8 +224,16 @@ def _refine(P, road, half_px, px):
         P = P + N * mid[:, None]
 
     P = _smooth(P, 5)
+    # Architectural straightening & width stabilization (same standard as 3D street ribbons)
+    # Eliminates S-wave centerline wobble, wavy edge lines, and crooked/tilting dashes.
+    from app import road_brain as RB
+    P, _ = RB.straighten_centerline_architectural(P, half_px, px, straightness=0.85, is_ramp=False)
+    hw_stab, _ = RB.stabilize_road_width(wid * 0.5, px, straightness=0.85)
+    wid = hw_stab * 2.0
+
     # Final strict kerb containment: clamp wid to the exact inscribed asphalt
-    # diameter 2 * dt(P) so edge lines NEVER float off the road onto grass.
+    # diameter 2 * dt(P) so edge lines NEVER float off the road onto grass,
+    # then smooth gently so pixel quantization never tilts individual dashes.
     dt_map = ndi.distance_transform_edt(road)
     xi = np.clip(np.round(P[:, 0]).astype(int), 0, W - 1)
     yi = np.clip(np.round(P[:, 1]).astype(int), 0, H - 1)
@@ -238,10 +246,13 @@ def _refine(P, road, half_px, px):
         interior[:] = True
     safe_cap = np.where(interior, np.maximum(2.0, 2.0 * dt_p - 0.5), wid)
     wid = np.minimum(wid, safe_cap)
-    # Keep road ends at the nearest interior width (prevents funnel pinching at diagonal end cuts)
     if len(P) > 2 * end_pad and end_pad > 0:
         wid[:end_pad] = wid[end_pad]
         wid[-end_pad:] = wid[-end_pad - 1]
+    if len(wid) >= 7:
+        wid_sm = ndi.gaussian_filter1d(wid, sigma=max(4.0, min(14.0, len(wid) / 6.0)), mode="nearest")
+        # Keep smoothed width strictly inside safe_cap on interior points
+        wid = np.where(interior, np.minimum(wid_sm, safe_cap), wid_sm)
     return P, np.maximum(0.0, wid - 0.5) * px
 
 

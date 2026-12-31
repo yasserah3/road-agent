@@ -908,7 +908,8 @@ def _chain_lanes(mesh, picks, mpp, scale, dashes, window):
             if (P[:, 0].max() < window[0] - m or P[:, 0].min() > window[2] + m or
                     P[:, 1].max() < window[1] - m or P[:, 1].min() > window[3] + m):
                 continue
-        tg = np.gradient(P, axis=0)
+        tg_src = _smooth_line(P, min(11, (len(P) // 2) * 2 - 1)) if len(P) >= 7 else P
+        tg = np.gradient(tg_src, axis=0)
         tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
         side = np.column_stack([-tg[:, 1], tg[:, 0]])
         arc = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(P, axis=0).T))])
@@ -1190,7 +1191,8 @@ def _dash_strips(mesh, pts, side, arc, hw, mpp, scale, cfg, island=True, sides=N
                     if not _inside_at(pts, side, arc, (a + b) / 2, off, area):
                         layout["clipped"] = True                                 # a dash whole, by its middle
                         continue
-                mesh.dashes.append(_line_strip(pts, side, arc, a, b, off, halfw, scale))
+                off_use = (float(np.interp((a + b) * 0.5, arc, off)) if (not solid and np.ndim(off)) else off)
+                mesh.dashes.append(_line_strip(pts, side, arc, a, b, off_use, halfw, scale))
                 mesh.dash_solid.append(solid or beyond)
                 mesh.dash_yellow.append(bool(stl.get("yellow")))
                 kept += 1
