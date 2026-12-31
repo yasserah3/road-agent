@@ -962,6 +962,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
           : m === 'islands_only' ? 'Select Islands on Alpha…'
           : 'Select Roads & Islands on Alpha…';
       }
+      const alphaEnhBtn = $('#btnAlphaEnhance');
+      if(alphaEnhBtn) alphaEnhBtn.hidden = !!rec.plan;
       try{
         const saved = await api('/api/bridges?mask=' + rec.id);
         S.gen.bridges = saved.bridges || []; S.gen.bridgePreview = [];
@@ -1142,6 +1144,44 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     });
   };
   $('#btnAlphaSelect')?.addEventListener('click', openAlphaSelectorForActiveMask);
+  $('#btnAlphaEnhance')?.addEventListener('click', async () => {
+    const btn = $('#btnAlphaEnhance');
+    if(!S.gen.mask || !S.gen.mask.id){
+      log('Load or generate an alpha mask first to enhance it.', 'bad');
+      return;
+    }
+    const prevTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Enhancing Alpha (iterative AI audit)…';
+    status('AI Alpha Enhancer running iterative quality audit…');
+    try{
+      const mpp = +$('#scale').value || (S.gen.coords?.mpp) || (S.gen.mask.coords?.mpp) || 0.25;
+      const res = await api('/api/alpha/enhance', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ mask_id: S.gen.mask.id, mpp, max_iters: 4, straightness: 0.85 }),
+      });
+      if(res && res.mask){
+        res.mask.img = await loadImage(API + res.mask.url);
+        await useGenMask(res.mask);
+        const rep = res.report || {};
+        const bef = rep.before?.quality_score ?? '?';
+        const aft = rep.after?.quality_score ?? '?';
+        const passes = rep.passes_run ?? 1;
+        log(`✨ AI Alpha Enhancer finished in ${passes} pass(es): quality ${bef} → ${aft}/100 `
+          + `(edge ${rep.before?.edge_score ?? '?'}→${rep.after?.edge_score ?? '?'}, `
+          + `width ${rep.before?.width_score ?? '?'}→${rep.after?.width_score ?? '?'}, `
+          + `slits ${rep.before?.slit_holes ?? 0}→${rep.after?.slit_holes ?? 0}, `
+          + `stubs ${rep.before?.stub_count ?? 0}→${rep.after?.stub_count ?? 0}).`, 'ok');
+      }
+    }catch(e){
+      log('AI Alpha Enhance failed: ' + (e?.message || e), 'bad');
+    }finally{
+      btn.disabled = false;
+      btn.textContent = prevTxt;
+      status('Ready.');
+    }
+  });
   $$('#coThumbs figure').forEach(f => f.addEventListener('click', async () => {
     const k = f.dataset.k;
     if(k === 'alpha' && S.gen.mask && S.gen.mask.id){

@@ -1673,6 +1673,30 @@ def build_area(est, settings, root, register, job=None):
                 (folder / fn).unlink(missing_ok=True)
             except OSError:
                 pass
+    # AI Iterative Road Alpha Enhancement: eliminates swiss-cheese slits, knobby side-stubs,
+    # wavy caterpillar edges, and pinched necks while preserving true road widths & junctions.
+    if road.any() and settings.get("ai_enhance_alpha", True):
+        t_ai = time.perf_counter()
+        try:
+            from app import alpha_enhancer as AE
+            road, ai_rep = AE.enhance_road_alpha(
+                road, mpp, street_rgb=street_arr, osm_lines=osm_lines,
+                water_mask=water_mask if water_mask.any() else None,
+                max_iters=3, target_score=93.0, straightness=0.85,
+            )
+            notes["ai_enhance"] = {
+                "passes": ai_rep.get("passes_run", 0),
+                "before": ai_rep.get("before", {}).get("quality_score"),
+                "after": ai_rep.get("after", {}).get("quality_score"),
+                "score_delta": ai_rep.get("score_delta", 0.0),
+                "slits_fixed": (ai_rep.get("before", {}).get("slit_holes", 0) - ai_rep.get("after", {}).get("slit_holes", 0)),
+                "stubs_fixed": (ai_rep.get("before", {}).get("stub_count", 0) - ai_rep.get("after", {}).get("stub_count", 0)),
+            }
+            notes["road_px"] = int(road.sum())
+            say(f"AI Alpha Enhancer: {notes['ai_enhance']['before']} -> {notes['ai_enhance']['after']}/100 "
+                f"in {notes['ai_enhance']['passes']} pass(es) ({time.perf_counter() - t_ai:.2f} s)")
+        except Exception as exc:
+            notes["ai_enhance_error"] = str(exc)
     alpha_path = folder / "alpha.png"
     alpha = (road * 255).astype(np.uint8)
     try:                                       # the same as before: left as it is (it may be open elsewhere)

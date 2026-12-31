@@ -739,9 +739,12 @@ class _Street:
 
     def __init__(self, path_yx, near_last, px):
         from app import generation as G
-        P = np.array(G._smooth(path_yx, window=7), float)[:, ::-1]            # (x, y)
+        from app import road_brain as RB
+        P = np.array(G._smooth(path_yx, window=11), float)[:, ::-1]           # (x, y)
         if near_last:
             P = P[::-1]
+        if len(P) >= 5:
+            P, _ = RB.straighten_centerline_architectural(P, max(3.0, 4.0 / max(px, 1e-4)), px, straightness=0.85)
         self.P, self.px = P, px
         seg = np.hypot(*np.diff(P, axis=0).T) if len(P) > 1 else np.zeros(0)
         self.arc = np.concatenate([[0.0], np.cumsum(seg)])
@@ -1126,7 +1129,8 @@ def place(det, mpp, layers, found, chosen, cfg, bridges=None):
         if not (0 <= xi < W and 0 <= yi < H) or not road[yi, xi] or DC._in_bridge(x, y, bridges):
             return None
         n = math.hypot(ux, uy) or 1.0
-        if L["opts"].get("relative_fit") and not DC._fits(x, y, ux / n, uy / n, w / px, h / px, road):
+        # Always enforce full 4-corner road asphalt containment (never overhang kerbs onto grass)
+        if L["preset"] != "box" and not DC._fits(x, y, ux / n, uy / n, w / px, h / px, road):
             return None
         p = {"layer": li, "decal": variant_id(li, L, variant, colours), "rm": variant,
              "x": round(float(x), 2), "y": round(float(y), 2), "ux": round(ux / n, 5), "uy": round(uy / n, 5),
