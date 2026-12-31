@@ -43,7 +43,7 @@ export function defaultExtractionParams(matHints = {}) {
     aoRadius: matHints.aoRadius ?? 2.0,
     alphaThreshold: matHints.alphaThreshold ?? 0.0,
     alphaInvert: !!matHints.alphaInvert,
-    metalnessThreshold: matHints.metalnessThreshold ?? (matHints.metalness > 0.4 ? 0.35 : 0.78),
+    metalnessThreshold: matHints.metalnessThreshold ?? (matHints.metalness > 0.35 ? 0.35 : 1.0),
     metalnessSmooth: matHints.metalnessSmooth ?? 0.18,
   };
 }
@@ -263,7 +263,7 @@ function drawProceduralTile(ctx, x, y, w, h, slot) {
       ctx.fillStyle = 'rgba(15,8,4,0.28)';
       ctx.fillRect(x, py, w, Math.max(1, ph * 0.08));
     }
-  } else if (/metal|steel|iron|roof|frame|trim|shutter/.test(lname) || slot.metalness > 0.35) {
+  } else if (/metal|steel|iron|chrome|alum|frame|trim|shutter/.test(lname) || slot.metalness > 0.35) {
     for (let i = 0; i < 64; i++) {
       const py = y + (i / 64) * h;
       const alpha = 0.03 + rand(i * 7) * 0.06;
@@ -602,7 +602,7 @@ export function packUvNodesDataTexture(THREE, uvNodes, existingTex = null) {
     // col 1: extraction A
     setTexel(1, (ex.normalStrength ?? 1.25) / 4.0, (ex.normalRadius ?? 1.5) / 4.0, (ex.roughnessContrast ?? 1.15) / 3.0, ex.roughnessBias ?? 0.55);
     // col 2: extraction B
-    setTexel(2, ex.specularLevel ?? 0.52, (ex.aoStrength ?? 0.78) / 2.0, ex.alphaThreshold ?? 0.0, ex.metalnessThreshold ?? 0.78);
+    setTexel(2, ex.specularLevel ?? 0.52, (ex.aoStrength ?? 0.78) / 2.0, ex.alphaThreshold ?? 0.0, ex.metalnessThreshold ?? 1.0);
     // col 3: extraction C
     setTexel(3, ex.roughnessInvert ? 1 : 0, ex.alphaInvert ? 1 : 0, ex.metalnessSmooth ?? 0.18, (ex.aoRadius ?? 2.0) / 4.0);
 
@@ -829,12 +829,12 @@ export function createDynamicModularMaterial(THREE, atlasTexture, uvNodes, { res
           dynAlpha = clamp(dynBlendF(dynAlpha, attrAlpha.r, int(floor(attrAlpha.g * 10.0 + 0.5)), attrAlpha.b), 0.0, 1.0);
         }
 
-        // 6) Metalness extracted from low-saturation bright metallic sheen
+        // 6) Metalness extracted from low-saturation bright metallic sheen (disabled when threshold >= 0.99 for dielectric materials like white concrete)
         float maxC = max(dynC0.r, max(dynC0.g, dynC0.b));
         float minC = min(dynC0.r, min(dynC0.g, dynC0.b));
         float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
         float metScore = l0 * (1.0 - sat * 0.65);
-        float dynMetal = smoothstep(dynMetThr - dynMetSm, dynMetThr + dynMetSm, metScore);
+        float dynMetal = (dynMetThr >= 0.99) ? 0.0 : smoothstep(dynMetThr - dynMetSm, dynMetThr + dynMetSm, metScore);
         vec4 attrMet = dynLut(vDynNodeId, 11.0);
         if (attrMet.a > 0.5) {
           dynMetal = clamp(dynBlendF(dynMetal, attrMet.r, int(floor(attrMet.g * 10.0 + 0.5)), attrMet.b), 0.0, 1.0);
@@ -994,9 +994,10 @@ export function renderRgbExtractionPreviews(atlasCanvas, uvNode, thumbSize = 128
       const alb = b255(alVal);
       alpha.img.data[o] = alb; alpha.img.data[o + 1] = alb; alpha.img.data[o + 2] = alb; alpha.img.data[o + 3] = 255;
 
-      // Metalness
+      // Metalness (disabled when threshold >= 0.99 so white concrete/plaster stays dielectric)
       const mScore = l0 * (1 - sat[idx] * 0.65);
-      const mVal = smoothstep((ex.metalnessThreshold ?? 0.78) - (ex.metalnessSmooth ?? 0.18), (ex.metalnessThreshold ?? 0.78) + (ex.metalnessSmooth ?? 0.18), mScore);
+      const mThr = ex.metalnessThreshold ?? 1.0;
+      const mVal = mThr >= 0.99 ? 0.0 : smoothstep(mThr - (ex.metalnessSmooth ?? 0.18), mThr + (ex.metalnessSmooth ?? 0.18), mScore);
       const mb = b255(mVal);
       metalness.img.data[o] = mb; metalness.img.data[o + 1] = mb; metalness.img.data[o + 2] = mb; metalness.img.data[o + 3] = 255;
     }

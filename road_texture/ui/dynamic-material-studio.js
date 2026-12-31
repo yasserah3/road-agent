@@ -864,7 +864,7 @@ export async function openDynamicMaterialStudio(target = {}, { onApplied = () =>
       {
         id: 'ext_metalness', title: 'RGB → Metalness', img: previews.metalness, x: 575, y: 470,
         controls: [
-          { key: 'metalnessThreshold', label: 'Threshold', min: 0.05, max: 0.98, step: 0.02 },
+          { key: 'metalnessThreshold', label: 'Threshold (1.0 = Off)', min: 0.05, max: 1.0, step: 0.01 },
           { key: 'metalnessSmooth', label: 'Smooth', min: 0.04, max: 0.5, step: 0.02 },
         ],
       },
