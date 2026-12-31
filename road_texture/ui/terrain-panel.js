@@ -333,6 +333,10 @@ function initTerrainPanel() {
             <div class="tr-sl-h"><span>Global Material Tiling</span><b id="trGlobalTileVal">4.0×</b></div>
             <input type="range" id="trGlobalTile" min="0.5" max="20" step="0.5" value="4.0">
           </div>
+          <div class="tr-sl-row">
+            <div class="tr-sl-h"><span>Randomize Tiles (Anti-Tiling)</span><b id="trTileRandVal">85%</b></div>
+            <input type="range" id="trTileRand" min="0" max="100" step="5" value="85">
+          </div>
           <div class="tr-grid2" style="margin:4px 0">
             <div class="tr-sl-row" style="margin:0">
               <div class="tr-sl-h"><span>Parallax Relief</span><b id="trPomDepthVal">0.06</b></div>
@@ -454,6 +458,7 @@ function initTerrainPanel() {
       tiling: matState.tiling,
       parallaxDepth: matState.parallaxDepth ?? 0.06,
       normalStrength: matState.normalStrength ?? 1.15,
+      tileRandom: matState.tileRandom ?? 0.85,
       layers: matState.layers,
     });
   };
@@ -466,6 +471,11 @@ function initTerrainPanel() {
     const gtv = panel.querySelector('#trGlobalTileVal');
     if (gt) gt.value = String(matState.tiling);
     if (gtv) gtv.textContent = `${Number(matState.tiling).toFixed(1)}×`;
+    const tr = panel.querySelector('#trTileRand');
+    const trv = panel.querySelector('#trTileRandVal');
+    const trPct = Math.round((matState.tileRandom ?? 0.85) * 100);
+    if (tr) tr.value = String(trPct);
+    if (trv) trv.textContent = `${trPct}%`;
     const pd = panel.querySelector('#trPomDepth');
     const pdv = panel.querySelector('#trPomDepthVal');
     if (pd) pd.value = String(matState.parallaxDepth ?? 0.06);
@@ -592,6 +602,16 @@ function initTerrainPanel() {
     panel.querySelector('#trGlobalTileVal').textContent = `${matState.tiling.toFixed(1)}×`;
     pushMaterialsTo3D();
   };
+  const tileRandInp = panel.querySelector('#trTileRand');
+  if (tileRandInp) {
+    tileRandInp.oninput = (e) => {
+      const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+      matState.tileRandom = pct / 100.0;
+      const lbl = panel.querySelector('#trTileRandVal');
+      if (lbl) lbl.textContent = `${pct}%`;
+      pushMaterialsTo3D();
+    };
+  }
   panel.querySelector('#trPomDepth').oninput = (e) => {
     matState.parallaxDepth = Number(e.target.value) || 0;
     panel.querySelector('#trPomDepthVal').textContent = matState.parallaxDepth.toFixed(2);
