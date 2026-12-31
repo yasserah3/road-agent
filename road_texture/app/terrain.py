@@ -905,14 +905,14 @@ def process_and_save_terrain(
         np.save(out_dir / "raw_height.npy", raw_height_m.astype(np.float32))
         (out_dir / "raw_meta.json").write_text(json.dumps(meta_to_save, indent=2), encoding="utf-8")
 
-    # Resample to working grid (keep aspect ratio up to grid_res on longest side)
-    grid_res = max(96, min(448, int(grid_res or 160)))
+    # Resample to working grid (keep aspect ratio; 48 = Low Poly, 512 = Ultra High Detail)
+    grid_res = max(48, min(512, int(grid_res or 160)))
     if width_m >= depth_m:
         cols = int(grid_res)
-        rows = max(32, int(round(grid_res * (depth_m / width_m))))
+        rows = max(24, int(round(grid_res * (depth_m / width_m))))
     else:
         rows = int(grid_res)
-        cols = max(32, int(round(grid_res * (width_m / depth_m))))
+        cols = max(24, int(round(grid_res * (width_m / depth_m))))
 
     h = _resample_2d(raw_height_m, cols, rows)
     if smooth_sigma and float(smooth_sigma) > 0:
