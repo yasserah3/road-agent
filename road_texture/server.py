@@ -6496,6 +6496,7 @@ def alpha_regenerate_region(payload: dict):
     techniques (auto, dual_separate, osm_vector, street_reextract, satellite_asphalt,
     ribbon_smooth), seamlessly stitched back into the full alpha mask.
     """
+    import shutil
     from app import alpha_enhancer as AE
     from app import road_brain as RB
 
